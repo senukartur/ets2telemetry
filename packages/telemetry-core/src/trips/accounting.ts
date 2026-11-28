@@ -20,8 +20,17 @@ export const GAME_TIME_GROWTH_SECONDS = 1;
 export const CROSSING_WINDOW_SECONDS = 300;
 /** A position step longer than MAX_PLAUSIBLE_SPEED_MPS × elapsed source seconds + this margin is a jump. Provisional. */
 export const POSITION_JUMP_MARGIN_METERS = 50;
-/** At least this much running simulation time between two readings of one connection is a reading hole. Provisional. */
-export const READING_HOLE_SECONDS = 5;
+/**
+ * At least this much running simulation time between two readings of one connection is a reading hole. Provisional. A
+ * shorter stretch without readings, such as a game that stops rendering frames for a while, is an ordinary step: its
+ * jump, truck and transfer checks still apply.
+ */
+export const READING_HOLE_SECONDS = 60;
+/**
+ * Two readings less than this apart are adjacent: a refuel amount and a save-load or junction proof need adjacent
+ * readings, and a refuel between readings that are not adjacent breaks engine-1 fuel.
+ */
+export const ADJACENT_READING_SECONDS = 5;
 const NS_PER_SECOND = 1_000_000_000n;
 const READING_HOLE_NS = BigInt(READING_HOLE_SECONDS) * NS_PER_SECOND;
 const WINDOW_NS = BigInt(GAME_TIME_WINDOW_SECONDS) * NS_PER_SECOND;

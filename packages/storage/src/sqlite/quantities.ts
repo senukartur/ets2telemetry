@@ -7,7 +7,7 @@
 import type Database from 'better-sqlite3';
 import {advanceQuantities, completeAnchor, DISTANCE_BREAK_FLAGS, FUEL_BREAK_FLAGS, memoryPath, QUANTITY_FLAGS, QUANTITY_POINT_LIMIT, QUANTITY_RUN_LIMIT, quantityStatus,
   type QuantityAdvance, type QuantityAnchor, type QuantityPath, type QuantityPoint, type QuantityRun, type QuantityStep} from '../../../telemetry-core/src/trips/quantities';
-import {READING_HOLE_SECONDS} from '../../../telemetry-core/src/trips/accounting';
+import {ADJACENT_READING_SECONDS} from '../../../telemetry-core/src/trips/accounting';
 import {matchesSavedEndpoint} from '../../../telemetry-core/src/trips/saved-endpoint';
 import type {ProfileObservation} from '../../../telemetry-core/src/trips/continuation';
 import {JOURNAL_DISTANCE_BREAKS, JOURNAL_DISTANCE_QUALITY, JOURNAL_FUEL_BREAKS, JOURNAL_FUEL_QUALITY, type JournalAccounting, type JournalQuantityStatus} from '../../../contracts/src/journal';
@@ -327,7 +327,7 @@ export function junctionCoverage(db: Database.Database, row: Row, coverage: Logi
 }
 /** The longest wait of a junction for an admitted proof, in source monotonic time from the junction reading. */
 export const PROOF_WAIT_NS = 10_000_000_000n;
-const LINK_NS = BigInt(READING_HOLE_SECONDS) * 1_000_000_000n;
+const LINK_NS = BigInt(ADJACENT_READING_SECONDS) * 1_000_000_000n;
 const stopped = (point: QuantityAnchor) => point.speedMps !== null && Math.abs(point.speedMps) <= 0.05;
 
 function decideRollback(db: Database.Database, row: Row, {coverage, sameJob, scope, profile}: RollbackProof, current: Stored,

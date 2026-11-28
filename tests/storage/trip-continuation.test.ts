@@ -1103,7 +1103,7 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       };
       const flush = async () => { succeeded(await recorder.samples.write(3600, true)); };
       await capture(0, 0, 100, 20, '12345', GAME_CLOCK_1);
-      await capture(20, 20, 99.5, 0, '12346', GAME_CLOCK_1, variant === 'earlier loss' ? 6000 : 1000);
+      await capture(20, 20, 99.5, 0, '12346', GAME_CLOCK_1, variant === 'earlier loss' ? 60_000 : 1000);
       await capture(40, 40, 99.2, 20, '12347', GAME_CLOCK_1);
       await capture(60, 60, 99, 0, '12348', GAME_CLOCK_1);
       // Leave the last old-clock sample buffered until after the event; it still belongs to the old path.
