@@ -11,7 +11,7 @@ import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
 import {decodePayload, type ServerMessage} from '../../packages/contracts/src/protocol-v1';
 import {
-  GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, MAX_PLAUSIBLE_SPEED_MPS, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, initialTripState,
+  GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, MAX_PLAUSIBLE_SPEED_MPS, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, ADJACENT_READING_SECONDS, initialTripState,
   dueAttach, jobKey, normalizeV1State, stepTrip, tripView, type NormalizedLiveState, type TripEffect, type TripInput, type TripSeed, type TripState
 } from '../../packages/telemetry-core/src/index';
 import {BASE_UTC, ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, Script, job, otherJob, r, run, sessionInput, type Step} from '../shared/trip-messages';
@@ -130,19 +130,21 @@ describe('REG-008 SDK scaled game distance', () => {
 
 describe('T17 thresholds', () => {
   it('are the provisional named values of docs/trips.md', () => {
-    expect([GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, MAX_PLAUSIBLE_SPEED_MPS]).toEqual([30, 60, 50, 5, 100]);
+    expect([GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, ADJACENT_READING_SECONDS, MAX_PLAUSIBLE_SPEED_MPS]).toEqual([30, 60, 50, 60, 5, 100]);
   });
 });
 
 describe('loaded-job coverage (REG-003, REG-008)', () => {
-  function deliveredLoadedJob(options: {distance?: number | null; duration?: string | null; observed?: number; gap?: boolean; hole?: boolean; cancel?: boolean; clock?: string; initialRegression?: boolean; modeMetadata?: boolean} = {}) {
+  function deliveredLoadedJob(options: {distance?: number | null; duration?: string | null; observed?: number; gap?: boolean; hole?: boolean; stall?: boolean; cancel?: boolean; clock?: string; initialRegression?: boolean; modeMetadata?: boolean} = {}) {
     const s = new Script(ETS2_A);
     let state = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.jobConfigured(), paused), s.event(r.started())]).state;
     if (options.modeMetadata) state = run(state, [s.event(r.gameMode({mode: 'truckersmp', method: 'module-scan', confidence: 'strong', module: 'synthetic-multiplayer-module.dll'}))]).state;
     if (options.initialRegression) state = run(state, [s.event(r.regression('13000', '12345'))]).state;
     // Ten continuous 100 m steps. The SDK fixture's opening game time is 12345; the delivery is at 12347.
+    // `hole` leaves 62 s without readings before the fifth step and `stall` 8 s; the terminal event stays after the last reading.
+    const late = options.hole ? 60_000 : options.stall ? 6000 : 0;
     for (let second = 2; second <= 12; second++) {
-      state = run(state, [reading(s, {ms: second * 2000 + (options.hole && second >= 6 ? 6000 : 0), odometer: 10_000 + (second - 2) * (options.observed ?? 1000) / 10,
+      state = run(state, [reading(s, {ms: second * 2000 + (second >= 6 ? late : 0), odometer: 10_000 + (second - 2) * (options.observed ?? 1000) / 10,
         fuel: 100, minutes: 12345, clock: options.initialRegression ? GAME_CLOCK_2 : GAME_CLOCK_1, position: {x: second * 20, y: 0, z: 0}})]).state;
     }
     if (options.gap) state = run(state, [s.gap(1)]).state;
@@ -150,7 +152,7 @@ describe('loaded-job coverage (REG-003, REG-008)', () => {
     if (delivery.type !== 'job.delivered') throw new Error('delivery fixture');
     delivery.distance = options.distance === null ? {available: false, reason: 'not-observed', unit: 'm'} : {available: true, value: options.distance ?? 1000, unit: 'm'};
     delivery.deliveryDuration = options.duration === null ? {available: false, reason: 'not-observed', unit: 'min'} : {available: true, value: options.duration ?? '2', unit: 'min'};
-    const terminal = s.event(options.cancel ? r.cancelled() : delivery, {simulation: 'paused', advanceMs: 30_000});
+    const terminal = s.event(options.cancel ? r.cancelled() : delivery, {simulation: 'paused', advanceMs: 30_000 + (options.hole ? late : 0)});
     terminal.data.occurred.gameTime = {minutes: {available: true, value: '12347'}, clockId: options.clock ?? (options.initialRegression ? GAME_CLOCK_2 : GAME_CLOCK_1)};
     return run(state, [terminal]);
   }
@@ -168,6 +170,10 @@ describe('loaded-job coverage (REG-003, REG-008)', () => {
     expect(tripView(result.state, 'ets2').lastClosed).toMatchObject({outcome: 'delivered', recordingCompleteness: 'complete', gameMode: UNKNOWN_MODE, gameModeAmbiguous: true});
     expect(result.effects.flat()).toContainEqual(expect.objectContaining({kind: 'completeness.add', interval: expect.objectContaining({
       detail: expect.objectContaining({annotation: true, cause: 'loaded-job-coverage-confirmed'})})}));
+  });
+  it('stays complete across 8 s without readings, which is shorter than a reading hole [synthetic-inference]', () => {
+    expect(tripView(deliveredLoadedJob({stall: true}).state, 'ets2').lastClosed).toMatchObject({outcome: 'delivered', recordingCompleteness: 'complete',
+      observedDistanceM: {state: 'value', value: 1000}});
   });
   it.each([
     {distance: 2000}, {duration: '3'}, {distance: null}, {duration: null}, {cancel: true}, {gap: true}, {hole: true}, {clock: GAME_CLOCK_2}, {observed: 0}, {distance: 0}
@@ -500,50 +506,63 @@ describe('fuel used persistence (J8, S-1)', () => {
 });
 
 describe('reading holes (T17)', () => {
-  it('marks the trip partial for 5 s or more between running readings, and never for coalesced readings closer together [synthetic-inference]', () => {
+  it('marks the trip partial for 60 s or more between running readings, and never for readings closer together [synthetic-inference]', () => {
     // Event times follow the readings here: the script's clock stands at 2,000 ms after the opening, and each event's
     // source time is its clock minus 1 ms, so `advanceMs` places it.
     const {s, trip, rows} = opened();
     const hole = (fromMs: number, toMs: number): TripEffect => ({kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss', startUtcMs: BASE_UTC + fromMs,
       endUtcMs: BASE_UTC + toMs, startMonotonicNs: ns(fromMs), endMonotonicNs: ns(toMs), sourceClockId: s.clockId, detail: {cause: 'reading-hole'}}});
     const state = play([...rows, [reading(s, {ms: 2000, odometer: 1000})],
-      // Coalesced snapshots: 1.5 s and 4.999 s apart while running are not holes.
-      [reading(s, {ms: 3500, odometer: 1000})], [reading(s, {ms: 8499, odometer: 1100})],
-      [s.event(r.fined(), {advanceMs: 6600}), [attr(trip, 'trip'), distance(trip, 100)]],
-      // Exactly 5 s of running time: a hole, although a running event lies inside. The odometer step across it is still
-      // continuous (500 m ≤ 550 m).
-      [reading(s, {ms: 13_499, odometer: 1600})],
-      // Paused 1 s into the next 6.5 s, and started 1 ms before the following reading: neither stretch is a hole.
-      [s.event(r.paused(), {...paused, advanceMs: 5900}), [partial(trip), hole(8499, 13_499), distance(trip, 600)]],
-      [reading(s, {ms: 20_000, odometer: 1600, simulation: 'paused'})],
-      [s.event(r.started(), {advanceMs: 11_500})], [reading(s, {ms: 26_000, odometer: 1600})], [reading(s, {ms: 30_000, odometer: 1700})],
-      // Fix round 1: about 10 s of driving and then a pause is a hole, although the later reading is paused.
-      [s.event(r.paused(), {...paused, advanceMs: 14_000}), [distance(trip, 700)]],
-      [reading(s, {ms: 41_000, odometer: 1700, simulation: 'paused'})],
-      [s.event(r.started(), {advanceMs: 3000}), [hole(30_000, 41_000)]],
-      [s.event(r.delivered()), [attr(trip, 'trip'), delivered(trip, 'partial', at(44))]]]);
+      // Coalesced snapshots and a stalled game: 1.5 s and 59.999 s apart while running are not holes.
+      [reading(s, {ms: 3500, odometer: 1000})], [reading(s, {ms: 63_499, odometer: 1100})],
+      [s.event(r.fined(), {advanceMs: 61_600}), [attr(trip, 'trip'), distance(trip, 100)]],
+      // Exactly 60 s of running time: a hole, although a running event lies inside. The odometer step across it is still
+      // continuous.
+      [reading(s, {ms: 123_499, odometer: 1600})],
+      // Paused 1 s into the next 66.5 s, and started 1 ms before the following reading: neither stretch is a hole.
+      [s.event(r.paused(), {...paused, advanceMs: 60_900}), [partial(trip), hole(63_499, 123_499), distance(trip, 600)]],
+      [reading(s, {ms: 190_000, odometer: 1600, simulation: 'paused'})],
+      [s.event(r.started(), {advanceMs: 71_500})], [reading(s, {ms: 196_000, odometer: 1600})], [reading(s, {ms: 200_000, odometer: 1700})],
+      // Fix round 1: about 70 s of driving and then a pause is a hole, although the later reading is paused.
+      [s.event(r.paused(), {...paused, advanceMs: 74_000}), [distance(trip, 700)]],
+      [reading(s, {ms: 271_000, odometer: 1700, simulation: 'paused'})],
+      [s.event(r.started(), {advanceMs: 3000}), [hole(200_000, 271_000)]],
+      [s.event(r.delivered()), [attr(trip, 'trip'), delivered(trip, 'partial', at(274))]]]);
     expect(tripView(state, 'ets2').lastClosed).toMatchObject({recordingCompleteness: 'partial', observedDistanceM: {state: 'value', value: 700}});
+  });
+  it('keeps the trip unknown when readings stop for 6.2 s before a pause, as a game that renders no frames [synthetic-inference]', () => {
+    // The shape of two real ATS stalls: readings stop while the simulation still counts as running, the pause event
+    // follows about 6 s later, and the truck has barely moved by the first reading after the resume.
+    const {s, trip, rows} = opened();
+    const state = play([...rows, [reading(s, {ms: 2000, odometer: 1000, fuel: 300, speed: 26.84, position: {x: 0, y: 0, z: 0}})],
+      [reading(s, {ms: 3000, odometer: 1500, fuel: 299.875, speed: 26.84, position: {x: 26.8, y: 0, z: 0}})],
+      [s.event(r.paused(), {...paused, advanceMs: 7217}), [fuel(trip, 0.125, 500)]],
+      [reading(s, {ms: 9258, odometer: 1500, fuel: 299.875, speed: 26.84, position: {x: 26.8, y: 0, z: 0}, simulation: 'paused'})],
+      [s.event(r.started(), {advanceMs: 267_000})],
+      [reading(s, {ms: 276_300, odometer: 1769, fuel: 299.75, speed: 26.85, position: {x: 40.2, y: 0, z: 0}})],
+      [s.event(r.paused(), {...paused, advanceMs: 1000}), [fuel(trip, 0.25, 769)]]]);
+    expect(tripView(state, 'ets2').current).toMatchObject({recordingCompleteness: 'unknown', observedDistanceM: {state: 'value', value: 769}});
   });
   it('extends a hole that starts where the waiting one ended, and bounds the waiting holes of a trip [synthetic-inference]', () => {
     const {s, trip, rows} = opened();
     const interval = (fromMs: number, toMs: number, detail: Record<string, unknown>): TripEffect => ({kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss',
       startUtcMs: BASE_UTC + fromMs, endUtcMs: BASE_UTC + toMs, startMonotonicNs: ns(fromMs), endMonotonicNs: ns(toMs), sourceClockId: s.clockId, detail: {cause: 'reading-hole', ...detail}}});
-    // Ten running readings 6 s apart: nine contiguous holes wait as one interval.
-    const contiguous = Array.from({length: 10}, (_, i): Row => [reading(s, {ms: 2000 + i * 6000})]);
-    let state = play([...rows, ...contiguous, [s.event(r.paused(), {...paused, advanceMs: 55_000}), [partial(trip), interval(2000, 56_000, {holes: 9})]]]);
+    // Ten running readings 60 s apart: nine contiguous holes wait as one interval.
+    const contiguous = Array.from({length: 10}, (_, i): Row => [reading(s, {ms: 2000 + i * 60_000})]);
+    let state = play([...rows, ...contiguous, [s.event(r.paused(), {...paused, advanceMs: 541_000}), [partial(trip), interval(2000, 542_000, {holes: 9})]]]);
     // Five holes separated by readings 1 s later: four wait apart, and the fifth extends the fourth over the reading between them.
-    const separated: Row[] = [[reading(s, {ms: 60_000, simulation: 'paused'})]];
-    for (let i = 0; i < 5; i++) separated.push([reading(s, {ms: 61_000 + i * 7000})], [reading(s, {ms: 67_000 + i * 7000})]);
-    state = play([[s.event(r.started(), {advanceMs: 4000})], ...separated, [s.event(r.paused(), {...paused, advanceMs: 41_000}),
-      [interval(61_000, 67_000, {}), interval(68_000, 74_000, {}), interval(75_000, 81_000, {}), interval(82_000, 95_000, {holes: 2, includesReadings: true})]]], state);
+    const separated: Row[] = [[reading(s, {ms: 546_000, simulation: 'paused'})]];
+    for (let i = 0; i < 5; i++) separated.push([reading(s, {ms: 547_000 + i * 61_000})], [reading(s, {ms: 607_000 + i * 61_000})]);
+    state = play([[s.event(r.started(), {advanceMs: 4000})], ...separated, [s.event(r.paused(), {...paused, advanceMs: 311_000}),
+      [interval(547_000, 607_000, {}), interval(608_000, 668_000, {}), interval(669_000, 729_000, {}), interval(730_000, 851_000, {holes: 2, includesReadings: true})]]], state);
     expect(tripView(state, 'ets2').current?.recordingCompleteness).toBe('partial');
   });
   it('treats a UTC label that is not a non-negative safe integer as absent (no UTC bounds) [synthetic-inference]', () => {
     const {s, trip, rows} = opened();
-    play([...rows, [reading(s, {ms: 2000, utcMs: 2 ** 53})], [reading(s, {ms: 8000})], [reading(s, {ms: 9000, utcMs: -1})], [reading(s, {ms: 15_000})],
-      [s.event(r.paused(), {...paused, advanceMs: 13_100}), [partial(trip),
-        {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss', startMonotonicNs: ns(2000), endMonotonicNs: ns(8000), sourceClockId: s.clockId, detail: {cause: 'reading-hole'}}},
-        {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss', startMonotonicNs: ns(9000), endMonotonicNs: ns(15_000), sourceClockId: s.clockId, detail: {cause: 'reading-hole'}}}]]]);
+    play([...rows, [reading(s, {ms: 2000, utcMs: 2 ** 53})], [reading(s, {ms: 62_000})], [reading(s, {ms: 63_000, utcMs: -1})], [reading(s, {ms: 123_000})],
+      [s.event(r.paused(), {...paused, advanceMs: 121_100}), [partial(trip),
+        {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss', startMonotonicNs: ns(2000), endMonotonicNs: ns(62_000), sourceClockId: s.clockId, detail: {cause: 'reading-hole'}}},
+        {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss', startMonotonicNs: ns(63_000), endMonotonicNs: ns(123_000), sourceClockId: s.clockId, detail: {cause: 'reading-hole'}}}]]]);
   });
 });
 
@@ -737,12 +756,12 @@ describe('fix round 2', () => {
     const hole = (fromMs: number, toMs: number): TripEffect => ({kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss', startUtcMs: BASE_UTC + fromMs,
       endUtcMs: BASE_UTC + toMs, startMonotonicNs: ns(fromMs), endMonotonicNs: ns(toMs), sourceClockId: s.clockId, detail: {cause: 'reading-hole'}}});
     const separated: Row[] = [[reading(s, {ms: 2000})]];
-    for (let i = 0; i < 4; i++) separated.push([reading(s, {ms: 8000 + i * 7000})], [reading(s, {ms: 9000 + i * 7000})]);
-    // Four holes wait (the last reading, at 30,000 ms, is no hole); the fifth, after a reconnection, is its own interval.
-    play([...rows, ...separated, [{kind: 'disconnected'}], [sessionInput(s.welcome(), '2')], [reading(s, {ms: 40_000})], [reading(s, {ms: 46_000})],
-      [s.event(r.paused(), {...paused, advanceMs: 45_000}), [partial(trip), hole(2000, 8000), hole(9000, 15_000), hole(16_000, 22_000), hole(23_000, 29_000),
+    for (let i = 0; i < 4; i++) separated.push([reading(s, {ms: 62_000 + i * 61_000})], [reading(s, {ms: 63_000 + i * 61_000})]);
+    // Four holes wait (the last reading, at 246,000 ms, is no hole); the fifth, after a reconnection, is its own interval.
+    play([...rows, ...separated, [{kind: 'disconnected'}], [sessionInput(s.welcome(), '2')], [reading(s, {ms: 300_000})], [reading(s, {ms: 360_000})],
+      [s.event(r.paused(), {...paused, advanceMs: 359_000}), [partial(trip), hole(2000, 62_000), hole(63_000, 123_000), hole(124_000, 184_000), hole(185_000, 245_000),
         {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', startUtcMs: at(2), startMonotonicNs: '1001999000000', endMonotonicNs: '1002000000000',
-          sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: null}}}, hole(40_000, 46_000)]]]);
+          sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: null}}}, hole(300_000, 360_000)]]]);
   });
 });
 
@@ -764,12 +783,12 @@ describe('fix round 3', () => {
     const hole = (fromMs: number, toMs: number, clockId: string): TripEffect => ({kind: 'completeness.add', interval: {tripUuid: trip, kind: 'sample-loss',
       startUtcMs: BASE_UTC + fromMs, endUtcMs: BASE_UTC + toMs, startMonotonicNs: ns(fromMs), endMonotonicNs: ns(toMs), sourceClockId: clockId, detail: {cause: 'reading-hole'}}});
     const other = (ms: number): Row => [reading(s, {ms, captureClock: OTHER_CLOCK})];
-    play([...rows, [reading(s, {ms: 100_000})], [reading(s, {ms: 106_000})], [reading(s, {ms: 107_000})], [reading(s, {ms: 113_000})],
+    play([...rows, [reading(s, {ms: 100_000})], [reading(s, {ms: 160_000})], [reading(s, {ms: 161_000})], [reading(s, {ms: 221_000})],
       [{kind: 'disconnected'}], [sessionInput(s.welcome(), '2')],
       // Two holes wait on the first clock; three holes on the other clock all stay separate.
-      other(2000), other(8000), other(9000), other(15_000), other(16_000), other(22_000),
-      [s.event(r.paused(), {...paused, advanceMs: 120_000}), [partial(trip), hole(100_000, 106_000, s.clockId), hole(107_000, 113_000, s.clockId), notConnected(s, trip),
-        hole(2000, 8000, OTHER_CLOCK), hole(9000, 15_000, OTHER_CLOCK), hole(16_000, 22_000, OTHER_CLOCK)]]]);
+      other(2000), other(62_000), other(63_000), other(123_000), other(124_000), other(184_000),
+      [s.event(r.paused(), {...paused, advanceMs: 220_000}), [partial(trip), hole(100_000, 160_000, s.clockId), hole(161_000, 221_000, s.clockId), notConnected(s, trip),
+        hole(2000, 62_000, OTHER_CLOCK), hole(63_000, 123_000, OTHER_CLOCK), hole(124_000, 184_000, OTHER_CLOCK)]]]);
   });
   it('a refuel after a step that is not counted starts a new episode instead of growing a waiting one [synthetic-inference]', () => {
     const {s, trip, rows} = opened();

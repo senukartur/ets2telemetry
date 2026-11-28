@@ -36,6 +36,8 @@ export function s(k: number, overrides: Partial<QuantityReading> = {}): Quantity
   return {member: 'A', t: k, odometerM: 1000 + 20 * k, fuelL: 400 - 0.01 * k, x: 20 * k, minutes: 600, speedMps: 20, truck: T1, gameClock: CLOCK_A, linked: true, ...overrides};
 }
 const base = (count: number) => Array.from({length: count}, (_, k) => s(k));
+/** S_k taken 52 s late: after k2 (t = 2 s) it leaves 60 s without readings, a reading hole. */
+const late = (k: number, overrides: Partial<QuantityReading> = {}) => s(k, {t: k + 52, ...overrides});
 const none: QuantityFlagName[] = [];
 
 /**
@@ -62,20 +64,28 @@ function otherTruck(minutes: number): QuantityReading[] {
 export const QUANTITY_SCENARIOS: readonly QuantityScenario[] = [
   {id: 'Q1', description: 'a reading without its recorder link (a coalesced snapshot) is an ordinary step', readings: [s(0), s(1), s(2, {linked: false}), s(3)],
     expected: {distanceM: 60, distance: 'complete', fuelUsedL: 0.03, fuel: 'complete', flags: none, cut: false}},
-  {id: 'Q2-linked', description: 'an 8 s hole inside one connection bridges distance; fuel carries with the hole bit',
-    readings: [...base(3), s(10, {fuelL: 399.90}), s(11, {fuelL: 399.89})],
+  // Fuel: 0.02 L to k2, 0.08 L across the stretch and 0.01 L after it. Distance: 40 + 160 + 20 m.
+  {id: 'Q2-stall', description: '59 s without readings is an ordinary step, with or without the recorder link',
+    readings: [...base(3), s(10, {t: 61, fuelL: 399.90, linked: false}), s(11, {t: 62, fuelL: 399.89})],
+    expected: {distanceM: 220, distance: 'complete', fuelUsedL: 0.11, fuel: 'complete', flags: none, cut: false}},
+  // The t32 reading has k2's position after 160 odometer metres: a jump, as in an ordinary step (Q13).
+  {id: 'Q2-stall-jump', description: '30 s without readings whose step is not continuous breaks distance as a jump; fuel stays complete',
+    readings: [...base(3), s(10, {t: 32, fuelL: 399.90, x: 40}), s(11, {t: 33, fuelL: 399.89, x: 60})],
+    expected: {distanceM: 60, distance: 'partial', fuelUsedL: 0.11, fuel: 'complete', flags: ['distanceJump'], cut: false}},
+  {id: 'Q2-linked', description: 'a 60 s hole inside one connection bridges distance; fuel carries with the hole bit',
+    readings: [...base(3), late(10, {fuelL: 399.90}), late(11, {fuelL: 399.89})],
     expected: {distanceM: 220, distance: 'complete', fuelUsedL: 0.03, fuel: 'partial', flags: ['distanceBridged', 'fuelHole'], cut: false}},
-  // The linked t10 reading has k2's position after 160 odometer metres: a jump, not continuous movement.
+  // The linked k10 reading has k2's position after 160 odometer metres: a jump, not continuous movement.
   // The step is also a jump, so the trip keeps the ledger's partial subtotal instead of the odometer difference.
-  {id: 'Q2-jump', description: 'a linked 8 s hole whose step is not continuous breaks distance as a jump and starts a new run',
-    readings: [...base(3), s(10, {fuelL: 399.90, x: 40}), s(11, {fuelL: 399.89, x: 60})],
+  {id: 'Q2-jump', description: 'a linked 60 s hole whose step is not continuous breaks distance as a jump and starts a new run',
+    readings: [...base(3), late(10, {fuelL: 399.90, x: 40}), late(11, {fuelL: 399.89, x: 60})],
     expected: {distanceM: 60, distance: 'partial', fuelUsedL: 0.03, fuel: 'partial', flags: ['distanceJump', 'distanceHole', 'fuelHole'], cut: false}},
-  {id: 'Q2-unlinked', description: 'an 8 s hole without the recorder link breaks distance; both subtotals carry',
-    readings: [...base(3), s(10, {fuelL: 399.90, linked: false}), s(11, {fuelL: 399.89})],
+  {id: 'Q2-unlinked', description: 'a 60 s hole without the recorder link breaks distance; both subtotals carry',
+    readings: [...base(3), late(10, {fuelL: 399.90, linked: false}), late(11, {fuelL: 399.89})],
     expected: {distanceM: 60, distance: 'partial', fuelUsedL: 0.03, fuel: 'partial', flags: ['distanceHole', 'fuelHole'], cut: false, trip: {distanceM: 220, distance: 'complete'}}},
   // As Q2-jump without the link: a teleport while the recorder was disconnected is a jump too.
-  {id: 'Q2-unlinked-jump', description: 'an 8 s hole without the recorder link whose step is not continuous breaks distance as a jump',
-    readings: [...base(3), s(10, {fuelL: 399.90, x: 40, linked: false}), s(11, {fuelL: 399.89, x: 60})],
+  {id: 'Q2-unlinked-jump', description: 'a 60 s hole without the recorder link whose step is not continuous breaks distance as a jump',
+    readings: [...base(3), late(10, {fuelL: 399.90, x: 40, linked: false}), late(11, {fuelL: 399.89, x: 60})],
     expected: {distanceM: 60, distance: 'partial', fuelUsedL: 0.03, fuel: 'partial', flags: ['distanceJump', 'distanceHole', 'fuelHole'], cut: false}},
   {id: 'Q3', description: 'a stationary refuel of 200 L counts consumption only',
     readings: [100.00, 99.99, 299.99, 299.98].map((fuelL, k) => s(k, {odometerM: 1000, x: 0, speedMps: 0, fuelL})),
@@ -125,10 +135,10 @@ export const QUANTITY_SCENARIOS: readonly QuantityScenario[] = [
   // with the hole; the trip is the odometer difference 1260 - 1000 = 260 m, which includes the hole's 160 m and counts the
   // driving undone by the load once, not twice. Fuel: 0.02 L before the hole, 0.011 L to k12, then 0.02 L after the load.
   {id: 'Q8-hole', description: 'a save load after a reading hole restores the run after the hole; the trip is the odometer difference',
-    readings: [...base(3), s(10, {fuelL: 399.90, linked: false}), s(11, {odometerM: 1220, fuelL: 399.89, x: 220, speedMps: 0}),
-      s(12, {odometerM: 1220, fuelL: 399.889, x: 220, speedMps: 0}), s(13, {odometerM: 1240, fuelL: 399.879, x: 240}), s(14, {odometerM: 1260, fuelL: 399.869, x: 260}),
-      s(15, {odometerM: 1220, fuelL: 399.8892, x: 220, speedMps: 0, gameClock: CLOCK_B, linked: false}), s(16, {odometerM: 1240, fuelL: 399.8792, x: 240, gameClock: CLOCK_B}),
-      s(17, {odometerM: 1260, fuelL: 399.8692, x: 260, gameClock: CLOCK_B})],
+    readings: [...base(3), late(10, {fuelL: 399.90, linked: false}), late(11, {odometerM: 1220, fuelL: 399.89, x: 220, speedMps: 0}),
+      late(12, {odometerM: 1220, fuelL: 399.889, x: 220, speedMps: 0}), late(13, {odometerM: 1240, fuelL: 399.879, x: 240}), late(14, {odometerM: 1260, fuelL: 399.869, x: 260}),
+      late(15, {odometerM: 1220, fuelL: 399.8892, x: 220, speedMps: 0, gameClock: CLOCK_B, linked: false}), late(16, {odometerM: 1240, fuelL: 399.8792, x: 240, gameClock: CLOCK_B}),
+      late(17, {odometerM: 1260, fuelL: 399.8692, x: 260, gameClock: CLOCK_B})],
     expected: {distanceM: 100, distance: 'partial', fuelUsedL: 0.051, fuel: 'partial', flags: ['distanceHole', 'distanceRestored', 'fuelHole'], cut: true, trip: {distanceM: 260, distance: 'complete'}}},
   // k4 drives back to k2's odometer, position and fuel on the same game clock; k2 is the moving save point (0.02 L).
   {id: 'Q8-running', description: 'an odometer regression inside a running step restores the run of its member like a load',
