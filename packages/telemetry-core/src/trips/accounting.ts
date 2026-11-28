@@ -26,7 +26,10 @@ export const POSITION_JUMP_MARGIN_METERS = 50;
  * jump, truck and transfer checks still apply.
  */
 export const READING_HOLE_SECONDS = 60;
-/** Two readings less than this apart are consecutive for a refuel amount and for a save-load or junction proof. */
+/**
+ * Two readings less than this apart are adjacent: a refuel amount and a save-load or junction proof need adjacent
+ * readings, and a refuel between readings that are not adjacent breaks engine-1 fuel.
+ */
 export const ADJACENT_READING_SECONDS = 5;
 const NS_PER_SECOND = 1_000_000_000n;
 const READING_HOLE_NS = BigInt(READING_HOLE_SECONDS) * NS_PER_SECOND;

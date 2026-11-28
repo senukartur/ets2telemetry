@@ -154,6 +154,21 @@ it.each([
   expect(history.filter(interval => interval.cause === 'refuel').map(interval => interval.detail?.addedLiters))
     .toEqual([discarded - before, after - loaded, after - loaded, 42]);
 });
+// The adjacency of refill readings is its own 5 s rule, shorter than a reading hole: at one pump the level rises 10 L over
+// 4 s and 20 L over the next 5 s. Only the first step is measured; the second is omitted.
+it('measures a refill step under 5 s and omits one of 5 s, both shorter than a reading hole', async () => {
+  const storage = await ws.open(), member = openMember(storage, 'A', 'root', []);
+  const levels: [number, number][] = [[0, 100], [4, 110], [9, 130]];
+  for (const [t, fuelL] of levels) {
+    const reading = s(t, {odometerM: 1_000, x: 0, speedMps: 0, fuelL});
+    ok(storage.appendSamples(member.script.session, [sampleOf(member, reading, true)], {uniqueSeconds: true}));
+    member.previous = reading;
+  }
+  ok(storage.commitEvent({message: member.script.event(r.fined()), effects: [{kind: 'completeness.add', interval: {kind: 'discontinuity', tripUuid: member.uuid, detail: {
+    annotation: true, cause: 'refuel', powertrain: 'diesel', addedLiters: 30, atMonotonicNs: ns(4),
+    readingClock: member.script.clockId, readingGameClock: GAME_CLOCK_1, refuelReadings: levels.map(([t, level]) => [ns(t), level])}}}]}));
+  expect(validateJournalTripDetail(ok(storage.journalTrip(member.uuid))).refuels).toEqual({dieselL: 10, electricKWh: 0, omitted: true});
+});
 
 describe('Journal refill verification limits', () => {
   function markRefill(storage: Storage, member: Member) {

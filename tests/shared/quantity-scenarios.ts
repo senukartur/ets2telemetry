@@ -90,6 +90,10 @@ export const QUANTITY_SCENARIOS: readonly QuantityScenario[] = [
   {id: 'Q3', description: 'a stationary refuel of 200 L counts consumption only',
     readings: [100.00, 99.99, 299.99, 299.98].map((fuelL, k) => s(k, {odometerM: 1000, x: 0, speedMps: 0, fuelL})),
     expected: {distanceM: 0, distance: 'complete', fuelUsedL: 0.02, fuel: 'complete', flags: ['fuelRefuelExcluded'], cut: false}},
+  // As Q3 with 30 s without readings around the refuel: what was consumed before the pump filled the tank was not seen.
+  {id: 'Q3-stall', description: 'a refuel across 30 s without readings counts the seen consumption only and breaks fuel',
+    readings: [100.00, 99.99, 299.99, 299.98].map((fuelL, k) => s(k, {t: k < 2 ? k : k + 29, odometerM: 1000, x: 0, speedMps: 0, fuelL})),
+    expected: {distanceM: 0, distance: 'complete', fuelUsedL: 0.02, fuel: 'partial', flags: ['fuelHole', 'fuelRefuelExcluded'], cut: false}},
   {id: 'Q4', description: 'a fuel increase of 4 ml within the noise band is subtracted',
     readings: [400, 399.99, 399.994, 399.984].map((fuelL, k) => s(k, {fuelL})),
     expected: {distanceM: 60, distance: 'complete', fuelUsedL: 0.016, fuel: 'complete', flags: none, cut: false}},

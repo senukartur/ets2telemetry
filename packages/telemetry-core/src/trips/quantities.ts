@@ -6,7 +6,7 @@
 // are stated in this file; the owner decisions E1-E7 they cite are in DECISION-LOG.md (ET-112), and docs/storage.md,
 // Schema version 10, describes the stored columns.
 import {FUEL_NOISE_LITERS} from '../derived';
-import {READING_HOLE_SECONDS} from './accounting';
+import {ADJACENT_READING_SECONDS, READING_HOLE_SECONDS} from './accounting';
 import {gameDistanceStep} from './game-distance';
 import {matchesSavedEndpoint} from './saved-endpoint';
 
@@ -138,8 +138,12 @@ export function advanceQuantities<R extends QuantityRun>(previous: QuantityPoint
     if (moved.kind === 'continuous') credit(moved.meters);
     else if (moved.kind === 'discontinuity' && moved.cause === 'odometer-regressed') restore('member');
     else { run = 'new'; flags |= F.distanceJump; }
-    // A decrease adds, an increase within the noise band is subtracted, and a refuel adds nothing.
-    if (!cut && !unproven) { if (fuelDelta > FUEL_NOISE_LITERS) flags |= F.fuelRefuelExcluded; else consume(); }
+    // A decrease adds, an increase within the noise band is subtracted, and a refuel adds nothing. A refuel between
+    // readings that are not adjacent hides the consumption before it, so it breaks fuel as a hole does.
+    if (!cut && !unproven) {
+      if (fuelDelta <= FUEL_NOISE_LITERS) consume();
+      else flags |= F.fuelRefuelExcluded | (step.seconds >= ADJACENT_READING_SECONDS ? F.fuelHole : 0);
+    }
   }
   if (step.kind === 'running' && step.linked) flags |= F.linked;
   return {point: {anchor, distanceM: distance, fuelUsedL: fuel, flags}, run, cut, unproven, savePoint,
