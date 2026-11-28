@@ -599,7 +599,7 @@ describe('REG-003/005/006/014 engine 1 storage lifecycle', () => {
     expect(found.facts).toEqual(accounting);
     expect(found.summary).toEqual(accounting);
   });
-  // A delivered trip whose readings stopped for 8 s mid-trip without the recorder link, as after a reconnect: the upload
+  // A delivered trip whose readings stopped for 60 s mid-trip without the recorder link, as after a reconnect: the upload
   // carries the whole odometer difference 1220 - 1000 m as complete, not the 60 m before the hole as partial.
   it('uploads the odometer difference across a reading hole as complete distance', async () => {
     gameOrigin = true;

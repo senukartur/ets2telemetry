@@ -129,7 +129,7 @@ describe('REG-008 SDK scaled game distance', () => {
 });
 
 describe('T17 thresholds', () => {
-  it('are the provisional named values of docs/trips.md', () => {
+  it('are the provisional named values of docs/trips.md, with the 5 s adjacency of refuel amounts and proofs', () => {
     expect([GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, ADJACENT_READING_SECONDS, MAX_PLAUSIBLE_SPEED_MPS]).toEqual([30, 60, 50, 60, 5, 100]);
   });
 });
