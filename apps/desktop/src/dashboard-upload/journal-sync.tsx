@@ -7,5 +7,5 @@ import {journalSyncView} from './view';
 
 export function JournalSyncBadge({row, language, testId = 'journal-row-sync'}: {row: JournalSyncRow; language: AppLanguage; testId?: string}) {
   const view = journalSyncView(row, language), Icon = row.state === 'sent' ? Check : row.state === 'held' ? Pause : row.state === 'sending' ? Upload : row.state === 'unavailable' ? CloudOff : row.state === 'unbound' ? Unlink : Clock;
-  return <Badge variant={view.tone} title={view.hint} data-testid={testId}><Icon aria-hidden="true" />{view.text}<span className="sr-only">. {view.hint}</span></Badge>;
+  return <Badge variant={view.tone} title={view.hint} data-testid={testId}><Icon aria-hidden="true" /><span>{view.text}</span><span className="sr-only">. {view.hint}</span></Badge>;
 }

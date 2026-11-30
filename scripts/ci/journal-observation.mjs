@@ -308,7 +308,8 @@ export async function runJournalSeeded({dashboard, record}) {
     await clickTestId(dashboard, 'journal-list-previous');
     await until(dashboard, listState, {page, count: 50, first: page === 1 ? T.paging : filler(60)});
   }
-  assert.equal(await dashboard.getByTestId('journal-row-mode').first().evaluate(node => (node.closest('.yu-badge-label') ?? node).textContent), 'TruckersMP · ambiguous evidence');
+  // The row's mode is an icon badge; its whole text is the badge's accessible name.
+  assert.equal(await dashboard.getByTestId('journal-row-mode').first().getAttribute('aria-label'), 'TruckersMP · ambiguous evidence');
   const paging = await openDetail(dashboard, T.paging);
   assert.equal(await dashboard.getByTestId('journal-detail-mode').evaluate(node => (node.closest('.yu-badge-label') ?? node).textContent), 'TruckersMP · ambiguous evidence');
   record.pagingSummary = {toll: paging.fields['money-toll'] ?? null, samples: paging.fields['samples-sampleCount'] ?? null};
