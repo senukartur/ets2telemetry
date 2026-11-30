@@ -150,12 +150,13 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-journal-table { min-width: 940px; table-layout: fixed; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .yu-journal-col-started { width: 120px; }
 .yu-journal-col-game { width: 92px; }
-.yu-journal-col-job { width: 152px; }
+.yu-journal-col-job { width: 160px; }
 .yu-journal-col-route { width: 24%; }
 .yu-journal-col-distance { width: 100px; }
 .yu-journal-col-income { width: 104px; }
-.yu-journal-col-outcome { width: 56px; }
-.yu-journal-col-recording { width: 70px; }
+/* The two icon columns are as wide as their longer English headers. */
+.yu-journal-col-outcome { width: 68px; }
+.yu-journal-col-recording { width: 76px; }
 .yu-journal-col-site { width: 56px; }
 .yu-journal-table th { height: 34px; padding: 0 8px; background: var(--yu-bg-app); color: var(--yu-text-muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .yu-journal-table td { height: 40px; padding: 0 8px; overflow: hidden; vertical-align: middle; white-space: nowrap; text-overflow: ellipsis; }
@@ -166,8 +167,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-journal-table .yu-journal-num { text-align: right; }
 .yu-journal-table [data-testid="journal-row-started"], .yu-journal-table [data-testid="journal-row-expected"] { color: var(--yu-text-secondary); }
 .yu-journal-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.yu-journal-line > :not(.yu-journal-open) { flex: none; }
-.yu-journal-table .yu-cargo-badges { flex-wrap: nowrap; }
+.yu-journal-table .yu-cargo-badges { flex: none; flex-wrap: nowrap; }
 /* The cargo name opens the trip and is the only part of the cell that gives way: it ends in an ellipsis and never wraps. */
 .yu-journal-open { min-width: 0; padding: 0; border: 0; background: transparent; color: var(--yu-text-strong); font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
 .yu-journal-open > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -194,19 +194,21 @@ h1[tabindex="-1"]:focus { outline: none; }
   .yu-journal-table .yu-journal-status [data-slot="badge"] > span:not(.sr-only) { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @container journal (width >= 1600px) {
-  .yu-journal-col-route { width: 22%; }
-  .yu-journal-col-outcome, .yu-journal-col-site { width: 124px; }
-  .yu-journal-col-recording { width: 140px; }
+  .yu-journal-col-route { width: 20%; }
+  .yu-journal-col-outcome { width: 132px; }
+  .yu-journal-col-recording { width: 144px; }
+  .yu-journal-col-site { width: 156px; }
 }
 @container journal (width < 1360px) {
   .yu-journal-table :is(th,td) { padding: 0 4px; }
-  .yu-journal-col-started { width: 116px; }
+  .yu-journal-col-started { width: 112px; }
   .yu-journal-col-game { width: 80px; }
   .yu-journal-col-job { width: 48px; }
-  .yu-journal-col-route { width: 168px; }
+  .yu-journal-col-route { width: 16%; }
   .yu-journal-col-distance, .yu-journal-col-income { width: 88px; }
-  .yu-journal-col-outcome, .yu-journal-col-site { width: 52px; }
-  .yu-journal-col-recording { width: 64px; }
+  .yu-journal-col-outcome { width: 62px; }
+  .yu-journal-col-recording { width: 68px; }
+  .yu-journal-col-site { width: 48px; }
   .yu-journal-table .yu-journal-job [data-slot="badge"], .yu-journal-table .yu-hm-badge { width: var(--yu-control-h-xs); padding: 0; }
   .yu-journal-table .yu-journal-job [data-slot="badge"] > span:not(.sr-only), .yu-journal-table .yu-hm-badge > span, .yu-journal-route > small, .yu-journal-full { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .yu-journal-short { display: inline; }

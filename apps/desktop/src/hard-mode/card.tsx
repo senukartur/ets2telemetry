@@ -11,7 +11,7 @@ import type {HardModeController} from './use-status';
 import {hardModeView, hardModeState, hardModeLossText, hardModeRatioText, hardModeDiagnosticText} from './view';
 
 export function HardModeBadge({short = false, language = 'en'}: {short?: boolean; language?: AppLanguage}) {
-  return <Badge variant="ok" className="yu-hm-badge" data-testid="hard-mode-badge" aria-label={t('hm.title', undefined, language)}><Flame className="size-3" aria-hidden="true" /><span>{short ? 'HM' : t('hm.title', undefined, language)}</span></Badge>;
+  return <Badge variant="ok" className="yu-hm-badge" data-testid="hard-mode-badge" aria-label={t('hm.title', undefined, language)} {...(short ? {title: t('hm.title', undefined, language)} : {})}><Flame className="size-3" aria-hidden="true" /><span>{short ? 'HM' : t('hm.title', undefined, language)}</span></Badge>;
 }
 
 const HM_MARKS = {pass: '✓', fail: '✕', unknown: '?'} as const;

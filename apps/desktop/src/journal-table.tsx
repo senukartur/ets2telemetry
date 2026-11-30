@@ -1,5 +1,5 @@
 import React from 'react';
-import {ArrowDown, ArrowUp, ArrowUpDown, CircleHelp} from 'lucide-react';
+import {ArrowDown, ArrowUp, ArrowUpDown, Hourglass} from 'lucide-react';
 import type {AppLanguage, JournalGame, JournalTripsQuery, JournalTripSync} from '../../../packages/contracts/src';
 // Relative imports, so that renderer tests load the table without the '@' alias (like shell/settings-layout.tsx).
 import {Badge} from './components/ui/badge';
@@ -61,11 +61,11 @@ export function TripTable({rows, sync, language, onOpen, sort, onSort, busy}: {
           </div></TableCell>
           <TableCell className="yu-journal-job"><JobTypeBadge job={row.jobType} language={language} compact testId="journal-row-job-type" noteTestId="journal-row-job-sub" /></TableCell>
           <TableCell title={`${row.route} · ${row.companies}`}><div className="yu-journal-line yu-journal-route"><span data-testid="journal-row-route">{row.route}</span><small data-testid="journal-row-companies">{row.companies}</small></div></TableCell>
-          <TableCell className="yu-journal-num" data-testid="journal-row-observed">{row.observedDistance}</TableCell>
-          <TableCell className="yu-journal-num" data-testid="journal-row-expected">{row.expectedIncome}</TableCell>
+          <TableCell className="yu-journal-num" title={row.observedDistance} data-testid="journal-row-observed">{row.observedDistance}</TableCell>
+          <TableCell className="yu-journal-num" title={row.expectedIncome} data-testid="journal-row-expected">{row.expectedIncome}</TableCell>
           <TableCell className="yu-journal-status" data-testid="journal-row-outcome"><OutcomeBadge outcome={row.outcomeKind} text={row.outcome} compact /></TableCell>
           <TableCell className="yu-journal-status"><div className="yu-journal-line"><CompletenessBadge badge={row.completeness} compact testId="journal-row-completeness" />
-            {row.membership ? <span className="yu-journal-membership" data-testid="journal-row-membership"><InfoHint label={t('ui.moreAbout', {v: row.membership}, language)} icon={<CircleHelp aria-hidden="true" />}><strong>{row.membership}.</strong> {text('j.membershipPendingHint')}</InfoHint></span> : null}</div></TableCell>
+            {row.membership ? <span className="yu-journal-membership" data-testid="journal-row-membership"><InfoHint label={t('ui.moreAbout', {v: row.membership}, language)} icon={<Hourglass aria-hidden="true" />}><strong>{row.membership}.</strong> {text('j.membershipPendingHint')}</InfoHint></span> : null}</div></TableCell>
           {site ? <TableCell className="yu-journal-status"><JournalSyncBadge row={site} language={language} /></TableCell> : sync ? <TableCell className="yu-journal-status" /> : null}
         </TableRow>;
       })}

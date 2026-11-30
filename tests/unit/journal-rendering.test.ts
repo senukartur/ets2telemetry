@@ -58,7 +58,8 @@ describe('TripTable (ET-076)', () => {
     const html = render([{...ITEM, isHardMode: true}], 'ru');
     expect(html.match(/<span[^>]*data-testid="hard-mode-badge"[^>]*>/)?.[0]).toContain('data-variant="ok"');
     expect(html).toContain('lucide-flame');
-    expect(html).toContain('aria-label="Hard Mode"');
+    // The narrow card hides the letters, so the short badge also names itself on hover.
+    expect(html).toContain('aria-label="Hard Mode" title="Hard Mode"');
     expect(render([ITEM], 'ru')).not.toContain('hard-mode-badge');
   });
   it('shows the compact date and preserves the full date in its title', () => {
@@ -133,7 +134,9 @@ describe('TripTable (ET-076)', () => {
     const html = render([cargo], 'ru');
     expect(html.match(/data-testid="journal-row-open"/g)).toHaveLength(1);
     expect(html).toMatch(/<button type="button" class="yu-journal-open" title="Steel" aria-label="Открыть рейс Steel" data-testid="journal-row-open"><span data-testid="journal-row-cargo">Steel<\/span><\/button>/);
-    expect(html).toContain('data-testid="journal-row-observed">0.0 км</td>');
+    // A value too long for its column ends in an ellipsis, so both number cells carry their text as a title.
+    expect(html).toContain('title="0.0 км" data-testid="journal-row-observed">0.0 км</td>');
+    expect(html).toContain('title="—" data-testid="journal-row-expected">—</td>');
     expect(html).not.toContain('journal-row-planned');
     // The companies follow the route on the same line; the cell title keeps them when a narrow card hides them.
     expect(html).toMatch(/<td[^>]*title="[^"]* · Vltava · Donau"><div class="yu-journal-line yu-journal-route"><span data-testid="journal-row-route">[^<]*<\/span><small data-testid="journal-row-companies">Vltava · Donau<\/small><\/div><\/td>/);
@@ -145,7 +148,7 @@ describe('TripTable (ET-076)', () => {
     expect(marked).toContain('data-testid="journal-row-observed">0.0 km</td>');
     expect(marked).not.toContain('journal-row-planned');
     expect(marked).not.toContain('journal-row-distance-partial');
-    expect(marked).toMatch(/data-testid="journal-row-membership">.*?<button[^>]*aria-label="More about: Profile check pending"[^>]*><svg[^>]*lucide-circle-help/);
+    expect(marked).toMatch(/data-testid="journal-row-membership">.*?<button[^>]*aria-label="More about: Profile check pending"[^>]*><svg[^>]*lucide-hourglass/);
     expect(marked).toContain('<strong>Profile check pending.</strong>');
     expect(marked).toContain('This recording may still join an earlier trip of the same job if the profile is confirmed in this game session; otherwise it stays separate.');
     expect(render([{...ITEM, accounting, membership: 'pending'}], 'ru')).toContain('<strong>Ожидает проверки профиля.</strong>');

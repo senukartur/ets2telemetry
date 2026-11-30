@@ -1252,6 +1252,37 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         const rowHeights = await dashboard.getByTestId('journal-row').evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().height)));
         assert.ok(rowHeights.every(height => height === rowHeights[0]) && rowHeights[0] <= 42, `UI_JOURNAL_ONE_LINE_${size.width}: ${[...new Set(rowHeights)].join(',')}`);
         if (size.width >= 1280) assert.equal(await dashboard.getByTestId('journal-table').evaluate(node => node.parentElement.scrollWidth <= node.parentElement.clientWidth), true, 'UI_JOURNAL_FITS_1280');
+        // The labels follow the table card's width: icons below 1360 px, the job type and companies from there, and labelled statuses from 1600 px. A header never leaves its column.
+        const journalLayout = () => dashboard.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => {
+          const d = globalThis.document, row = d.querySelector('[data-testid="journal-row"]'), shown = selector => row.querySelector(selector).getBoundingClientRect().width > 2;
+          const headersFit = [...d.querySelectorAll('[data-testid="journal-table"] thead th')].every(th => {
+            const box = th.getBoundingClientRect(), walker = d.createTreeWalker(th, globalThis.NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const parent = node.parentElement;
+              if (parent.closest('.sr-only') || parent.getBoundingClientRect().width <= 2) continue;
+              const range = d.createRange(); range.selectNodeContents(node);
+              const text = range.getBoundingClientRect();
+              if (text.width > 0 && (text.left < box.left - 0.5 || text.right > box.right + 0.5)) return false;
+            }
+            return true;
+          });
+          resolve({card: d.querySelector('.yu-journal-card').clientWidth, job: shown('[data-testid="journal-row-job-type"] > span'), companies: shown('[data-testid="journal-row-companies"]'),
+            outcome: shown('[data-testid="journal-row-outcome"] [data-slot="badge"] > span'), recording: shown('[data-testid="journal-row-completeness"] > span'), headersFit});
+        })));
+        const narrow = await journalLayout();
+        assert.deepEqual({...narrow, card: null}, {card: null, job: false, companies: false, outcome: false, recording: false, headersFit: true}, `UI_JOURNAL_NARROW_${language}_${size.width}: ${narrow.card}`);
+        if (size === sizes[0]) {
+          for (const [zoom, min, max, labels] of [[0.75, 1360, 1600, false], [0.6, 1600, Infinity, true]]) {
+            await dashboardZoom(application, zoom);
+            try {
+              await dashboard.waitForFunction(width => globalThis.innerWidth >= width, Math.floor(size.width / zoom) - 2, {timeout: 5000});
+              const layout = await journalLayout();
+              assert.ok(layout.card >= min && layout.card < max, `UI_JOURNAL_CARD_${zoom}: ${layout.card}`);
+              assert.deepEqual({...layout, card: null}, {card: null, job: true, companies: true, outcome: labels, recording: labels, headersFit: true}, `UI_JOURNAL_WIDE_${language}_${zoom}: ${layout.card}`);
+            } finally {await dashboardZoom(application, 1);}
+          }
+          await dashboard.waitForFunction(width => globalThis.innerWidth <= width, size.width, {timeout: 5000});
+        }
         (record.journalRowHeights ??= []).push({language, size, rowHeight: await dashboard.locator('[data-trip="7f000000-0000-4000-8000-00000000006d"]').evaluate(node => node.getBoundingClientRect().height)});
         assert.ok(await modeRow.getByTestId('journal-row-mode').evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
         await save('list', language, size);
