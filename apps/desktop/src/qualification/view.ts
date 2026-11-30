@@ -10,6 +10,22 @@ export function qualificationKilometres(value:string|number):string {
   const [whole,fraction='']=String(value).split('.'),padded=whole.padStart(4,'0');
   const km=padded.slice(0,-3).replace(/^0+(?=\d)/,''),remainder=(padded.slice(-3)+fraction).replace(/0+$/,'');return km+(remainder?'.'+remainder:'');
 }
+function roundedKilometres(metres: string): bigint {
+  // Half a kilometre is exactly 500 metres, so sub-metre digits do not affect rounding.
+  const [wholeMetres] = metres.split('.', 1);
+  return (BigInt(wholeMetres) + 500n) / 1000n;
+}
+export function qualificationDistanceProgress(credited: string, required: string | null, remaining: string | null, language: AppLanguage) {
+  const creditedKm = roundedKilometres(credited);
+  const requiredKm = required === null ? null : roundedKilometres(required);
+  const format = (km: bigint) => qualificationNumber(km.toString(), language);
+  let remainingText = remaining;
+  if (remaining !== null && remaining !== '0') {
+    const remainingKm = requiredKm === null ? roundedKilometres(remaining) : requiredKm - creditedKm;
+    remainingText = remainingKm > 0n ? format(remainingKm) : '< 1';
+  }
+  return {credited: format(creditedKm), required: requiredKm === null ? null : format(requiredKm), remaining: remainingText};
+}
 export interface QualificationRuleRow {id:QualificationWire['Rule']['rule'];label:string;limit:string;observed:string|null;result:'pass'|'fail'|'unknown'|null;reasons:string[]}
 export function qualificationRuleRows(limits:QualificationWire['Limits'],rules:QualificationWire['Rule'][]|null,display:QualificationWire['TrailerDisplay'][],language:AppLanguage,currentHardMode?:'pass'|'fail'):QualificationRuleRow[]{
   const c=qualificationCopy[language],number=(v:string)=>qualificationNumber(v,language),kg=language==='ru'?'кг':'kg',km=language==='ru'?'км':'km';

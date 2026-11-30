@@ -4,7 +4,7 @@ import type {HardModeAssessment} from '../../../../packages/contracts/src/hard-m
 import {qualificationPercentage,type QualificationGame,type QualificationState,type QualificationWire} from '../../../../packages/contracts/src/qualification';
 import {Button} from '../components/ui/button';
 import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
-import {qualificationCopy,qualificationNumber,qualificationRuleRows,qualificationKilometres} from './view';
+import {qualificationCopy,qualificationDistanceProgress,qualificationNumber,qualificationRuleRows} from './view';
 import {QualificationMedal} from './medal';
 import {useQualification} from './use-qualification';
 import {qualificationCurrentHardMode,qualificationGuideCue} from '../overlay-qualification';
@@ -14,9 +14,20 @@ export function QualificationRules({limits,rules,display,language,currentHardMod
     {row.result?<div className="qualification-check"><QualificationMedal cue={row.result==='unknown'?'neutral':row.result} label={row.result==='pass'?c.pass:row.result==='fail'?c.fail:c.unknown}/><span>{row.result==='pass'?c.pass:row.result==='fail'?c.fail:c.unknown}</span>{row.reasons.map(reason=><small key={reason}>{reason}</small>)}</div>:null}
   </div>)}</div>;
 }
-function Progress({label,credited,required,remaining,language,distance=false}:{label:string;credited:string|number;required:string|number|null;remaining:string|number|null;language:AppLanguage;distance?:boolean}){
-  const c=qualificationCopy[language],display=(value:string|number)=>qualificationNumber(distance?qualificationKilometres(value):value,language),percent=qualificationPercentage(String(credited),required===null?null:String(required));return <div className="qualification-progress"><strong>{label}</strong><p>{display(credited)}{required!==null?` / ${display(required)}`:''}</p>
-    {percent!==null?<progress aria-label={label} max={100} value={percent}/>:<p className="text-muted-foreground">{c.unset}</p>}{remaining!==null?<small>{c.remaining}: {display(remaining)}</small>:null}</div>;
+type ProgressValues<T> = {credited: T; required: T | null; remaining: T | null};
+type ProgressProps = {label: string; language: AppLanguage} & (
+  (ProgressValues<string> & {distance: true}) | (ProgressValues<number> & {distance?: false})
+);
+function Progress({label, credited, required, remaining, language, distance}: ProgressProps) {
+  const c = qualificationCopy[language];
+  const text = distance ? qualificationDistanceProgress(credited, required, remaining, language) : {
+    credited: qualificationNumber(credited, language),
+    required: required === null ? null : qualificationNumber(required, language),
+    remaining: remaining === null ? null : qualificationNumber(remaining, language),
+  };
+  const percent = qualificationPercentage(String(credited), required === null ? null : String(required));
+  return <div className="qualification-progress"><strong>{label}</strong><p>{text.credited}{text.required!==null?` / ${text.required}`:''}</p>
+    {percent!==null?<progress aria-label={label} max={100} value={percent}/>:<p className="text-muted-foreground">{c.unset}</p>}{text.remaining!==null?<small>{c.remaining}: {text.remaining}</small>:null}</div>;
 }
 export function QualificationScreenView({state,language,onGame,onRefresh,hardMode='unknown'}:{state:QualificationState;language:AppLanguage;onGame:(game:QualificationGame)=>void;onRefresh:()=>void;hardMode?:HardModeAssessment['state']}){
   const c=qualificationCopy[language],snapshot=state.snapshot,assignment=snapshot?.assignment,progress=snapshot?.progress;
