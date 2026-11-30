@@ -683,7 +683,10 @@ async function capture({page, application, config, record, name, language, size,
         const style = globalThis.getComputedStyle(node), icon = node.querySelector(':scope > svg'), iconStyle = icon ? globalThis.getComputedStyle(icon) : null;
         const variant = node.getAttribute('data-variant'), tone = ['ok', 'warn', 'error', 'neutral', 'info', 'ets2', 'ats'].includes(variant) ? variant : variant === 'destructive' ? 'error' : variant === 'link' ? 'info' : 'neutral';
         const rgb = token => `rgb(${[1, 3, 5].map(index => Number.parseInt(style.getPropertyValue(token).trim().slice(index, index + 2), 16)).join(', ')})`;
-        return {id: node.getAttribute('data-testid') ?? node.className, height: node.getBoundingClientRect().height,
+        // A Journal row badge without a visible label is an icon; in a status column it is a bare mark.
+        const labelled = [...node.childNodes].some(child => child.nodeType === 3 ? child.textContent.trim() !== '' : child.tagName === 'SPAN' && !child.classList.contains('sr-only') && child.getBoundingClientRect().width > 2);
+        const form = labelled || !node.closest('.yu-journal-table') ? 'label' : node.closest('.yu-journal-status') ? 'mark' : 'icon';
+        return {id: node.getAttribute('data-testid') ?? node.className, form, height: node.getBoundingClientRect().height,
           geometry: [style.fontSize, style.fontWeight, style.lineHeight, style.borderRadius, style.paddingLeft, style.paddingRight, style.columnGap],
           border: Number.parseFloat(style.borderTopWidth), referenceBorder,
           colors: [style.color, style.backgroundColor], expectedColors: [rgb(`--yu-badge-${tone}-fg`), rgb(`--yu-badge-${tone}-bg`)],
@@ -693,9 +696,9 @@ async function capture({page, application, config, record, name, language, size,
     assert.ok(badges.length > 0, `UI_BADGES_PRESENT_${config.uiCase}_${name}_${language}`);
     assert.deepEqual(badges.filter(badge => Math.abs(badge.height - 20) > .1), [], `UI_BADGE_HEIGHT_${config.uiCase}_${name}_${language}`);
     for (const badge of badges) {
-      assert.deepEqual(badge.geometry, ['12px', '500', '16px', '4px', '7px', '7px', '5px'], `UI_BADGE_STYLE_${badge.id}`);
+      assert.deepEqual(badge.geometry, ['12px', '500', '16px', '4px', ...(badge.form === 'label' ? ['7px', '7px'] : ['0px', '0px']), '5px'], `UI_BADGE_STYLE_${badge.id}`);
       assert.ok(Math.abs(badge.border - badge.referenceBorder) < .01, `UI_BADGE_BORDER_${badge.id}: ${badge.border} / ${badge.referenceBorder}`);
-      assert.deepEqual(badge.colors, badge.expectedColors, `UI_BADGE_COLORS_${badge.id}`);
+      assert.deepEqual(badge.colors, badge.form === 'mark' ? [badge.expectedColors[0], 'rgba(0, 0, 0, 0)'] : badge.expectedColors, `UI_BADGE_COLORS_${badge.id}`);
       if (badge.icon) assert.deepEqual(badge.icon, ['13px', '13px', 1.8, '0px'], `UI_BADGE_ICON_${badge.id}`);
     }
   }

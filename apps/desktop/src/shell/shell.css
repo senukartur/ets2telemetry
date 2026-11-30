@@ -189,8 +189,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 @container journal (width < 1600px) {
   .yu-journal-table .yu-journal-status { text-align: center; }
   .yu-journal-table .yu-journal-status .yu-journal-line { justify-content: center; }
-  .yu-journal-table .yu-journal-status [data-slot="badge"] { width: 16px; height: 16px; min-height: 16px; padding: 0; overflow: visible; border-color: transparent; background: transparent; }
-  .yu-journal-table .yu-journal-status [data-slot="badge"] > svg { width: 16px !important; height: 16px !important; stroke-width: 2; }
+  .yu-journal-table .yu-journal-status [data-slot="badge"] { width: var(--yu-control-h-xs); padding: 0; border-color: transparent; background: transparent; }
   .yu-journal-table .yu-journal-status [data-slot="badge"] > span:not(.sr-only) { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @container journal (width >= 1600px) {
