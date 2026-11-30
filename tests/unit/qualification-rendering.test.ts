@@ -44,6 +44,20 @@ describe('qualification presentation (REG-009/014/016)',()=>{
     const terminal=structuredClone(state);Object.assign(terminal.snapshot.progress!,{terminal:true,nextLevel:null,remainingTrips:null,remainingDistanceM:null});
     expect(renderToStaticMarkup(React.createElement(QualificationScreenView,{state:terminal,language,onGame:()=>undefined,onRefresh:()=>undefined}))).not.toContain('<progress ');
   });
+  it.each([
+    {language: 'en', totals: '4,684 / 20,001', remaining: 'Remaining: 15,316'},
+    {language: 'ru', totals: '4\u00a0684 / 20\u00a0001', remaining: 'Осталось: 15\u00a0316'},
+  ] as const)('rounds progress distances to whole kilometres in $language', ({language, totals, remaining}) => {
+    const current = structuredClone(snapshot);
+    current.progress!.creditedDistanceM = '4684499.13671875';
+    current.progress!.conditions.requiredDistanceM = '20000500';
+    current.progress!.remainingDistanceM = '15316000.86328125';
+    const state = {...initialQualificationState('ets2', owner), snapshot: current};
+    const html = renderToStaticMarkup(React.createElement(QualificationScreenView, {state, language, onGame: () => undefined, onRefresh: () => undefined}));
+    expect(html).toContain(`<p>${totals}</p>`);
+    expect(html).toContain(`<small>${remaining}</small>`);
+    expect(html).toMatch(/<progress [^>]+value="23\.42"/);
+  });
   it('keeps conversion exact and rejects a foreign snapshot owner',()=>{
     expect(qualificationKilometres('200000.125')).toBe('200.000125');expect(qualificationKilometres('0.000000000000000001')).toBe('0.000000000000000000001');
     const state={...initialQualificationState('ets2',owner),snapshot};expect(isQualificationState(state)).toBe(true);expect(isQualificationState({...state,owner:{...owner,accountId:'foreign'}})).toBe(false);

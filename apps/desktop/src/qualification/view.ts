@@ -10,6 +10,11 @@ export function qualificationKilometres(value:string|number):string {
   const [whole,fraction='']=String(value).split('.'),padded=whole.padStart(4,'0');
   const km=padded.slice(0,-3).replace(/^0+(?=\d)/,''),remainder=(padded.slice(-3)+fraction).replace(/0+$/,'');return km+(remainder?'.'+remainder:'');
 }
+export function qualificationProgressDistance(value: string | number, language: AppLanguage): string {
+  // Half a kilometre is exactly 500 metres, so sub-metre digits do not affect rounding.
+  const [wholeMetres] = String(value).split('.', 1);
+  return qualificationNumber(((BigInt(wholeMetres) + 500n) / 1000n).toString(), language);
+}
 export interface QualificationRuleRow {id:QualificationWire['Rule']['rule'];label:string;limit:string;observed:string|null;result:'pass'|'fail'|'unknown'|null;reasons:string[]}
 export function qualificationRuleRows(limits:QualificationWire['Limits'],rules:QualificationWire['Rule'][]|null,display:QualificationWire['TrailerDisplay'][],language:AppLanguage,currentHardMode?:'pass'|'fail'):QualificationRuleRow[]{
   const c=qualificationCopy[language],number=(v:string)=>qualificationNumber(v,language),kg=language==='ru'?'кг':'kg',km=language==='ru'?'км':'km';
