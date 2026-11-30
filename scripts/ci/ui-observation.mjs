@@ -1200,11 +1200,11 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         assert.equal(await dashboard.getByTestId('journal-search-planned').count(), 0);
         // ET-076 (mockup T3): the columns and filter options in both languages, Refresh in the top bar and the totals under the title.
         const journalHeaders = await dashboard.locator('[data-testid="journal-table"] thead th').evaluateAll(cells => cells.map(cell => {
-          const copy = cell.cloneNode(true); copy.querySelectorAll('.sr-only').forEach(node => node.remove()); return copy.textContent.trim();
+          const copy = cell.cloneNode(true); copy.querySelectorAll('.sr-only,[aria-hidden="true"]').forEach(node => node.remove()); return copy.textContent.trim();
         }));
         assert.deepEqual(journalHeaders, language === 'en'
-          ? ['Started', 'Game · mode', 'Cargo', 'Job type', 'Route', 'Distance', 'Revenue', 'Outcome', 'Recording', '']
-          : ['Начало', 'Игра · режим', 'Груз', 'Тип заказа', 'Маршрут', 'Дистанция', 'Выручка', 'Итог', 'Запись', '']);
+          ? ['Started', 'Game', 'Cargo', 'Job type', 'Route', 'Distance', 'Revenue', 'Outcome', 'Recording']
+          : ['Начало', 'Игра', 'Груз', 'Тип заказа', 'Маршрут', 'Дистанция', 'Выручка', 'Итог', 'Запись']);
         assert.equal(await dashboard.getByTestId('journal.count').innerText(), language === 'en' ? '120 trips · 1.1 h recorded' : '120 рейсов · 1,1 ч записано');
         assert.equal(await dashboard.getByTestId('journal-list-refresh').evaluate(node => node.closest('.yu-topbar-actions') !== null), true, 'UI_JOURNAL_REFRESH_IN_TOP_BAR');
         const filterOptions = async (testId) => {
@@ -1238,14 +1238,20 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         assert.equal(await dashboard.getByTestId('journal-row-game-name').first().evaluate(node => globalThis.getComputedStyle(node).whiteSpace), 'nowrap');
         const modeLabel = language === 'en' ? 'TruckersMP · ambiguous evidence' : 'TruckersMP · неоднозначные данные';
         const modeRow = dashboard.getByTestId('journal-row').first();
-        assert.equal(await modeRow.getByTestId('journal-row-mode').evaluate(node => (node.closest('.yu-badge-label') ?? node).textContent), modeLabel);
+        // The row's mode is an icon badge: its whole text, the evidence note included, is its accessible name and title.
+        assert.equal(await modeRow.getByTestId('journal-row-mode').getAttribute('aria-label'), modeLabel);
+        assert.equal(await modeRow.getByTestId('journal-row-mode').getAttribute('title'), modeLabel);
         const singlePlayerBadge = dashboard.locator('[data-trip="7f000000-0000-4000-8000-00000000006d"]').getByTestId('journal-row-mode');
-        assert.equal(await singlePlayerBadge.innerText(), language === 'en' ? 'Single-player' : 'Одиночная игра');
+        assert.equal(await singlePlayerBadge.getAttribute('aria-label'), language === 'en' ? 'Single-player' : 'Одиночная игра');
         assert.equal(await singlePlayerBadge.getAttribute('data-variant'), 'neutral');
         assert.equal(await singlePlayerBadge.locator('.lucide-user-round').count(), 1);
         assert.equal(await singlePlayerBadge.locator('.lucide-triangle-alert').count(), 0);
-        assert.equal(await dashboard.getByTestId('journal-row-game').locator('.yu-info-hint,[role="tooltip"],[title]').count(), 0, 'UI_JOURNAL_MODE_NO_TOOLTIPS');
+        assert.equal(await dashboard.getByTestId('journal-row-game').locator('.yu-info-hint,[role="tooltip"]').count(), 0, 'UI_JOURNAL_MODE_NO_HINT_BUTTONS');
         await dashboard.locator('[data-testid="journal-table"]').evaluate(node => {node.parentElement.scrollLeft = 0;});
+        // Every trip is one line: all rows of the page have the same height, and at 1280 px the table needs no sideways scroll.
+        const rowHeights = await dashboard.getByTestId('journal-row').evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().height)));
+        assert.ok(rowHeights.every(height => height === rowHeights[0]) && rowHeights[0] <= 42, `UI_JOURNAL_ONE_LINE_${size.width}: ${[...new Set(rowHeights)].join(',')}`);
+        if (size.width >= 1280) assert.equal(await dashboard.getByTestId('journal-table').evaluate(node => node.parentElement.scrollWidth <= node.parentElement.clientWidth), true, 'UI_JOURNAL_FITS_1280');
         (record.journalRowHeights ??= []).push({language, size, rowHeight: await dashboard.locator('[data-trip="7f000000-0000-4000-8000-00000000006d"]').evaluate(node => node.getBoundingClientRect().height)});
         assert.ok(await modeRow.getByTestId('journal-row-mode').evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
         await save('list', language, size);

@@ -9,7 +9,7 @@ import {Tooltip, TooltipContent, TooltipProvider, TooltipTrigger} from './compon
  * hidden element that stays in the document, so a screen reader hears it without opening the tooltip and observations can
  * still read it by `testId`.
  */
-export function InfoHint({label, children, side = 'top', align = 'center', testId, id: descriptionId}: {
+export function InfoHint({label, children, side = 'top', align = 'center', testId, id: descriptionId, icon}: {
   /** The subject, read as "More about: <label>"-style accessible name by the caller's text. */
   label: string;
   children: React.ReactNode;
@@ -19,11 +19,13 @@ export function InfoHint({label, children, side = 'top', align = 'center', testI
   testId?: string;
   /** The hidden description's id, for a control that is described by the same text (aria-describedby). */
   id?: string;
+  /** Replaces the Info icon where the hint is itself a status mark, as the pending profile check in a Journal row. */
+  icon?: React.ReactNode;
 }) {
   const generated = useId(), id = descriptionId ?? generated;
   return <span className="yu-info-hint-wrap">
     <TooltipProvider delayDuration={150} skipDelayDuration={0}><Tooltip><TooltipTrigger asChild>
-      <button type="button" className="yu-info-hint" aria-label={label} aria-describedby={id}><Info aria-hidden="true" /></button>
+      <button type="button" className="yu-info-hint" aria-label={label} aria-describedby={id}>{icon ?? <Info aria-hidden="true" />}</button>
     </TooltipTrigger><TooltipContent side={side} align={align} data-testid={testId ? `${testId}-tooltip` : undefined}>
       <div className="space-y-1.5">{children}</div>
     </TooltipContent></Tooltip></TooltipProvider>

@@ -35,37 +35,49 @@ function BadgeLabel({children, note, noteTestId}: {children: React.ReactNode; no
   return note ? <span className="yu-badge-label">{children}<small className="yu-badge-note" data-testid={noteTestId}>{note}</small></span> : children;
 }
 
-export function ModeBadge({mode, testId}: {mode: Pick<JournalModeBadge, 'kind' | 'text' | 'tone'>; testId?: string}) {
+/**
+ * `compact` is the Journal row form of a badge: one line, nothing below it. An icon-only badge names itself for assistive
+ * technology and in its title; a labelled one keeps its note in the title and in hidden text beside it.
+ */
+export function ModeBadge({mode, testId, compact = false}: {mode: Pick<JournalModeBadge, 'kind' | 'text' | 'tone'>; testId?: string; compact?: boolean}) {
   const [label, ...notes] = mode.text.split(' · ');
   const Icon = mode.tone === 'warn' ? TriangleAlert : mode.kind === 'single-player' ? UserRound
     : ['truckersmp', 'haulmp', 'convoy'].includes(mode.kind) ? UsersRound : CircleHelp;
+  if (compact) return <Badge variant={mode.tone} className="yu-badge-icon" role="img" aria-label={mode.text} title={mode.text} data-testid={testId} data-kind={mode.kind}><Icon aria-hidden="true" /></Badge>;
   return <BadgeLabel note={notes.length ? ` · ${notes.join(' · ')}` : null}><Badge variant={mode.tone} data-testid={testId} data-kind={mode.kind}>
     <Icon aria-hidden="true" /><span>{label}</span></Badge></BadgeLabel>;
 }
 
-export function JobTypeBadge({job, language, testId, noteTestId}: {job: JournalJobBadge | JournalJobLine; language: AppLanguage; testId?: string; noteTestId?: string}) {
+export function JobTypeBadge({job, language, testId, noteTestId, compact = false}: {job: JournalJobBadge | JournalJobLine; language: AppLanguage; testId?: string; noteTestId?: string; compact?: boolean}) {
   const [label, ...notes] = job.text.split(' · ');
   const unknown = job.kind === 'unavailable' || job.kind === 'other';
   const Icon = job.kind === 'world-of-trucks' ? Globe : job.kind === 'quick-job' ? Zap : job.kind === 'cargo-market' ? Package : job.kind === 'freight-market' ? Truck : CircleHelp;
   const note = unknown ? job.text : 'sub' in job ? job.sub : notes.join(' · ');
-  return <BadgeLabel note={note} noteTestId={noteTestId}><Badge variant={job.kind === 'world-of-trucks' ? 'info' : 'neutral'} data-testid={testId} data-kind={job.kind}>
-    <Icon aria-hidden="true" /><span>{unknown ? t(job.kind === 'other' ? 'j.otherJobType' : 'j.unknownJobType', undefined, language) : label}</span></Badge></BadgeLabel>;
+  const shown = unknown ? t(job.kind === 'other' ? 'j.otherJobType' : 'j.unknownJobType', undefined, language) : label;
+  const badge = <Badge variant={job.kind === 'world-of-trucks' ? 'info' : 'neutral'} data-testid={testId} data-kind={job.kind} {...(compact ? {title: note ? `${shown} · ${note}` : shown} : {})}>
+    <Icon aria-hidden="true" /><span>{shown}</span></Badge>;
+  if (compact) return <>{badge}{note ? <span className="sr-only" data-testid={noteTestId}>{note}</span> : null}</>;
+  return <BadgeLabel note={note} noteTestId={noteTestId}>{badge}</BadgeLabel>;
 }
 
-export function CompletenessBadge({badge, testId}: {badge: JournalBadge; testId?: string}) {
+export function CompletenessBadge({badge, testId, compact = false}: {badge: JournalBadge; testId?: string; compact?: boolean}) {
   const Icon = badge.variant === 'secondary' ? Check : badge.variant === 'destructive' ? TriangleAlert : CircleHelp;
-  return <Badge variant={badge.variant === 'secondary' ? 'ok' : badge.variant === 'destructive' ? 'warn' : 'neutral'} data-testid={testId}>
+  return <Badge variant={badge.variant === 'secondary' ? 'ok' : badge.variant === 'destructive' ? 'warn' : 'neutral'} data-testid={testId} {...(compact ? {title: badge.text} : {})}>
     <Icon aria-hidden="true" /><span>{badge.text}</span></Badge>;
 }
 
-export function OutcomeBadge({outcome, text, testId}: {outcome: JournalOutcome; text: string; testId?: string}) {
+export function OutcomeBadge({outcome, text, testId, compact = false}: {outcome: JournalOutcome; text: string; testId?: string; compact?: boolean}) {
   const [label, ...notes] = text.split(' — ');
   const Icon = outcome === 'delivered' ? Check : outcome === 'cancelled' ? X : outcome === 'open' ? Circle : CircleHelp;
-  return <BadgeLabel note={notes.length ? ` — ${notes.join(' — ')}` : null}><Badge variant={outcome === 'delivered' ? 'ok' : outcome === 'cancelled' ? 'error' : 'neutral'} data-testid={testId}>
-    <Icon aria-hidden="true" /><span>{label}</span></Badge></BadgeLabel>;
+  const note = notes.length ? ` — ${notes.join(' — ')}` : null;
+  const badge = <Badge variant={outcome === 'delivered' ? 'ok' : outcome === 'cancelled' ? 'error' : 'neutral'} data-testid={testId} {...(compact ? {title: text} : {})}>
+    <Icon aria-hidden="true" /><span>{label}</span></Badge>;
+  if (compact) return <>{badge}{note ? <span className="sr-only">{note}</span> : null}</>;
+  return <BadgeLabel note={note}>{badge}</BadgeLabel>;
 }
 
-export function SpecialTransportBadge({text, testId}: {text: string; testId?: string}) {
+export function SpecialTransportBadge({text, testId, compact = false}: {text: string; testId?: string; compact?: boolean}) {
+  if (compact) return <Badge variant="warn" className="yu-badge-icon" role="img" aria-label={text} title={text} data-testid={testId}><Construction aria-hidden="true" /></Badge>;
   return <Badge variant="warn" data-testid={testId}><Construction aria-hidden="true" /><span>{text}</span></Badge>;
 }
 
