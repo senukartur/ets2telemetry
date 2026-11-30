@@ -47,6 +47,8 @@ export function TripTable({rows, sync, language, onOpen, sort, onSort, busy}: {
       {busy && rows.length === 0 ? Array.from({length: 8}, (_, index) => <TableRow key={index} aria-hidden="true">{columns.map(column => <TableCell key={column}><span className="yu-journal-skeleton" /></TableCell>)}</TableRow>) : null}
       {rows.map(row => {
         const site = sync?.rows.find(item => item.tripUuid === row.tripUuid);
+        // The contract carries one sync row per trip; if one is missing anyway, the cell says unavailable instead of staying empty.
+        const siteShown = sync ? site ?? {tripUuid: row.tripUuid, state: 'unavailable' as const, materialVersion: null, latestRevision: null, lastDurableUploadUtcMs: null, reason: null} : undefined;
         return <TableRow key={row.tripUuid} data-testid="journal-row" data-trip={row.tripUuid}>
           <TableCell data-testid="journal-row-started"><time title={row.started}>{row.startedLabel}</time></TableCell>
           <TableCell data-testid="journal-row-game"><div className="yu-journal-line"><Badge variant={row.gameId} data-testid="journal-row-game-name">{row.game}</Badge>
@@ -60,13 +62,13 @@ export function TripTable({rows, sync, language, onOpen, sort, onSort, busy}: {
             {site ? <JournalQualificationBadge row={site} language={language} /> : null}
           </div></TableCell>
           <TableCell className="yu-journal-job"><JobTypeBadge job={row.jobType} language={language} compact testId="journal-row-job-type" noteTestId="journal-row-job-sub" /></TableCell>
-          <TableCell title={`${row.route} · ${row.companies}`}><div className="yu-journal-line yu-journal-route"><span data-testid="journal-row-route">{row.route}</span><small data-testid="journal-row-companies">{row.companies}</small></div></TableCell>
+          <TableCell title={[row.route, row.companies].filter(Boolean).join(' · ')}><div className="yu-journal-line yu-journal-route"><span data-testid="journal-row-route">{row.route}</span><small data-testid="journal-row-companies">{row.companies}</small></div></TableCell>
           <TableCell className="yu-journal-num" title={row.observedDistance} data-testid="journal-row-observed">{row.observedDistance}</TableCell>
           <TableCell className="yu-journal-num" title={row.expectedIncome} data-testid="journal-row-expected">{row.expectedIncome}</TableCell>
           <TableCell className="yu-journal-status" data-testid="journal-row-outcome"><OutcomeBadge outcome={row.outcomeKind} text={row.outcome} compact /></TableCell>
           <TableCell className="yu-journal-status"><div className="yu-journal-line"><CompletenessBadge badge={row.completeness} compact testId="journal-row-completeness" />
             {row.membership ? <span className="yu-journal-membership" data-testid="journal-row-membership"><InfoHint label={t('ui.moreAbout', {v: row.membership}, language)} icon={<Hourglass aria-hidden="true" />}><strong>{row.membership}.</strong> {text('j.membershipPendingHint')}</InfoHint></span> : null}</div></TableCell>
-          {site ? <TableCell className="yu-journal-status"><JournalSyncBadge row={site} language={language} /></TableCell> : sync ? <TableCell className="yu-journal-status" /> : null}
+          {siteShown ? <TableCell className="yu-journal-status"><JournalSyncBadge row={siteShown} language={language} /></TableCell> : null}
         </TableRow>;
       })}
     </TableBody></Table>;

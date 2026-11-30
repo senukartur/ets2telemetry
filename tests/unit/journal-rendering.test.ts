@@ -40,6 +40,18 @@ describe('TripTable (ET-076)', () => {
     expect(html).not.toContain('<button'); expect(html).not.toContain('title=');
     if (tone === 'warn') expect(html).toContain('<small class="yu-badge-note"> · unconfirmed</small>');
   });
+  it.each([
+    ['truckersmp', 'TruckersMP · unconfirmed', 'warn', 'users-round', true], ['single-player', 'Single-player · unconfirmed', 'warn', 'user-round', true],
+    ['unknown', 'Mode unknown · ambiguous evidence', 'warn', 'circle-help', true], ['truckersmp', 'TruckersMP', 'ok', 'users-round', false], ['unknown', 'Mode unknown', 'neutral', 'circle-help', false]
+  ] as const)('keeps the mode icon in the row form of %s (%s) and flags only weak evidence', (kind, text, tone, icon, flagged) => {
+    const html = renderToStaticMarkup(React.createElement(ModeBadge, {mode: {kind, text, tone}, compact: true}));
+    // Weak modes stay distinguishable from each other: each keeps its own icon, and none turns into the shared warning triangle.
+    expect(html).toContain(`lucide-${icon}`); expect(html).not.toContain('lucide-triangle-alert');
+    expect(html).toContain(`data-variant="${tone}"`);
+    expect(html).toContain(`role="img" aria-label="${text}" title="${text}"`);
+    expect(html.includes('yu-badge-flag')).toBe(flagged);
+    expect(html).not.toContain('yu-badge-note');
+  });
   it('keeps unsupported job values and missing reasons visible outside their compact badges', () => {
     for (const [kind, text, label] of [['other', 'A long game-provided market value', 'Other job type'], ['unavailable', 'unavailable (not observed)', 'Job type unknown']] as const) {
       const html = renderToStaticMarkup(React.createElement(JobTypeBadge, {job: {kind, text}, language: 'en'}));
@@ -181,11 +193,17 @@ describe('TripTable (ET-076)', () => {
     expect(cell(render([ITEM], 'en', qualified), 2)).toContain('data-testid="journal-qualification"');
   });
 
-  it('leaves the site cell empty for a trip the page carries no sync row for', () => {
+  it('shows the site status as unavailable, never as an empty cell, when a trip has no sync row', () => {
+    // The contract carries one sync row per trip, so this is a defect elsewhere; the cell must still not read as "nothing to send".
     const other = {...ITEM, tripUuid: '7a000000-0000-4000-8000-000000000009'};
-    const html = render([other], 'en', true);
-    expect(html).toContain('journal-sync-column');
-    expect(html).not.toContain('journal-row-sync');
+    const html = render([other], 'en', true), site = cell(html, 9);
+    expect(site).toMatch(/title="Unavailable\. Synchronization assessed when this page was read\. Refresh to update\." data-testid="journal-row-sync" data-variant="neutral"><svg[^>]*lucide-cloud-off[^>]*>.*?<\/svg><span>Unavailable<\/span>/);
+    expect(html).not.toContain('journal-qualification');
     expect(html.slice(html.indexOf('<tbody')).match(/<td/g)).toHaveLength(10);
+  });
+
+  it('names what is unavailable in the route title instead of leaving a dangling separator', () => {
+    // The fixture trip has a source city only; the title is the one place a narrow card shows the companies.
+    expect(cell(render([ITEM], 'en'), 4)).toContain('title="Synthetic City A → unavailable (not observed) · unavailable (not observed) · unavailable (not observed)"');
   });
 });

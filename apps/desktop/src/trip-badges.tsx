@@ -41,9 +41,10 @@ function BadgeLabel({children, note, noteTestId}: {children: React.ReactNode; no
  */
 export function ModeBadge({mode, testId, compact = false}: {mode: Pick<JournalModeBadge, 'kind' | 'text' | 'tone'>; testId?: string; compact?: boolean}) {
   const [label, ...notes] = mode.text.split(' · ');
-  const Icon = mode.tone === 'warn' ? TriangleAlert : mode.kind === 'single-player' ? UserRound
-    : ['truckersmp', 'haulmp', 'convoy'].includes(mode.kind) ? UsersRound : CircleHelp;
-  if (compact) return <Badge variant={mode.tone} className="yu-badge-icon" role="img" aria-label={mode.text} title={mode.text} data-testid={testId} data-kind={mode.kind}><Icon aria-hidden="true" /></Badge>;
+  const Identity = mode.kind === 'single-player' ? UserRound : ['truckersmp', 'haulmp', 'convoy'].includes(mode.kind) ? UsersRound : CircleHelp;
+  const Icon = mode.tone === 'warn' ? TriangleAlert : Identity;
+  // The icon form has no room for the warning triangle and the mode: it keeps the mode's own icon and flags the weak evidence with a corner mark.
+  if (compact) return <Badge variant={mode.tone} className={mode.tone === 'warn' ? 'yu-badge-icon yu-badge-flag' : 'yu-badge-icon'} role="img" aria-label={mode.text} title={mode.text} data-testid={testId} data-kind={mode.kind}><Identity aria-hidden="true" /></Badge>;
   return <BadgeLabel note={notes.length ? ` · ${notes.join(' · ')}` : null}><Badge variant={mode.tone} data-testid={testId} data-kind={mode.kind}>
     <Icon aria-hidden="true" /><span>{label}</span></Badge></BadgeLabel>;
 }

@@ -685,8 +685,11 @@ async function capture({page, application, config, record, name, language, size,
         const rgb = token => `rgb(${[1, 3, 5].map(index => Number.parseInt(style.getPropertyValue(token).trim().slice(index, index + 2), 16)).join(', ')})`;
         // A Journal row badge without a visible label is an icon; in a status column it is a bare mark.
         const labelled = [...node.childNodes].some(child => child.nodeType === 3 ? child.textContent.trim() !== '' : child.tagName === 'SPAN' && !child.classList.contains('sr-only') && child.getBoundingClientRect().width > 2);
-        const form = labelled || !node.closest('.yu-journal-table') ? 'label' : node.closest('.yu-journal-status') ? 'mark' : 'icon';
-        return {id: node.getAttribute('data-testid') ?? node.className, form, height: node.getBoundingClientRect().height,
+        // The form a Journal row badge must have follows from its place and the card's width (shell.css, `@container journal`), not from what was measured.
+        const card = node.closest('.yu-journal-table') ? node.closest('.yu-journal-card').clientWidth : null;
+        const form = card === null ? 'label' : node.matches('[data-cargo-classification="adr"]') ? 'adr' : node.matches('.yu-badge-icon, .yu-cargo-badges[data-layout="compact"] [data-slot="badge"]') ? 'icon'
+          : node.closest('.yu-journal-status') ? card < 1600 ? 'mark' : 'label' : node.matches('.yu-hm-badge') || node.closest('.yu-journal-job') ? card < 1360 ? 'icon' : 'label' : 'label';
+        return {id: node.getAttribute('data-testid') ?? node.className, form, labelled, height: node.getBoundingClientRect().height,
           geometry: [style.fontSize, style.fontWeight, style.lineHeight, style.borderRadius, style.paddingLeft, style.paddingRight, style.columnGap],
           border: Number.parseFloat(style.borderTopWidth), referenceBorder,
           colors: [style.color, style.backgroundColor], expectedColors: [rgb(`--yu-badge-${tone}-fg`), rgb(`--yu-badge-${tone}-bg`)],
@@ -696,7 +699,8 @@ async function capture({page, application, config, record, name, language, size,
     assert.ok(badges.length > 0, `UI_BADGES_PRESENT_${config.uiCase}_${name}_${language}`);
     assert.deepEqual(badges.filter(badge => Math.abs(badge.height - 20) > .1), [], `UI_BADGE_HEIGHT_${config.uiCase}_${name}_${language}`);
     for (const badge of badges) {
-      assert.deepEqual(badge.geometry, ['12px', '500', '16px', '4px', ...(badge.form === 'label' ? ['7px', '7px'] : ['0px', '0px']), '5px'], `UI_BADGE_STYLE_${badge.id}`);
+      assert.equal(badge.labelled, badge.form === 'label' || badge.form === 'adr', `UI_BADGE_FORM_${badge.id}: ${badge.form}`);
+      assert.deepEqual(badge.geometry, ['12px', '500', '16px', '4px', ...(badge.form === 'label' ? ['7px', '7px', '5px'] : badge.form === 'adr' ? ['5px', '5px', '3px'] : ['0px', '0px', '5px'])], `UI_BADGE_STYLE_${badge.id}`);
       assert.ok(Math.abs(badge.border - badge.referenceBorder) < .01, `UI_BADGE_BORDER_${badge.id}: ${badge.border} / ${badge.referenceBorder}`);
       assert.deepEqual(badge.colors, badge.form === 'mark' ? [badge.expectedColors[0], 'rgba(0, 0, 0, 0)'] : badge.expectedColors, `UI_BADGE_COLORS_${badge.id}`);
       if (badge.icon) assert.deepEqual(badge.icon, ['13px', '13px', 1.8, '0px'], `UI_BADGE_ICON_${badge.id}`);
@@ -1244,11 +1248,14 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         // The row's mode is an icon badge: its whole text, the evidence note included, is its accessible name and title.
         assert.equal(await modeRow.getByTestId('journal-row-mode').getAttribute('aria-label'), modeLabel);
         assert.equal(await modeRow.getByTestId('journal-row-mode').getAttribute('title'), modeLabel);
+        // An ambiguous TruckersMP trip keeps the multiplayer icon; the warning tone and its corner mark flag the evidence.
+        assert.deepEqual(await modeRow.getByTestId('journal-row-mode').evaluate(node => [node.getAttribute('data-variant'), node.querySelectorAll('.lucide-users-round').length, globalThis.getComputedStyle(node, '::after').width]), ['warn', 1, '5px'], 'UI_JOURNAL_MODE_FLAG');
         const singlePlayerBadge = dashboard.locator('[data-trip="7f000000-0000-4000-8000-00000000006d"]').getByTestId('journal-row-mode');
         assert.equal(await singlePlayerBadge.getAttribute('aria-label'), language === 'en' ? 'Single-player' : 'Одиночная игра');
         assert.equal(await singlePlayerBadge.getAttribute('data-variant'), 'neutral');
         assert.equal(await singlePlayerBadge.locator('.lucide-user-round').count(), 1);
         assert.equal(await singlePlayerBadge.locator('.lucide-triangle-alert').count(), 0);
+        assert.equal(await singlePlayerBadge.evaluate(node => globalThis.getComputedStyle(node, '::after').content), 'none', 'UI_JOURNAL_MODE_NO_FLAG');
         assert.equal(await dashboard.getByTestId('journal-row-game').locator('.yu-info-hint,[role="tooltip"]').count(), 0, 'UI_JOURNAL_MODE_NO_HINT_BUTTONS');
         await dashboard.locator('[data-testid="journal-table"]').evaluate(node => {node.parentElement.scrollLeft = 0;});
         // Every trip is one line: all rows of the page have the same height, and at 1280 px the table needs no sideways scroll.
