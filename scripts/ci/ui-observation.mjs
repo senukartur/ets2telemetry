@@ -230,8 +230,8 @@ const layouts = ['strip', 'card', 'cluster', 'hud'];
 const dimensions = {strip: {width: 1280, height: 154}, card: {width: 300, height: 504}, cluster: {width: 440, height: 351}, hud: {width: 320, height: 474}};
 // ET-074: the sidebar group labels and each route's breadcrumb (group / page), as the dictionaries write them.
 const SHELL_TEXT = {
-  en: {groups: ['Drive', 'Application', 'Company'], crumbs: {live: 'Drive/Live', hardMode: 'Drive/Hard Mode', journal: 'Drive/Journal', settings: 'Application/Settings', account: 'Company/Account & sync'}},
-  ru: {groups: ['Вождение', 'Программа', 'Компания'], crumbs: {live: 'Вождение/Сейчас', hardMode: 'Вождение/Hard Mode', journal: 'Вождение/Журнал', settings: 'Программа/Настройки', account: 'Компания/Аккаунт и синхронизация'}}
+  en: {groups: ['Drive', 'Company', 'Application'], crumbs: {live: 'Drive/Live', hardMode: 'Drive/Hard Mode', journal: 'Drive/Journal', settings: 'Application/Settings', account: 'Company/Account & sync'}},
+  ru: {groups: ['Вождение', 'Компания', 'Программа'], crumbs: {live: 'Вождение/Сейчас', hardMode: 'Вождение/Hard Mode', journal: 'Вождение/Журнал', settings: 'Программа/Настройки', account: 'Компания/Аккаунт и синхронизация'}}
 };
 /**
  * ET-074: the compact shell. The title bar has no logo and the lockup has one; the group labels follow the language; every
@@ -1033,7 +1033,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
           await dashboard.getByTestId(settingsPanelBefore).click({timeout: 5000}); await focusRoute(dashboard, 'account');
         }
         await observeCompactShell(dashboard, language, size, config.dashboardConfigured);
-        assert.deepEqual(await dashboard.locator('.yu-sidebar nav button').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid'))), ['tab-live', 'tab-hardMode', 'tab-journal', 'tab-settings', 'tab-account']);
+        assert.deepEqual(await dashboard.locator('.yu-sidebar nav button').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid'))), ['tab-live', 'tab-hardMode', 'tab-journal', 'tab-account', 'tab-settings']);
         if (config.dashboardConfigured) {
           await dashboard.getByTestId('account.form').waitFor({state: 'visible'});
           assert.equal(await dashboard.getByTestId('account.token.input').getAttribute('type'), 'password');

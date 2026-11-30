@@ -7,7 +7,7 @@ import {NAV_GROUPS, type ShellRoute} from '../screens/desktop-ui-view';
 const ICONS: Record<ShellRoute, LucideIcon> = {live: Gauge, hardMode: Flame, journal: BookOpen, settings: Settings2, account: Cloud,qualification:Medal};
 
 /**
- * The grouped sidebar navigation (ET-074): Drive, Application and Company. Items are real buttons with `aria-current` on
+ * The grouped sidebar navigation (ET-074): Drive, Company and Application. Items are real buttons with `aria-current` on
  * the active one; a label that does not fit wraps to a second line inside its span instead of being cut off.
  */
 export function SidebarNav({route, language, onNavigate,qualification=false}: {route: ShellRoute; language: AppLanguage; onNavigate: (route: ShellRoute) => void;qualification?:boolean}) {
