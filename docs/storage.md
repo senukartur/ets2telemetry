@@ -283,9 +283,9 @@ OD-2: the telemetry service opens the production history database when it starts
 
 A blocked worker cannot answer, so it keeps its current request and phase in memory shared with the service ([worker/progress.ts](../packages/storage/src/worker/progress.ts)). When a command misses its deadline outside shutdown, the service logs:
 
-- `HISTORY_STORAGE_STALL {command, queueMs, elapsedMs, cpuMs, systemIdlePercent, phase, phaseMs}` at the deadline. `cpuMs` is the CPU time of the whole service process, including live telemetry. `systemIdlePercent` covers the second half of the deadline.
+- `HISTORY_STORAGE_STALL {command, queueMs, elapsedMs, cpuMs, systemIdlePercent, phase, phaseMs}` at the deadline. `cpuMs` is the CPU time of the whole service process, including live telemetry. `systemIdlePercent` covers the second half of the deadline; it is `null` when the service thread ran too late to observe it.
 - `HISTORY_STORAGE_STALL_ENDED {waitMs}` when the old worker's thread has ended. Until then it was still blocked or closing its database.
-- `HISTORY_STORAGE_REOPENED {attempts, openMs}` after the next successful open. `openMs` is that open alone; refused attempts before it are only counted.
+- `HISTORY_STORAGE_REOPENED {attempts, openMs}` after the next successful open. `openMs` is that open alone; `attempts` includes it and the refused ones before it, up to 60.
 
 For a command on an open database:
 
@@ -298,7 +298,7 @@ For a command on an open database:
 | `not-received` or `begin` | The worker thread did not run. The connection holds its exclusive lock from the open on, so `begin` does not wait for another connection; a locked file is refused with `DATABASE_LOCKED` at the open |
 | `answered` | The worker had finished. A `phaseMs` near 0 means just too late; a large one means the service thread was blocked |
 
-An `elapsedMs` far above the deadline means the service thread was late too. `queueMs` is the wait before the command was sent, which the deadline excludes. `open` reports `execute` throughout, including a backup and a migration.
+An `elapsedMs` far above the deadline means the service thread was late too. `queueMs` is the wait before the command was sent, which the deadline excludes. `open` reports `not-received` while the worker starts and `execute` after that, including a backup and a migration.
 
 ## Journal reads (ET-016)
 

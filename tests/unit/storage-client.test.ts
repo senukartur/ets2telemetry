@@ -371,6 +371,17 @@ describe('StorageClient deadlines and worker failures', () => {
     g.error();
     expect(crashed).toHaveBeenCalledExactlyOnceWith(storageError('WORKER_FAILED'), 'commitEvent', undefined);
   });
+  it('reports no idle share when the service thread itself ran too late to observe the stall', () => {
+    const due: (() => void)[] = [], onFailure = vi.fn();
+    const f = fixture({onFailure, timers: {setTimeout: (callback, ms) => { if (ms === COMMAND_DEADLINE_MS) due.push(callback); else due.unshift(callback); return callback; },
+      clearTimeout: () => undefined, setImmediate: () => undefined, clearImmediate: () => undefined}});
+    processors.mockReturnValueOnce([{times: {user: 0, nice: 0, sys: 0, idle: 0, irq: 0}}]).mockReturnValueOnce([{times: {user: 0, nice: 0, sys: 0, idle: 16, irq: 0}}]);
+    void f.client.commitEvent({message: {}});
+    // The thread was blocked past both timers; they then run back to back, halfway first.
+    vi.advanceTimersByTime(12_000);
+    for (const callback of due) callback();
+    expect(onFailure.mock.calls[0][2]).toMatchObject({elapsedMs: 12_000, systemIdlePercent: null});
+  });
   it(`allows open ${OPEN_DEADLINE_MS} ms for a verified backup and migration`, async () => {
     const f = fixture();
     const open = track(f.client.open(OPEN));

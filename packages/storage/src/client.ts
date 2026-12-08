@@ -42,7 +42,7 @@ export interface StorageWorkerHandle {
 /**
  * Why a command missed its deadline, in fixed codes and numbers. `queueMs` is the wait behind earlier commands, which the
  * deadline excludes. `cpuMs` is the CPU time of the whole service process during `elapsedMs`. `systemIdlePercent` is the
- * idle share of all processors in the second half of the deadline; null when that half was not observed.
+ * idle share of all processors in the second half of the deadline; null when this thread ran too late to observe it.
  */
 export type CommandStall = Readonly<{command: CommandName; queueMs: number; elapsedMs: number; cpuMs: number; systemIdlePercent: number | null} & Partial<WorkerActivity>>;
 /** `setImmediate` runs a callback after the event loop's next poll phase, which delivers the I/O that arrived before it. */
@@ -84,12 +84,12 @@ export function workerHandle(worker: Worker, progress?: WorkerProgress): Storage
 
 interface Pending {command: StorageCommand; queuedAt: number; resolve: (result: Result<unknown> | JournalResult<unknown>) => void}
 interface InFlight extends Pending {id: number; timer: unknown; halfway: unknown; sentAt: number; cpu: NodeJS.CpuUsage; processors?: ProcessorTimes}
-interface ProcessorTimes {idle: number; total: number}
+interface ProcessorTimes {idle: number; total: number; at: number}
 /** Idle and total time of all logical processors since the system started. It takes milliseconds, so only a slow command reads it. */
 function processorTimes(): ProcessorTimes {
   let idle = 0, total = 0;
   for (const {times} of cpus()) { idle += times.idle; total += times.user + times.nice + times.sys + times.idle + times.irq; }
-  return {idle, total};
+  return {idle, total, at: performance.now()};
 }
 /** Whether an argument is an object whose fields can be copied; anything else is forwarded for the parser to refuse. */
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
@@ -311,7 +311,7 @@ export class StorageClient {
   #send(pending: Pending): void {
     if (!Number.isSafeInteger(this.#nextId)) { pending.resolve(failure('WORKER_FAILED')); this.#fail('WORKER_FAILED'); return; }
     const id = this.#nextId++;
-    const deadline = pending.command.name === 'open' ? this.#options.openDeadlineMs : this.#options.commandDeadlineMs;
+    const deadline = this.#deadline(pending.command.name);
     // The close command is bounded by the close grace instead.
     const timer = pending.command.name === 'close' ? undefined : this.#timers.setTimeout(() => this.#fail('TIMEOUT'), deadline);
     const halfway = timer === undefined ? undefined : this.#timers.setTimeout(() => { inFlight.processors = processorTimes(); }, deadline / 2);
@@ -377,13 +377,16 @@ export class StorageClient {
     else this.settings.onFailure?.(storageError(code), inFlight?.command.name, stall);
   }
 
+  #deadline(name: CommandName): number { return name === 'open' ? this.#options.openDeadlineMs : this.#options.commandDeadlineMs; }
+
   #clearTimers({timer, halfway}: InFlight): void { this.#timers.clearTimeout(timer); this.#timers.clearTimeout(halfway); }
 
   #stall({command, id, queuedAt, sentAt, cpu, processors}: InFlight): CommandStall {
-    const {user, system} = process.cpuUsage(cpu), now = processors && processorTimes();
-    const total = processors && now ? now.total - processors.total : 0;
+    const {user, system} = process.cpuUsage(cpu), now = processorTimes();
+    // A late first sample says nothing about the stall: both timers can run back to back once this thread runs again.
+    const observed = processors && processors.at - sentAt < 0.75 * this.#deadline(command.name) && now.total > processors.total ? processors : undefined;
     return {command: command.name, queueMs: Math.round(sentAt - queuedAt), elapsedMs: Math.round(performance.now() - sentAt),
-      cpuMs: Math.round((user + system) / 1000), systemIdlePercent: processors && now && total > 0 ? Math.round(100 * (now.idle - processors.idle) / total) : null,
+      cpuMs: Math.round((user + system) / 1000), systemIdlePercent: observed ? Math.round(100 * (now.idle - observed.idle) / (now.total - observed.total)) : null,
       ...this.worker.activity?.(id)};
   }
 
