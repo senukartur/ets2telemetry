@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {encodeFrame} from '../../../packages/contracts/src/protocol-v1';
 import type {StorageClient} from '../../../packages/storage/src/client';
 import type {DiagnosticFacts} from './diagnostics';
-import type {CommitContext, DurableSink, HardModeCapture, ReadingMessage, SinkResult, WelcomeMessage} from './durable-sink';
+import type {CommitContext, DurableSink, HardModeCapture, ReadingMessage, RecorderSavepoint, SinkResult, WelcomeMessage} from './durable-sink';
 import {EmergencyJournal, EmergencyJournalFull, EmergencyJournalIntegrityError, type EmergencyEntry, type JournalFrame} from './emergency-journal';
 import type {DurableLink, DurableStatus} from './v1-durable-delivery';
 import type {IngestionDelivery, IngestionConnection} from './v1-ingestion';
@@ -11,8 +11,10 @@ const MAX_INTAKE = 512;
 const MIRROR_RETRY_MS = 1000;
 const WRITE_RETRY_MS = [250, 500, 1000, 2000, 4000];
 const MAX_WRITE_RETRIES = 60;
+/** Failures of the storage itself. Any other code may come from the recorder's state, which a retry must then read from storage. */
+const STORAGE_OUTAGE = new Set(['TIMEOUT', 'WORKER_FAILED', 'STORAGE_CLOSED', 'DATABASE_LOCKED', 'DISK_FULL', 'IO_ERROR', 'STORAGE_BUSY']);
 type IntakeLink = {connection: string; welcome: WelcomeMessage; link: DurableLink; acknowledged: bigint; trusted: boolean};
-type ProjectionSink = {client: StorageClient; sink: DurableSink};
+type ProjectionSink = {client: StorageClient; sink: DurableSink; started?: boolean};
 type LiveEntry = {owner: ProjectionSink; capture?: HardModeCapture};
 
 class ProjectionError extends Error {
@@ -46,6 +48,8 @@ export class EmergencyDelivery implements IngestionDelivery {
   private blockedSession?: string;
   private recorder?: ProjectionSink;
   private context?: {connection: string; owner: ProjectionSink};
+  /** The recorder as the last stored entry left it. Entries of one connection are consecutive, so a new recorder can continue here. */
+  private savepoint?: {connection: string; recorder: RecorderSavepoint};
   private readonly live = new Map<number, LiveEntry>();
   private reported?: string;
 
@@ -271,6 +275,7 @@ export class EmergencyDelivery implements IngestionDelivery {
         this.live.delete(pending.sequence);
         if (session === this.blockedSession) { await this.journal.hold(pending.name); continue; }
         await this.journal.consume(pending.name);
+        this.save();
         if (this.full && this.journal.hasRoom && !this.stopped) this.resumeIntake();
         this.setRetry(undefined);
         const current = this.latest;
@@ -294,6 +299,7 @@ export class EmergencyDelivery implements IngestionDelivery {
       this.reported = code;
       this.context = undefined;
       this.recorder = undefined;
+      if (!STORAGE_OUTAGE.has(code)) this.savepoint = undefined;
       this.releaseLiveEntries();
       this.setRetry(code);
       if (this.client() && !this.stopped) this.retry = setTimeout(() => {
@@ -315,6 +321,26 @@ export class EmergencyDelivery implements IngestionDelivery {
     return this.recorder;
   }
 
+  private save(): void {
+    const recorder = this.context?.owner.sink.savepoint?.();
+    this.savepoint = this.context && recorder ? {connection: this.context.connection, recorder} : undefined;
+  }
+
+  /** Lets a replacement recorder continue from the savepoint. Returns whether the entry's connection is open in it. */
+  private async resume(owner: ProjectionSink, entry: EmergencyEntry): Promise<boolean> {
+    if (owner.started) return false;
+    owner.started = true;
+    const point = this.savepoint;
+    if (!point || !owner.sink.resume) return false;
+    const sameConnection = point.connection === entry.connection;
+    if (!stored(await owner.sink.resume(point.recorder, sameConnection ? entry.message : undefined))) {
+      this.savepoint = undefined;
+      return false;
+    }
+    if (sameConnection) this.context = {connection: entry.connection, owner};
+    return sameConnection;
+  }
+
   private releaseCapture(live: LiveEntry | undefined): void {
     if (live?.capture) live.owner.sink.releaseCapture?.(live.capture);
   }
@@ -330,7 +356,7 @@ export class EmergencyDelivery implements IngestionDelivery {
     const live = this.live.get(sequence);
     const historyReplay = live?.owner !== owner || this.latest?.connection !== entry.connection || !this.latest.link.current();
     const input: CommitContext = {receivedUtcMs, historyReplay, hardModeCapture: historyReplay ? undefined : live?.capture};
-    if (this.context?.connection !== entry.connection || this.context.owner !== owner) {
+    if ((this.context?.connection !== entry.connection || this.context.owner !== owner) && !await this.resume(owner, entry)) {
       const {committedThroughEventSeq: through} = stored(await sink.openSession(welcome));
       if (BigInt(through) < BigInt(entry.before)) {
         const session = welcome.source.pluginSessionId;
@@ -348,6 +374,7 @@ export class EmergencyDelivery implements IngestionDelivery {
       stored(sink.observe!(baseline, baselineContext));
       await this.flushSink(sink, baselineContext);
       this.context = {connection: entry.connection, owner};
+      this.save();
     }
     if (message.kind === 'checkpoint') return;
     if (message.kind === 'snapshot') {

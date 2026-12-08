@@ -5,10 +5,12 @@
 // so nothing is recorded or acknowledged; see docs/telemetry-service-v1.md.
 import type {HardModeCheckBatch, HardModeCounts, HardModeObservation} from '../../../packages/contracts/src/hard-mode';
 import type {ServerMessage, Uint64} from '../../../packages/contracts/src/protocol-v1';
-import type {CommitResult, SampleAppendResult, StorageError, StorageErrorCode} from '../../../packages/storage/src/api';
+import type {CapturedRunning, CommitResult, SampleAppendResult, SampleInput, StorageError, StorageErrorCode} from '../../../packages/storage/src/api';
 import type {StorageClient} from '../../../packages/storage/src/client';
 // A type-only import: the ingestion and the ACK pipeline still never load telemetry-core or the reducer at runtime.
-import type {ReadingMessage} from '../../../packages/telemetry-core/src/history-samples';
+import type {ReadingMessage, SamplerState} from '../../../packages/telemetry-core/src/history-samples';
+import type {ProfileObservation} from '../../../packages/telemetry-core/src/trips/continuation';
+import type {TripState} from '../../../packages/telemetry-core/src/trips/types';
 
 export type WelcomeMessage = Extract<ServerMessage, {kind: 'welcome'}>;
 /** A message that carries eventSeq coverage: one event or one gap marker. */
@@ -79,6 +81,23 @@ export interface AttachSink {
   open(context: CommitContext): Promise<SinkResult<{status: AttachStatus}>>;
 }
 
+type SampleLink = NonNullable<SampleInput['recording']>;
+/**
+ * What the trip recorder knew once an emergency journal entry was stored. The states are never mutated, so a savepoint
+ * only keeps references. It lives in memory: a new process starts from storage instead.
+ */
+export interface RecorderSavepoint {
+  readonly state: TripState;
+  readonly sampler: SamplerState;
+  readonly cargoDamageConfiguration: Partial<Record<'ets2' | 'ats', {tripUuid: string; revision: Uint64}>>;
+  readonly link: {
+    previousSample: SampleLink['previous']; previousSampleQualified: boolean; predecessorReset: SampleLink['predecessorReset'];
+    linkProfile: Pick<ProfileObservation, 'binding' | 'scope' | 'loadGeneration'> | undefined;
+    boundaryPrevious: SampleLink['previous']; boundaryRunning: CapturedRunning | undefined;
+    continuity: {pluginSessionId: string; processInstanceId: string; sourceClockId: string; coalescedSnapshots: string; offlineTransitions: string} | undefined;
+  };
+}
+
 /**
  * Durable storage as the ingestion sees it. `openSession` stores the plugin session from a validated welcome and
  * returns its contiguous committed coverage C. `commit` stores one event or gap marker in one transaction keyed
@@ -92,6 +111,13 @@ export interface AttachSink {
  *   ACK_AHEAD_OF_STORAGE connection closes.
  * - `samples` (ET-015b) holds the rows `observe` sampled; DurableDelivery schedules their writes.
  * - `attach` (ET-016 PR-7) opens a late-attach trip at its place in the FIFO (AttachSink).
+ *
+ * Only EmergencyDelivery calls these two, when a failed storage command replaces the sink while the journal keeps every
+ * later frame:
+ * - `savepoint` returns the sink's state, or undefined while samples are still pending.
+ * - `resume` continues a new sink from that state instead of from storage. `next` is the entry to apply when it belongs
+ *   to the savepoint's connection. It answers false, changing nothing, when storage does not hold exactly that state, or
+ *   that state and the event in `next` whose reply was lost.
  */
 export interface DurableSink {
   /** Synchronous, bounded intake capture; released when its queued/in-flight item leaves the delivery FIFO. */
@@ -104,6 +130,8 @@ export interface DurableSink {
   restoreLoss?(pluginSessionId: string, storedThroughEventSeq: Uint64, ackedThroughEventSeq: Uint64): Promise<SinkResult<undefined>>;
   readonly samples?: SampleSink;
   readonly attach?: AttachSink;
+  savepoint?(): RecorderSavepoint | undefined;
+  resume?(savepoint: RecorderSavepoint, next?: CoverageMessage | ReadingMessage): Promise<SinkResult<boolean>>;
 }
 
 /**

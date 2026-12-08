@@ -27,7 +27,7 @@ import {
   dueAttach, endsStaleCheckpointJob, initialSamplerState, initialTripState, normalizeV1State, sampleReading, stepTrip, tripView, type SamplerState, type TripErrorCode, type TripGame, type TripInput,
   type TripState, type TripView
 } from '../../../packages/telemetry-core/src/index';
-import type {AttachSink, AttachStatus, CommitContext, CoverageMessage, HardModeCapture, HardModeCheckTarget, DurableSink, ReadingMessage, RecorderErrorCode, SampleSink, SinkError, SinkResult, WelcomeMessage} from './durable-sink';
+import type {AttachSink, AttachStatus, CommitContext, CoverageMessage, HardModeCapture, HardModeCheckTarget, DurableSink, ReadingMessage, RecorderErrorCode, RecorderSavepoint, SampleSink, SinkError, SinkResult, WelcomeMessage} from './durable-sink';
 import {saturatingAdd} from './recording-status';
 import {SampleBuffer} from './sample-buffer';
 import {readTripSeeds} from './trip-seeds';
@@ -363,6 +363,8 @@ export class TripRecorderSink implements DurableSink {
 
   private cargoAttach?: {source: SourceIdentity; cargoId: string; boundary: Uint64};
   private readonly cargoDamageConfiguration: Partial<Record<TripGame, {tripUuid: string; revision: Uint64}>> = {};
+  /** The evidence key of the event that storage holds beyond a resumed savepoint, because only its reply was lost. */
+  private storedWithoutReply?: string;
   private pendingCargo?: object;
 
   private fillCargoLater(lookup: CargoLookup, anchor: Omit<FillCargoClassification, 'generation' | 'cargoId' | 'classification'>) {
@@ -416,13 +418,49 @@ export class TripRecorderSink implements DurableSink {
     if (resumed) {
       const revision = openTrips.find(seed => seed.tripUuid === resumed.tripUuid)?.configurationRevision;
       if (revision !== undefined) this.cargoDamageConfiguration[game] = {tripUuid: resumed.tripUuid, revision};
-      this.seedCheckTarget(game, this.state.games[game].trip!.pluginSessionId, resumed.tripUuid); this.checkTarget!.ready = true;
-      this.observeHardMode(game, {assessment: unknownHardMode(Date.now(), 'interrupted'), diagnostic: 'session-transition', member: resumed.tripUuid,
-        binding: null, pluginSessionId: welcome.source.pluginSessionId, sourceMonotonicNs: null});
     }
-    else this.checkTarget = undefined;
+    this.resumeChecks(game, welcome.source.pluginSessionId);
     this.options.onChange?.();
     return {ok: true, value: {committedThroughEventSeq: coveredThrough}};
+  }
+  /** The open trip's Hard Mode checks continue in a new batch, after an observation that marks the interruption. */
+  private resumeChecks(game: TripGame, pluginSessionId: string): void {
+    const trip = this.state.games[game].trip;
+    if (!trip) { this.checkTarget = undefined; return; }
+    this.seedCheckTarget(game, trip.pluginSessionId, trip.tripUuid); this.checkTarget!.ready = true;
+    this.observeHardMode(game, {assessment: unknownHardMode(Date.now(), 'interrupted'), diagnostic: 'session-transition', member: trip.tripUuid,
+      binding: null, pluginSessionId, sourceMonotonicNs: null});
+  }
+
+  savepoint(): RecorderSavepoint | undefined {
+    if (this.buffer.rowCount + this.buffer.lossCount > 0) return undefined;
+    return {state: this.state, sampler: this.sampler, cargoDamageConfiguration: {...this.cargoDamageConfiguration}, link: {
+      previousSample: this.previousSample, previousSampleQualified: this.previousSampleQualified, predecessorReset: this.predecessorReset,
+      linkProfile: this.linkProfile, boundaryPrevious: this.boundaryPrevious, boundaryRunning: this.boundaryRunning, continuity: this.continuity
+    }};
+  }
+
+  async resume(savepoint: RecorderSavepoint, next?: CoverageMessage | ReadingMessage): Promise<SinkResult<boolean>> {
+    const id = savepoint.state.connection, session = id === null ? undefined : savepoint.state.sessions[id];
+    if (!session) return {ok: true, value: false};
+    const covered = await this.client.committedThrough(session.pluginSessionId);
+    if (!covered.ok) return covered.error.code === 'UNKNOWN_SESSION' ? {ok: true, value: false} : covered;
+    if (covered.value !== session.processedThrough) {
+      // The event and its effects are one transaction. Stepping it again from the same state gives the same effects, and
+      // storage answers `duplicate`. A gap already ends the trip as partial, so it takes the ordinary cold start.
+      if (next?.kind !== 'event' || next.source.pluginSessionId !== session.pluginSessionId || next.data.eventSeq !== covered.value
+        || BigInt(covered.value) !== BigInt(session.processedThrough) + 1n) return {ok: true, value: false};
+      this.storedWithoutReply = this.evidenceKey(next);
+    }
+    this.state = savepoint.state; this.sampler = savepoint.sampler;
+    Object.assign(this.cargoDamageConfiguration, savepoint.cargoDamageConfiguration);
+    ({previousSample: this.previousSample, previousSampleQualified: this.previousSampleQualified, predecessorReset: this.predecessorReset,
+      linkProfile: this.linkProfile, boundaryPrevious: this.boundaryPrevious, boundaryRunning: this.boundaryRunning, continuity: this.continuity} = savepoint.link);
+    // Without `next` the entry opens its own connection, and openSession resumes the checks. An event stored beyond the
+    // savepoint may have closed the trip, so its commit resumes them.
+    if (next && this.storedWithoutReply === undefined) this.resumeChecks(session.game, session.pluginSessionId);
+    this.options.onChange?.();
+    return {ok: true, value: true};
   }
 
   async commit(message: CoverageMessage, context: CommitContext): Promise<SinkResult<CommitResult>> {
@@ -440,7 +478,8 @@ export class TripRecorderSink implements DurableSink {
     // The storage caller rule: read the coverage right before committing; the single writer keeps it until the commit.
     const covered = await this.client.committedThrough(message.source.pluginSessionId);
     if (!covered.ok) return covered;
-    const coveredThrough = covered.value, receivedUtcMs = context.receivedUtcMs;
+    const processed = this.state.sessions[message.source.pluginSessionId]?.processedThrough;
+    const coveredThrough = this.storedWithoutReply === key && processed !== undefined ? processed : covered.value, receivedUtcMs = context.receivedUtcMs;
     const stepped = stepTrip(this.state, message.kind === 'event' ? {kind: 'event', message, coveredThrough, receivedUtcMs} : {kind: 'gap', message, coveredThrough, receivedUtcMs});
     if (!stepped.ok) return refused(RECORDER_CODE[stepped.code]);
     // No await between this read and posting the transaction: any earlier observed loss is part of opening/closing.
@@ -468,6 +507,7 @@ export class TripRecorderSink implements DurableSink {
     // R7: the gap's effects describe only (coveredThrough, lastEventSeq]; another starting point means they were wrong.
     if (message.kind === 'gap' && result.value.previouslyCoveredThrough !== coveredThrough) return refused('TRIP_COVERAGE_MISMATCH');
     this.state = stepped.state;
+    if (this.storedWithoutReply === key) { this.storedWithoutReply = undefined; this.resumeChecks(message.source.game, message.source.pluginSessionId); }
     const game = message.source.game, active = this.state.games[game].trip, prior = this.cargoDamageConfiguration[game];
     if (result.value.status === 'committed' && message.kind === 'event' && active?.pluginSessionId === message.source.pluginSessionId) {
       const revision = message.data.occurred.configurationRevision;

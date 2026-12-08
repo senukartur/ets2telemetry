@@ -209,6 +209,84 @@ describe('ET-015c recording runtime with the real storage worker and the real sh
     }
   }, 90_000);
 
+  it.each([
+    {lost: 'a stored event reply', command: 'commitEvent', stored: true},
+    {lost: 'an event request', command: 'commitEvent', stored: false},
+    {lost: 'a stored sample reply', command: 'appendSamples', stored: true},
+    {lost: 'a sample request', command: 'appendSamples', stored: false},
+    {lost: 'an event request, then a paused reconnection', command: 'commitEvent', stored: false, reconnect: 'paused'},
+    {lost: 'a sample request, then a running reconnection', command: 'appendSamples', stored: false, reconnect: 'running'}
+  ] as {lost: string; command: 'commitEvent' | 'appendSamples'; stored: boolean; reconnect?: 'paused' | 'running'}[])('only a source loss makes a trip partial when the SQLite worker is replaced: $lost (REG-002, REG-003)', async ({command, stored, reconnect}) => {
+    const input = scenario('normal-delivery');
+    // The simulation starts before the job is configured, so nothing but the storage outage could make the trip partial.
+    const started = input.steps.findIndex(step => step.event === 'simulation.started');
+    input.steps.splice(1, 0, {...input.steps.splice(started, 1)[0], atMs: 15});
+    input.steps = input.steps.map(step => ({...step, atMs: Number(step.atMs) * 10, ...(step.action === 'frame' ? {channels: {...step.channels as Json, 'fuel.amount': 400,
+      'world.placement': {x: 10, y: 42, z: 100, heading: 0, pitch: 0, roll: 0}}} : {})}));
+    // The pause has its own reading, which a verified reconnection compares with the next connection's first one.
+    input.steps.splice(input.steps.findIndex(step => step.event === 'simulation.paused') + 1, 0, {atMs: 4_100, action: 'frame', channels: {}});
+    const truck = input.steps[0] as Json & {attributes: Json[]};
+    truck.attributes.push({name: 'license.plate', sdkType: 'string', value: 'SYNTH 1'});
+    const policy = {durable: true, commit: 'each', ack: 'each'};
+    const name = 'emergency-keeps-trip';
+    // Event 6 pauses at 4,000 ms and event 7 resumes at 5,000 ms; the simulation runs from 150 ms until then.
+    const hole = reconnect === 'paused' ? 4_200 : 2_200;
+    const replay = withTransport(input, name, reconnect
+      ? [connect(0, policy), disconnect(hole), connect(hole + 200, policy), disconnect(11_000)] : [connect(0, policy), disconnect(11_000)]);
+    const server = await serveV1Reactive(replay, {scale: 0, awaitScriptedAcks: true});
+    const first = storageWorker(), timeline: string[] = [], clock = shutdownClock();
+    let lost: number | undefined, signal!: () => void;
+    const reached = new Promise<void>(resolve => { signal = resolve; });
+    const handle: StorageWorkerHandle = {
+      ...first.handle,
+      postMessage: request => {
+        if (lost === undefined && request.command.name === command
+          && (request.command.name === 'appendSamples' || (request.command.input.message as {data: {eventSeq: string}}).data.eventSeq === '5')) {
+          lost = request.id;
+          if (!stored) { signal(); return; }
+        }
+        first.handle.postMessage(request);
+      },
+      onMessage: listener => first.handle.onMessage(message => {
+        const reply = message as {id: number; result: {ok: boolean}};
+        if (reply.id === lost && reply.result.ok) signal();
+        else listener(message);
+      })
+    };
+    const directory = path.join(ws.directory, 'ETS2Telemetry', 'emergency-journal', `synthetic-${name}`);
+    let workers = 0;
+    const {runtime, logs} = serviceRuntime(name, () => ++workers === 1 ? handle : storageWorker().handle, tracedConnect(timeline), timeline,
+      {emergencyJournal: true, historyOverrides: {timers: clock.timers}});
+    try {
+      runtime.start();
+      await until(() => runtime.history.state === 'open' && logs.some(([event]) => event === 'EMERGENCY_JOURNAL_READY'), 'history and journal open', HANG_GUARD_MS);
+      runtime.v1.select('synthetic', server.endpoint);
+      await guarded(reached, 'the storage command without an answer', HANG_GUARD_MS);
+      await guarded(server.done, 'delivery while SQLite is stalled', HANG_GUARD_MS);
+      clock.advanceTo(COMMAND_DEADLINE_MS);
+      expect(runtime.recordingStatus().state).toBe('buffering');
+      await guarded(first.exit, 'timed-out worker exit', HANG_GUARD_MS);
+      await Promise.resolve();
+      clock.advanceTo(COMMAND_DEADLINE_MS + HISTORY_REOPEN_BACKOFF_MS[0]);
+      await until(() => readdirSync(directory).length === 0, 'journal replay through replacement SQLite worker', HANG_GUARD_MS);
+      expect(workers).toBe(2);
+      await runtime.v1.stop();
+      await runtime.history.close();
+      const rows = await storedRows(reader(name), input.seed);
+      expect(rows.trips).toMatchObject([{trip: 'trip@4', outcome: 'delivered', outcomeEventSeq: '8', recordingCompleteness: reconnect === 'running' ? 'partial' : 'complete'}]);
+      expect(rows.intervals.map(interval => (interval as {detail: {cause: string}}).detail.cause))
+        .toEqual(reconnect === 'running' ? ['disconnected'] : reconnect === 'paused' ? ['paused-reconnect'] : []);
+      const samples = await storedSamples(reader(name), input.seed, sessionOf(replay));
+      const seconds = (samples as {monotonicNs: string}[]).map(sample => BigInt(sample.monotonicNs) / 1_000_000_000n);
+      expect(samples.length).toBeGreaterThan(1);
+      expect(new Set(seconds).size).toBe(samples.length);
+    } finally {
+      runtime.stopStatus();
+      await runtime.v1.stop();
+      await server.stop();
+    }
+  }, 90_000);
+
   it.each(['before commit', 'after commit'])('recovers a delivery timed out %s without an early ACK or a duplicate trip', async stage => {
     const input = scenario('normal-delivery');
     // The delivery is event 8. Run the final clear on the replacement connection.
