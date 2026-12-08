@@ -6,6 +6,8 @@ import {COMMAND_DEADLINE_MS, type StorageClient, type StorageWorkerHandle} from 
 import {storageError} from '../../packages/storage/src/errors';
 import type {StorageRequest} from '../../packages/storage/src/worker/protocol';
 
+// No processor times: the idle share of a stall is null here; storage-client.test.ts covers its value.
+vi.mock('node:os', async original => ({...await original<typeof import('node:os')>(), cpus: () => []}));
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
@@ -461,6 +463,25 @@ describe('re-opening history storage after a recoverable stop (ET-037)', () => {
     expect(f.createWorker).toHaveBeenCalledTimes(shutdown ? 1 : 2);
     expect(f.history.state).toBe(shutdown ? 'closed' : 'open');
     if (!shutdown) await f.history.close();
+  });
+
+  it('logs where the timed-out command was and, separately, how long the old worker took to end and the new one to open', async () => {
+    const f = fixture();
+    f.history.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.worker.activity = () => ({phase: 'commit', phaseMs: 9_998});
+    vi.mocked(f.worker.terminate).mockReturnValue(new Promise(() => undefined));
+    void f.history.client!.listTrips();
+    await vi.advanceTimersByTimeAsync(COMMAND_DEADLINE_MS);
+    const stall = () => f.events().filter(([name]) => String(name).startsWith('HISTORY_STORAGE_STALL'));
+    const missed = ['HISTORY_STORAGE_STALL', {command: 'listTrips', queueMs: 0, elapsedMs: COMMAND_DEADLINE_MS, cpuMs: expect.any(Number), systemIdlePercent: null, phase: 'commit', phaseMs: 9_998}];
+    expect(stall()).toEqual([missed]);
+    await vi.advanceTimersByTimeAsync(9_000);
+    f.workers[0].exit(1);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(stall()).toEqual([missed, ['HISTORY_STORAGE_STALL_ENDED', {waitMs: 9_000}]]);
+    expect(f.events().at(-1)).toEqual(['HISTORY_STORAGE_REOPENED', {attempts: 1, openMs: 0}]);
+    await f.history.close();
   });
 
   it.each<StorageErrorCode>(['DATABASE_LOCKED', 'DISK_FULL', 'IO_ERROR'])(

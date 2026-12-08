@@ -2,6 +2,7 @@ import {V1_MAX_MINOR, validateServerMessage} from '../../../contracts/src/protoc
 import type {TrailerBaselineInput} from '../api';
 import {canonicalJson, u64Key} from '../codec';
 import {fail} from '../errors';
+import {writeTransaction} from '../worker/progress';
 import type {StorageConnection} from './connection';
 
 /** Persist the actual checkpoint, including empty slots; it neither covers nor acknowledges native events. */
@@ -11,7 +12,7 @@ export function recordTrailerBaseline(conn: StorageConnection, input: TrailerBas
   try {message=validateServerMessage(input.message,{maxMinor:V1_MAX_MINOR});} catch {fail('INVALID_INPUT');}
   if (message.kind !== 'checkpoint' || !message.data.status.delivery.durable) fail('INVALID_INPUT');
   const m=message,db=conn.writer();
-  db.transaction(()=>{
+  writeTransaction(db,()=>{
     const session=db.prepare('SELECT * FROM plugin_sessions WHERE plugin_session_uuid=?').get(m.source.pluginSessionId) as Record<string,unknown>|undefined;
     if(!session)fail('UNKNOWN_SESSION');
     if(session.game!==m.source.game||session.origin!==m.source.origin||session.process_instance_uuid!==m.source.processInstanceId
@@ -23,5 +24,5 @@ export function recordTrailerBaseline(conn: StorageConnection, input: TrailerBas
     const prior=db.prepare('SELECT configuration_revision,slots_json FROM trailer_baselines WHERE plugin_session_ref=? AND next_event_seq=? AND source_clock_uuid=? AND monotonic_ns=? AND boundary_order=?').get(...args) as Record<string,unknown>|undefined;
     if(prior){if(prior.configuration_revision!==revision||prior.slots_json!==json)fail('SESSION_CONFLICT');return;}
     db.prepare('INSERT INTO trailer_baselines(plugin_session_ref,next_event_seq,source_clock_uuid,monotonic_ns,boundary_order,configuration_revision,slots_json) VALUES(?,?,?,?,?,?,?)').run(...args,revision,json);
-  }).immediate();
+  });
 }

@@ -6,8 +6,9 @@ import {once} from 'node:events';
 import path from 'node:path';
 import {MessageChannel, Worker} from 'node:worker_threads';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {CLOSE_GRACE_MS, StorageClient, workerHandle} from '../../packages/storage/src/client';
+import {CLOSE_GRACE_MS, StorageClient, workerHandle, type CommandStall} from '../../packages/storage/src/client';
 import type {JournalResult, Result, SampleInput, StorageErrorCode, TripEffect} from '../../packages/storage/src/index';
+import {WorkerProgress} from '../../packages/storage/src/worker/progress';
 import type {WorkerOpenOptions} from '../../packages/storage/src/worker/protocol';
 import {JOURNAL_TRIPS as T, seedJournalAnchors} from '../shared/journal-seed';
 import {BASE_UTC, ETS2_A} from '../shared/trip-messages';
@@ -112,6 +113,20 @@ describe('storage worker', () => {
     expect(ok(await client.committedThrough(P1))).toBe('0');
     expect(await client.close()).toEqual({clean: true});
     expect(await exit).toBe(0);
+  });
+
+  it('reports its requests in the shared memory of the service', async () => {
+    const progress = new WorkerProgress(), worker = new Worker(WORKER, {workerData: {kind: 'storage', progress: progress.buffer}});
+    started.push(worker);
+    const handle = workerHandle(worker, progress), post = vi.spyOn(handle, 'postMessage');
+    const client = new StorageClient(handle, {closeGraceMs: TEST_CLOSE_GRACE_MS});
+    ok(await client.open(options()));
+    const opened = post.mock.lastCall![0].id;
+    expect(progress.activity(opened).phase).toBe('answered');
+    ok(await client.upsertSession({message: v1('welcome')}));
+    expect(progress.activity(post.mock.lastCall![0].id).phase).toBe('answered');
+    expect(progress.activity(opened).phase).toBe('not-received');
+    expect(await client.close()).toEqual({clean: true});
   });
 
   it('reports a second writer and a read-only file through the worker', async () => {
@@ -390,6 +405,24 @@ describe('fault storage worker', () => {
   const attribute: TripEffect = {kind: 'event.attribute', tripUuid: T1, attribution: 'trip'};
   const deliver: TripEffect[] = [{kind: 'trip.close', tripUuid: T1, outcome: 'delivered', closeReason: 'outcome', outcomeEvent: 'this-event', recordingCompleteness: 'complete',
     endedUtcMs: 1_791_676_900_000}, attribute];
+
+  it('a command held inside its transaction misses the deadline with its phase, not with a queue wait', async () => {
+    const channel = new MessageChannel(), progress = new WorkerProgress();
+    const worker = new Worker(FAULT_WORKER, {workerData: {kind: 'storage', samplesFault: {hold: true}, progress: progress.buffer, control: channel.port2}, transferList: [channel.port2]});
+    started.push(worker);
+    const onFailure = vi.fn();
+    const client = new StorageClient(workerHandle(worker, progress), {closeGraceMs: TEST_CLOSE_GRACE_MS, commandDeadlineMs: 2_000, onFailure});
+    ok(await client.open(options()));
+    ok(await client.upsertSession({message: v1('welcome')}));
+    refused(await client.appendSamples(P1, [sampleAt('1000000000')]), 'TIMEOUT');
+    expect(onFailure).toHaveBeenCalledOnce();
+    const stall = onFailure.mock.calls[0][2] as CommandStall;
+    expect(stall).toMatchObject({command: 'appendSamples', phase: 'statements'});
+    expect(stall.elapsedMs).toBeGreaterThanOrEqual(1_990);
+    expect(stall.queueMs).toBeLessThan(1_000);
+    await client.waitForExit();
+    channel.port1.close();
+  });
 
   it('an injected SQLITE_FULL rolls back the event and its trip effects, is DISK_FULL, and the retry commits once (REG-007)', async () => {
     const {client, exit} = startFaultWorker({fault: {eventSeq: '2', code: 'SQLITE_FULL', times: 1}});

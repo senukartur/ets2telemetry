@@ -15,6 +15,7 @@ import {deriveTripHardModeResult} from '../../../telemetry-core/src/hard-mode';
 import {decisionState, identityPending, rootBound} from './identity-pending';
 import {quantitiesIncomplete, uploadAccounting} from './quantities';
 import {tripEnergyPowertrain} from './truck-energy';
+import {writeTransaction} from '../worker/progress';
 
 const get = (db: Database.Database, sql: string, ...args: unknown[]) => db.prepare(sql).get(...args) as LogicalRow | undefined;
 const all = (db: Database.Database, sql: string, ...args: unknown[]) => db.prepare(sql).all(...args) as LogicalRow[];
@@ -96,7 +97,7 @@ const checkPinId = (pinId: string) => {if (!isUploadUuid(pinId)) fail('INVALID_I
 export function beginUploadProjection(conn: StorageConnection, input: UploadProjectionBegin): UploadProjectionPreparation {
   if (!isUploadProjectionBegin(input)) fail('INVALID_INPUT');
   const db=conn.writer();
-  return db.transaction(() => {
+  return writeTransaction(db,() => {
     const prior=get(db,'SELECT * FROM upload_projection_pins WHERE pin_id=?',input.pinId);
     if(prior){if(prior.requested_trip_uuid!==input.tripUuid)fail('INVALID_INPUT');return status(prior);}
     // The header limit also includes invalidated and partially released preparations.
@@ -113,7 +114,7 @@ export function beginUploadProjection(conn: StorageConnection, input: UploadProj
     db.prepare(`INSERT INTO upload_projection_pins(pin_id,incarnation_uuid,requested_trip_uuid,root_ref,revision_ref,evidence_generation,state,phase,snapshot_json)
       VALUES(?,?,?,?,?,?,'preparing','current',?)`).run(input.pinId,incarnation,input.tripUuid,snap.logical,snap.revision,generation(db,snap.logical),encodeRow({snap,initial}));
     return status(retained(db,input.pinId));
-  })();
+  });
 }
 export function getUploadProjectionPreparation(conn: StorageConnection, pinId: string): UploadProjectionPreparation {
   checkPinId(pinId);const pin=get(conn.reader(),'SELECT * FROM upload_projection_pins WHERE pin_id=?',pinId);
@@ -123,7 +124,7 @@ export function getUploadProjectionPreparation(conn: StorageConnection, pinId: s
 /** Each iteration consumes one input row or an empty-stream/phase transition, including rejected inputs. */
 export function advanceUploadProjection(conn: StorageConnection, pinId: string, hooks?: {beforeCommit?: () => void}): UploadProjectionPreparation {
   checkPinId(pinId);const db=conn.writer();
-  return db.transaction(() => {
+  return writeTransaction(db,() => {
     const pin=retained(db,pinId);
     if(pin.state!=='preparing')return status(pin);
     const saved=decodeRow(pin.snapshot_json),snap=saved.snap as LogicalSnapshot;
@@ -190,7 +191,7 @@ export function advanceUploadProjection(conn: StorageConnection, pinId: string, 
       close_trip_ref=@close_trip_ref,metadata_json=@metadata_json,examined=@examined WHERE pin_id=@pin_id`).run({...pin,examined});
     hooks?.beforeCommit?.();
     return status({...pin,examined});
-  })();
+  });
 }
 
 function readPinned(db: Database.Database, token: string): LogicalRow {
@@ -236,7 +237,7 @@ export function readUploadProjectionPage(conn: StorageConnection, query: UploadP
 }
 export function releaseUploadProjection(conn: StorageConnection, pinId: string, hooks?: {beforeCommit?: () => void}): UploadProjectionPreparation {
   checkPinId(pinId);const db=conn.writer();
-  return db.transaction(() => {
+  return writeTransaction(db,() => {
     if(Number(db.pragma('user_version',{simple:true}))>=6&&get(db,"SELECT 1 FROM upload_materializations WHERE pin_id=? AND state IN ('preparing','folding','complete')",pinId))fail('STORAGE_BUSY');
     const pin=get(db,'SELECT * FROM upload_projection_pins WHERE pin_id=?',pinId);
     let examined=0;
@@ -256,5 +257,5 @@ export function releaseUploadProjection(conn: StorageConnection, pinId: string, 
       if(!complete)return {pinId,state:'releasing' as const,examined,projection:null};
     }
     return {pinId,state:'released' as const,examined,projection:null};
-  })();
+  });
 }

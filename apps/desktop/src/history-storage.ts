@@ -4,8 +4,9 @@ import {Worker} from 'node:worker_threads';
 import {APP_VERSION as version} from './app-version';
 import type {JournalDatabase} from '../../../packages/contracts/src';
 import type {StorageError, StorageErrorCode} from '../../../packages/storage/src/api';
-import {StorageClient, workerHandle, type ClientTimers, type StorageWorkerHandle} from '../../../packages/storage/src/client';
+import {StorageClient, workerHandle, type ClientTimers, type CommandStall, type StorageWorkerHandle} from '../../../packages/storage/src/client';
 import {isReopenRetryable, storageError} from '../../../packages/storage/src/errors';
+import {WorkerProgress} from '../../../packages/storage/src/worker/progress';
 import type {CommandName} from '../../../packages/storage/src/worker/protocol';
 import type {DiagnosticFacts} from './diagnostics';
 import {processEntrypoint} from './entrypoints';
@@ -74,7 +75,8 @@ export type HistoryState = 'idle' | 'opening' | 'open' | 'unavailable' | 'closed
 export function historyWorker(directory: string): StorageWorkerHandle {
   const entrypoint = processEntrypoint(directory, 'storage-worker');
   if (!existsSync(entrypoint)) throw new Error('Missing physical storage worker entrypoint');
-  return workerHandle(new Worker(entrypoint, {workerData: {kind: 'storage'}}));
+  const progress = new WorkerProgress();
+  return workerHandle(new Worker(entrypoint, {workerData: {kind: 'storage', progress: progress.buffer}}), progress);
 }
 
 /**
@@ -99,6 +101,7 @@ export class HistoryStorage {
   #retryTimer: unknown = undefined;
   #retirementTimer: unknown = undefined;
   #attempts = 0;
+  #stalled = false;
   #cooldownReported = false;
   #file: {path: string; backupsDirectory: string} | undefined;
   #target: RecordingDatabase | undefined;
@@ -140,7 +143,7 @@ export class HistoryStorage {
       client = new StorageClient(this.options.createWorker(), {
         timers: this.options.timers,
         closeGraceMs: this.options.closeGraceMs ?? HISTORY_CLOSE_GRACE_MS,
-        onFailure: (error, command) => this.#workerFailed(client, error, command),
+        onFailure: (error, command, stall) => this.#workerFailed(client, error, command, stall),
         // ET-016: a journal answer that broke the journal contract failed only that read; the database stays open.
         onJournalAnswerInvalid: ({command}) => {
           const count = ++this.#invalidJournalAnswers;
@@ -150,7 +153,7 @@ export class HistoryStorage {
     this.#client = client;
     this.#set('opening');
     const file = this.#file!;
-    const target = this.#target!;
+    const target = this.#target!, openedAt = performance.now();
     this.#opening = client.open({...file, purpose: target.purpose, appVersion: this.options.appVersion ?? version}).then(result => {
       if (this.#state === 'closed') {
         void client.close();
@@ -169,24 +172,41 @@ export class HistoryStorage {
       this.#databaseUuid = summary.databaseUuid;
       this.#failure = null;
       this.#recovering = false;
+      const reopened = this.#stalled ? {attempts: this.#attempts, openMs: Math.round(performance.now() - openedAt)} : undefined;
+      this.#stalled = false;
       this.#attempts = 0;
       this.#cooldownReported = false;
       this.#reported = false;
       if (this.#state === 'opening') this.#set('open');
       this.options.log('HISTORY_STORAGE_OPENED', undefined, {schemaVersion: summary.schemaVersion, created: summary.created, migratedFrom: summary.migratedFrom ?? null});
+      if (reopened) this.options.log('HISTORY_STORAGE_REOPENED', undefined, reopened);
       // Leftovers of a backup that an earlier shutdown terminated; the count only, never a file name.
       if (summary.removedPartialBackups) this.options.log('HISTORY_BACKUP_PARTIALS_REMOVED', undefined, {count: summary.removedPartialBackups});
       if (this.#state === 'open') this.options.onOpened?.();
     });
   }
 
-  #workerFailed(client: StorageClient, error: StorageError, command?: CommandName): void {
+  #workerFailed(client: StorageClient, error: StorageError, command?: CommandName, stall?: CommandStall): void {
     const recover = !this.#closing && this.#state === 'open'
       && (error.code === 'TIMEOUT' || error.code === 'WORKER_FAILED' && this.options.emergencyRecovery === true);
     this.#unavailable(error.code, command, recover);
+    if (stall) this.#reportStall(client, stall);
     if (!recover) return;
     if (error.code === 'TIMEOUT') this.options.onRuntimeTimeout?.();
     this.#retryAfterExit(client, error);
+  }
+
+  /**
+   * A missed deadline alone does not show what the worker waited for. HISTORY_STORAGE_STALL reports where it was,
+   * HISTORY_STORAGE_STALL_ENDED how long its thread needed to end after that, and HISTORY_STORAGE_REOPENED the open itself.
+   */
+  #reportStall(client: StorageClient, stall: CommandStall): void {
+    this.#stalled = true;
+    this.options.log('HISTORY_STORAGE_STALL', undefined, {...stall});
+    const missedAt = performance.now();
+    void client.waitForExit().then(() => {
+      this.options.log('HISTORY_STORAGE_STALL_ENDED', undefined, {waitMs: Math.round(performance.now() - missedAt)});
+    });
   }
 
   #retryAfterExit(client: StorageClient, error: StorageError): void {

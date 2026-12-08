@@ -8,6 +8,7 @@ import type {HardModeObservation} from '../../contracts/src/hard-mode';
 // owns the one connection. Commands are sent one at a time with monotonic request ids, each bounded by a deadline.
 // A worker failure, a missed deadline or a malformed response fails the client closed: the command in flight and every
 // queued command get an error, later commands fail at once, and no success is reported afterwards. See docs/storage.md.
+import {cpus} from 'node:os';
 import type {Worker} from 'node:worker_threads';
 import type {
   AttachInput, AttachResult, CommitResult, CompletenessInterval, CompletenessOptions, DeleteTripOptions, EventRow, JournalEventPage, JournalResult, JournalIntervalPage, JournalPageQuery, JournalTripDetail, JournalTripPage, JournalTripsQuery,
@@ -16,6 +17,7 @@ import type {
 } from './api';
 import {storageError} from './errors';
 import type {UploadProjectionBegin, UploadProjectionPageQuery} from './upload-projection';
+import type {WorkerActivity, WorkerProgress} from './worker/progress';
 import {parseResponse, type CommandName, type CommandValue, type JournalCommandName, type StorageCommand, type StorageRequest, type WorkerOpenOptions} from './worker/protocol';
 
 /** Deadline of one command after it was sent to the worker. */
@@ -34,7 +36,15 @@ export interface StorageWorkerHandle {
   onError(listener: (error: unknown) => void): void;
   onExit(listener: (code: number) => void): void;
   terminate(): Promise<unknown>;
+  /** What the worker is doing with a request, read without its help. Absent when the worker does not report it. */
+  activity?(request: number): WorkerActivity;
 }
+/**
+ * Why a command missed its deadline, in fixed codes and numbers. `queueMs` is the wait behind earlier commands, which the
+ * deadline excludes. `cpuMs` is the CPU time of the whole service process during `elapsedMs`. `systemIdlePercent` is the
+ * idle share of all processors in the second half of the deadline; null when this thread ran too late to observe it.
+ */
+export type CommandStall = Readonly<{command: CommandName; queueMs: number; elapsedMs: number; cpuMs: number; systemIdlePercent: number | null} & Partial<WorkerActivity>>;
 /** `setImmediate` runs a callback after the event loop's next poll phase, which delivers the I/O that arrived before it. */
 export interface ClientTimers {
   setTimeout(callback: () => void, milliseconds: number): unknown; clearTimeout(handle: unknown): void;
@@ -42,8 +52,8 @@ export interface ClientTimers {
 }
 export interface StorageClientOptions {
   timers?: ClientTimers; commandDeadlineMs?: number; openDeadlineMs?: number; closeGraceMs?: number; maxQueued?: number;
-  /** Called once on worker failure with the reported error and the fixed name of any command in flight. */
-  onFailure?: (error: StorageError, command?: CommandName) => void;
+  /** Called once on worker failure with the reported error, the fixed name of any command in flight and, for a missed deadline, its timing. */
+  onFailure?: (error: StorageError, command?: CommandName, stall?: CommandStall) => void;
   /**
    * Called when a journal answer broke the journal contract (ET-016): that command got JOURNAL_ANSWER_INVALID and the
    * client keeps running. The fact is the command name only; the owner logs it as a fixed code. It is called after the
@@ -60,18 +70,27 @@ const systemTimers: ClientTimers = {
   clearImmediate: handle => clearImmediate(handle as ReturnType<typeof setImmediate>)
 };
 
-export function workerHandle(worker: Worker): StorageWorkerHandle {
+/** `progress` must be the one whose buffer the worker got in its workerData. */
+export function workerHandle(worker: Worker, progress?: WorkerProgress): StorageWorkerHandle {
   return {
     postMessage: message => worker.postMessage(message),
     onMessage: listener => { worker.on('message', listener); },
     onError: listener => { worker.on('error', listener); },
     onExit: listener => { worker.on('exit', listener); },
-    terminate: () => worker.terminate()
+    terminate: () => worker.terminate(),
+    ...(progress ? {activity: (request: number) => progress.activity(request)} : {})
   };
 }
 
-interface Pending {command: StorageCommand; resolve: (result: Result<unknown> | JournalResult<unknown>) => void}
-interface InFlight extends Pending {id: number; timer: unknown}
+interface Pending {command: StorageCommand; queuedAt: number; resolve: (result: Result<unknown> | JournalResult<unknown>) => void}
+interface InFlight extends Pending {id: number; timer: unknown; halfway: unknown; sentAt: number; cpu: NodeJS.CpuUsage; processors?: ProcessorTimes}
+interface ProcessorTimes {idle: number; total: number; at: number}
+/** Idle and total time of all logical processors since the system started. It takes milliseconds, so only a slow command reads it. */
+function processorTimes(): ProcessorTimes {
+  let idle = 0, total = 0;
+  for (const {times} of cpus()) { idle += times.idle; total += times.user + times.nice + times.sys + times.idle + times.irq; }
+  return {idle, total, at: performance.now()};
+}
 /** Whether an argument is an object whose fields can be copied; anything else is forwarded for the parser to refuse. */
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
 const failure = (code: StorageErrorCode): {ok: false; error: StorageError} => ({ok: false, error: storageError(code)});
@@ -276,7 +295,7 @@ export class StorageClient {
       this.#queue.splice(newestBackground,1)[0].resolve(failure('STORAGE_BUSY'));
     }
     return new Promise<Result<CommandValue<K>>>(resolve => {
-      this.#queue.push({command, resolve: resolve as Pending['resolve']});
+      this.#queue.push({command, queuedAt: performance.now(), resolve: resolve as Pending['resolve']});
       this.#pump();
     });
   }
@@ -292,15 +311,17 @@ export class StorageClient {
   #send(pending: Pending): void {
     if (!Number.isSafeInteger(this.#nextId)) { pending.resolve(failure('WORKER_FAILED')); this.#fail('WORKER_FAILED'); return; }
     const id = this.#nextId++;
-    const deadline = pending.command.name === 'open' ? this.#options.openDeadlineMs : this.#options.commandDeadlineMs;
+    const deadline = this.#deadline(pending.command.name);
     // The close command is bounded by the close grace instead.
     const timer = pending.command.name === 'close' ? undefined : this.#timers.setTimeout(() => this.#fail('TIMEOUT'), deadline);
-    this.#inFlight = {...pending, id, timer};
+    const halfway = timer === undefined ? undefined : this.#timers.setTimeout(() => { inFlight.processors = processorTimes(); }, deadline / 2);
+    const inFlight: InFlight = {...pending, id, timer, halfway, sentAt: performance.now(), cpu: process.cpuUsage()};
+    this.#inFlight = inFlight;
     try { this.worker.postMessage({type: 'storage.request', id, command: pending.command}); } catch { this.#fail('WORKER_FAILED'); }
   }
 
   #sendClose(): void {
-    this.#send({command: {name: 'close'}, resolve: result => {
+    this.#send({command: {name: 'close'}, queuedAt: performance.now(), resolve: result => {
       this.#closeAcknowledged = result.ok;
       if (!result.ok) { this.#state = 'failed'; void this.#terminate().then(() => this.#finishClose?.(false)); }
       else if (this.#exited) this.#closed();
@@ -313,7 +334,7 @@ export class StorageClient {
     const inFlight = this.#inFlight;
     const response = inFlight ? parseResponse(message, inFlight.command) : undefined;
     if (!inFlight || !response || response.id !== inFlight.id) { this.#fail('WORKER_FAILED'); return; }
-    this.#timers.clearTimeout(inFlight.timer);
+    this.#clearTimers(inFlight);
     this.#inFlight = undefined;
     inFlight.resolve(response.result);
     if (this.#state === 'closing') { if (inFlight.command.name !== 'close') this.#sendClose(); }
@@ -347,11 +368,26 @@ export class StorageClient {
     this.#state = 'failed';
     const inFlight = this.#inFlight;
     this.#inFlight = undefined;
-    if (inFlight) { this.#timers.clearTimeout(inFlight.timer); inFlight.resolve(failure(code)); }
+    // Read before the worker is terminated and before anything else runs on this thread.
+    const stall = inFlight && code === 'TIMEOUT' ? this.#stall(inFlight) : undefined;
+    if (inFlight) { this.#clearTimers(inFlight); inFlight.resolve(failure(code)); }
     for (const pending of this.#queue.splice(0)) pending.resolve(failure('WORKER_FAILED'));
     const terminated = this.#terminate();
     if (closing) void terminated.then(() => this.#finishClose?.(false));
-    else this.settings.onFailure?.(storageError(code), inFlight?.command.name);
+    else this.settings.onFailure?.(storageError(code), inFlight?.command.name, stall);
+  }
+
+  #deadline(name: CommandName): number { return name === 'open' ? this.#options.openDeadlineMs : this.#options.commandDeadlineMs; }
+
+  #clearTimers({timer, halfway}: InFlight): void { this.#timers.clearTimeout(timer); this.#timers.clearTimeout(halfway); }
+
+  #stall({command, id, queuedAt, sentAt, cpu, processors}: InFlight): CommandStall {
+    const {user, system} = process.cpuUsage(cpu), now = processorTimes();
+    // A late first sample says nothing about the stall: both timers can run back to back once this thread runs again.
+    const observed = processors && processors.at - sentAt < 0.75 * this.#deadline(command.name) && now.total > processors.total ? processors : undefined;
+    return {command: command.name, queueMs: Math.round(sentAt - queuedAt), elapsedMs: Math.round(performance.now() - sentAt),
+      cpuMs: Math.round((user + system) / 1000), systemIdlePercent: observed ? Math.round(100 * (now.idle - observed.idle) / (now.total - observed.total)) : null,
+      ...this.worker.activity?.(id)};
   }
 
   /**
@@ -377,7 +413,7 @@ export class StorageClient {
     this.#state = 'failed';
     const inFlight = this.#inFlight;
     this.#inFlight = undefined;
-    if (inFlight) { this.#timers.clearTimeout(inFlight.timer); inFlight.resolve(failure('WORKER_FAILED')); }
+    if (inFlight) { this.#clearTimers(inFlight); inFlight.resolve(failure('WORKER_FAILED')); }
     await this.#terminate();
     this.#finishClose?.(false);
   }

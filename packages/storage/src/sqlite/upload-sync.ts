@@ -4,6 +4,7 @@ import type {CommitOptions} from '../api';
 import {fail} from '../errors';
 import {isUploadSyncRequest,UPLOAD_MAX_BYTES,UPLOAD_MAX_EVENTS,type UploadConfirmation,type UploadConnectionResult,type UploadDiscoveryPage,type UploadInstallation,
   type UploadRegistration,type UploadRegistrationResult,type UploadScanProgress,type UploadStoreStatus,type UploadSyncCommands,type UploadSyncName} from '../upload-sync';
+import {writeTransaction} from '../worker/progress';
 import type {StorageConnection} from './connection';
 import {all,candidate,connection,discoverRevision,get,required,reservation,resolveBinding,type Row} from './upload-discovery';
 
@@ -11,7 +12,7 @@ export function check<K extends UploadSyncName>(name:K,input?:UploadSyncCommands
   if(!isUploadSyncRequest(name==='ensureUploadInstallation'?{name}:{name,input}))fail('INVALID_INPUT');
 }
 export function syncTransaction<T>(conn:StorageConnection,body:(db:ReturnType<StorageConnection['writer']>)=>T,options?:CommitOptions):T {
-  const db=conn.writer();return db.transaction(()=>{const result=body(db);options?.testHooks?.beforeCommit?.();return result;}).immediate();
+  const db=conn.writer();return writeTransaction(db,()=>{const result=body(db);options?.testHooks?.beforeCommit?.();return result;});
 }
 export function pressure(db:ReturnType<StorageConnection['reader']>):boolean {
   const usage=required(get(db,'SELECT events,bytes,blocked FROM upload_queue_usage WHERE id=1'));return usage.blocked===1n||Number(usage.events)>=UPLOAD_MAX_EVENTS||Number(usage.bytes)>=UPLOAD_MAX_BYTES;
