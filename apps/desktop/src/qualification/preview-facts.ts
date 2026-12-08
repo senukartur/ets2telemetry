@@ -52,7 +52,12 @@ export class QualificationPreviewFacts {
     this.#live=live;
     if(sourceChanged||jobChanged){this.#couplings=[];this.#job='';this.#proof=null;}
     else if(before&&this.#job&&trailerChanged){
-      if(this.#couplings.length<9)this.#couplings.push(firstBody(before.state.configuration.trailers));else this.#couplings[8]=null;
+      const previousTrailers=before.state.configuration.trailers;
+      // The native producer includes empty slots as not-observed. Only an explicit empty snapshot adds no prior coupling.
+      const previousSlotsWereEmpty=previousTrailers.length>0&&previousTrailers.every(slot=>!slot.available&&slot.reason==='not-observed');
+      if(!previousSlotsWereEmpty){
+        if(this.#couplings.length<9)this.#couplings.push(firstBody(previousTrailers));else this.#couplings[8]=null;
+      }
     }
     if(!sourceChanged&&!jobChanged&&!trailerChanged)return 'steady';
     this.#generation++;this.#current=null;this.#context='';
