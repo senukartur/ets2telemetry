@@ -463,6 +463,25 @@ describe('re-opening history storage after a recoverable stop (ET-037)', () => {
     if (!shutdown) await f.history.close();
   });
 
+  it('logs where the timed-out command was and, separately, how long the old worker took to end', async () => {
+    const f = fixture();
+    f.history.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.worker.activity = () => ({phase: 'commit', phaseMs: 9_998});
+    vi.mocked(f.worker.terminate).mockReturnValue(new Promise(() => undefined));
+    void f.history.client!.listTrips();
+    await vi.advanceTimersByTimeAsync(COMMAND_DEADLINE_MS);
+    const stall = () => f.events().filter(([name]) => String(name).startsWith('HISTORY_STORAGE_STALL'));
+    const missed = ['HISTORY_STORAGE_STALL', {command: 'listTrips', queueMs: 0, elapsedMs: COMMAND_DEADLINE_MS, cpuMs: expect.any(Number), phase: 'commit', phaseMs: 9_998}];
+    expect(stall()).toEqual([missed]);
+    await vi.advanceTimersByTimeAsync(9_000);
+    f.workers[0].exit(1);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(stall()).toEqual([missed, ['HISTORY_STORAGE_STALL_ENDED', {waitMs: 9_000, cpuMs: expect.any(Number), systemIdlePercent: expect.toSatisfy(value => value === null || typeof value === 'number')}]]);
+    expect(f.events().at(-1)![0]).toBe('HISTORY_STORAGE_OPENED');
+    await f.history.close();
+  });
+
   it.each<StorageErrorCode>(['DATABASE_LOCKED', 'DISK_FULL', 'IO_ERROR'])(
     'schedules retry with backoff on %s and re-opens when subsequent attempt succeeds',
     async code => {

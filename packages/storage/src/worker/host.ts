@@ -5,6 +5,7 @@
 import type {CommitOptions, Result} from '../api';
 import {classifyError, storageError} from '../errors';
 import {openStorage, type Storage} from '../index';
+import {reportProgress, type WorkerProgress} from './progress';
 import {parseRequest, type StorageCommand, type StorageResponse} from './protocol';
 
 /** A commit command as the host received it, after the request was parsed; `appendSamples` since ET-015b (H16). */
@@ -30,8 +31,10 @@ const failed = (code: Parameters<typeof storageError>[0]): Result<never> => ({ok
 /**
  * Serves requests until a `close` request: it closes the database, answers, stops listening and releases the port so
  * the worker thread can end with exit code 0. Commands before a successful `open` or after `close` get STORAGE_CLOSED.
+ * `progress` lets the service see what a blocked worker is doing.
  */
-export function serveStorage(port: HostPort, testOptions: HostTestOptions = {}): void {
+export function serveStorage(port: HostPort, testOptions: HostTestOptions = {}, progress?: WorkerProgress): void {
+  reportProgress(progress);
   let storage: Storage | undefined;
   let closed = false;
   let queue = Promise.resolve();
@@ -141,9 +144,11 @@ export function serveStorage(port: HostPort, testOptions: HostTestOptions = {}):
       if (request.id !== undefined) port.postMessage({type: 'storage.response', id: request.id, result: failed('INVALID_INPUT')});
       return;
     }
+    progress?.receive(request.id);
     let result: Result<unknown>;
     try { result = await execute(request.command); } catch (error) { result = {ok: false, error: classifyError(error)}; }
     port.postMessage({type: 'storage.response', id: request.id, result});
+    progress?.enter('answered');
     if (request.command.name === 'close') { port.off('message', listener); port.unref?.(); }
   }
 

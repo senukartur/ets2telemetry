@@ -1,11 +1,13 @@
 import {existsSync} from 'node:fs';
+import {cpus} from 'node:os';
 import path from 'node:path';
 import {Worker} from 'node:worker_threads';
 import {APP_VERSION as version} from './app-version';
 import type {JournalDatabase} from '../../../packages/contracts/src';
 import type {StorageError, StorageErrorCode} from '../../../packages/storage/src/api';
-import {StorageClient, workerHandle, type ClientTimers, type StorageWorkerHandle} from '../../../packages/storage/src/client';
+import {StorageClient, workerHandle, type ClientTimers, type CommandStall, type StorageWorkerHandle} from '../../../packages/storage/src/client';
 import {isReopenRetryable, storageError} from '../../../packages/storage/src/errors';
+import {WorkerProgress} from '../../../packages/storage/src/worker/progress';
 import type {CommandName} from '../../../packages/storage/src/worker/protocol';
 import type {DiagnosticFacts} from './diagnostics';
 import {processEntrypoint} from './entrypoints';
@@ -74,7 +76,15 @@ export type HistoryState = 'idle' | 'opening' | 'open' | 'unavailable' | 'closed
 export function historyWorker(directory: string): StorageWorkerHandle {
   const entrypoint = processEntrypoint(directory, 'storage-worker');
   if (!existsSync(entrypoint)) throw new Error('Missing physical storage worker entrypoint');
-  return workerHandle(new Worker(entrypoint, {workerData: {kind: 'storage'}}));
+  const progress = new WorkerProgress();
+  return workerHandle(new Worker(entrypoint, {workerData: {kind: 'storage', progress: progress.buffer}}), progress);
+}
+
+/** Idle and total time of all logical processors since the system started. */
+function processorTimes(): {idle: number; total: number} {
+  let idle = 0, total = 0;
+  for (const {times} of cpus()) { idle += times.idle; total += times.user + times.nice + times.sys + times.idle + times.irq; }
+  return {idle, total};
 }
 
 /**
@@ -140,7 +150,7 @@ export class HistoryStorage {
       client = new StorageClient(this.options.createWorker(), {
         timers: this.options.timers,
         closeGraceMs: this.options.closeGraceMs ?? HISTORY_CLOSE_GRACE_MS,
-        onFailure: (error, command) => this.#workerFailed(client, error, command),
+        onFailure: (error, command, stall) => this.#workerFailed(client, error, command, stall),
         // ET-016: a journal answer that broke the journal contract failed only that read; the database stays open.
         onJournalAnswerInvalid: ({command}) => {
           const count = ++this.#invalidJournalAnswers;
@@ -180,13 +190,28 @@ export class HistoryStorage {
     });
   }
 
-  #workerFailed(client: StorageClient, error: StorageError, command?: CommandName): void {
+  #workerFailed(client: StorageClient, error: StorageError, command?: CommandName, stall?: CommandStall): void {
     const recover = !this.#closing && this.#state === 'open'
       && (error.code === 'TIMEOUT' || error.code === 'WORKER_FAILED' && this.options.emergencyRecovery === true);
     this.#unavailable(error.code, command, recover);
+    if (stall) this.#reportStall(client, stall);
     if (!recover) return;
     if (error.code === 'TIMEOUT') this.options.onRuntimeTimeout?.();
     this.#retryAfterExit(client, error);
+  }
+
+  /**
+   * A missed deadline alone does not show what the worker waited for. HISTORY_STORAGE_STALL reports where it was, and
+   * HISTORY_STORAGE_STALL_ENDED how long its thread needed to end after that, so a slow reopen is not mistaken for it.
+   */
+  #reportStall(client: StorageClient, stall: CommandStall): void {
+    this.options.log('HISTORY_STORAGE_STALL', undefined, {...stall});
+    const missedAt = performance.now(), cpu = process.cpuUsage(), before = processorTimes();
+    void client.waitForExit().then(() => {
+      const {user, system} = process.cpuUsage(cpu), after = processorTimes(), total = after.total - before.total;
+      this.options.log('HISTORY_STORAGE_STALL_ENDED', undefined, {waitMs: Math.round(performance.now() - missedAt), cpuMs: Math.round((user + system) / 1000),
+        systemIdlePercent: total > 0 ? Math.round(100 * (after.idle - before.idle) / total) : null});
+    });
   }
 
   #retryAfterExit(client: StorageClient, error: StorageError): void {

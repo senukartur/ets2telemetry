@@ -347,6 +347,23 @@ describe('StorageClient deadlines and worker failures', () => {
     await expect(f.client.commitEvent({message: {}})).resolves.toEqual(error('WORKER_FAILED'));
     expect(f.sent).toHaveLength(1);
   });
+  it('reports the queue wait, the time since dispatch and the worker activity of a missed deadline, and none for a crash', async () => {
+    const onFailure = vi.fn(), f = fixture({onFailure});
+    f.handle.activity = vi.fn(() => ({phase: 'commit' as const, phaseMs: 9_990}));
+    const first = track(f.client.commitEvent({message: {}})), second = track(f.client.appendSamples(P1, []));
+    await vi.advanceTimersByTimeAsync(4_000);
+    f.ok(1, COMMITTED);
+    await vi.advanceTimersByTimeAsync(COMMAND_DEADLINE_MS);
+    expect([code(first.value), code(second.value)]).toEqual(['ok', 'TIMEOUT']);
+    expect(f.handle.activity).toHaveBeenCalledExactlyOnceWith(2);
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(storageError('TIMEOUT'), 'appendSamples',
+      {command: 'appendSamples', queueMs: 4_000, elapsedMs: COMMAND_DEADLINE_MS, cpuMs: expect.any(Number), phase: 'commit', phaseMs: 9_990});
+
+    const crashed = vi.fn(), g = fixture({onFailure: crashed});
+    void g.client.commitEvent({message: {}});
+    g.error();
+    expect(crashed).toHaveBeenCalledExactlyOnceWith(storageError('WORKER_FAILED'), 'commitEvent', undefined);
+  });
   it(`allows open ${OPEN_DEADLINE_MS} ms for a verified backup and migration`, async () => {
     const f = fixture();
     const open = track(f.client.open(OPEN));
