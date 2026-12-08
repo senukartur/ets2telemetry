@@ -1,5 +1,4 @@
 import {existsSync} from 'node:fs';
-import {cpus} from 'node:os';
 import path from 'node:path';
 import {Worker} from 'node:worker_threads';
 import {APP_VERSION as version} from './app-version';
@@ -80,13 +79,6 @@ export function historyWorker(directory: string): StorageWorkerHandle {
   return workerHandle(new Worker(entrypoint, {workerData: {kind: 'storage', progress: progress.buffer}}), progress);
 }
 
-/** Idle and total time of all logical processors since the system started. */
-function processorTimes(): {idle: number; total: number} {
-  let idle = 0, total = 0;
-  for (const {times} of cpus()) { idle += times.idle; total += times.user + times.nice + times.sys + times.idle + times.irq; }
-  return {idle, total};
-}
-
 /**
  * The durable history database of the telemetry service (ET-013, OD-2). `start` opens
  * `%LOCALAPPDATA%\ETS2Telemetry\data\telemetry.sqlite` in the storage worker without waiting for it, so live telemetry
@@ -109,6 +101,7 @@ export class HistoryStorage {
   #retryTimer: unknown = undefined;
   #retirementTimer: unknown = undefined;
   #attempts = 0;
+  #stalled = false;
   #cooldownReported = false;
   #file: {path: string; backupsDirectory: string} | undefined;
   #target: RecordingDatabase | undefined;
@@ -160,7 +153,7 @@ export class HistoryStorage {
     this.#client = client;
     this.#set('opening');
     const file = this.#file!;
-    const target = this.#target!;
+    const target = this.#target!, openedAt = performance.now();
     this.#opening = client.open({...file, purpose: target.purpose, appVersion: this.options.appVersion ?? version}).then(result => {
       if (this.#state === 'closed') {
         void client.close();
@@ -179,11 +172,14 @@ export class HistoryStorage {
       this.#databaseUuid = summary.databaseUuid;
       this.#failure = null;
       this.#recovering = false;
+      const reopened = this.#stalled ? {attempts: this.#attempts, openMs: Math.round(performance.now() - openedAt)} : undefined;
+      this.#stalled = false;
       this.#attempts = 0;
       this.#cooldownReported = false;
       this.#reported = false;
       if (this.#state === 'opening') this.#set('open');
       this.options.log('HISTORY_STORAGE_OPENED', undefined, {schemaVersion: summary.schemaVersion, created: summary.created, migratedFrom: summary.migratedFrom ?? null});
+      if (reopened) this.options.log('HISTORY_STORAGE_REOPENED', undefined, reopened);
       // Leftovers of a backup that an earlier shutdown terminated; the count only, never a file name.
       if (summary.removedPartialBackups) this.options.log('HISTORY_BACKUP_PARTIALS_REMOVED', undefined, {count: summary.removedPartialBackups});
       if (this.#state === 'open') this.options.onOpened?.();
@@ -201,16 +197,15 @@ export class HistoryStorage {
   }
 
   /**
-   * A missed deadline alone does not show what the worker waited for. HISTORY_STORAGE_STALL reports where it was, and
-   * HISTORY_STORAGE_STALL_ENDED how long its thread needed to end after that, so a slow reopen is not mistaken for it.
+   * A missed deadline alone does not show what the worker waited for. HISTORY_STORAGE_STALL reports where it was,
+   * HISTORY_STORAGE_STALL_ENDED how long its thread needed to end after that, and HISTORY_STORAGE_REOPENED the open itself.
    */
   #reportStall(client: StorageClient, stall: CommandStall): void {
+    this.#stalled = true;
     this.options.log('HISTORY_STORAGE_STALL', undefined, {...stall});
-    const missedAt = performance.now(), cpu = process.cpuUsage(), before = processorTimes();
+    const missedAt = performance.now();
     void client.waitForExit().then(() => {
-      const {user, system} = process.cpuUsage(cpu), after = processorTimes(), total = after.total - before.total;
-      this.options.log('HISTORY_STORAGE_STALL_ENDED', undefined, {waitMs: Math.round(performance.now() - missedAt), cpuMs: Math.round((user + system) / 1000),
-        systemIdlePercent: total > 0 ? Math.round(100 * (after.idle - before.idle) / total) : null});
+      this.options.log('HISTORY_STORAGE_STALL_ENDED', undefined, {waitMs: Math.round(performance.now() - missedAt)});
     });
   }
 

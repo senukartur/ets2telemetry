@@ -9,6 +9,8 @@ import {storageError} from '../../packages/storage/src/errors';
 import {parseRequest, type StorageRequest} from '../../packages/storage/src/worker/protocol';
 import {job, trailer, truck} from '../shared/trip-messages';
 
+const processors = vi.hoisted(() => vi.fn<() => {times: {user: number; nice: number; sys: number; idle: number; irq: number}}[]>(() => []));
+vi.mock('node:os', async original => ({...await original<typeof import('node:os')>(), cpus: processors}));
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
@@ -350,14 +352,19 @@ describe('StorageClient deadlines and worker failures', () => {
   it('reports the queue wait, the time since dispatch and the worker activity of a missed deadline, and none for a crash', async () => {
     const onFailure = vi.fn(), f = fixture({onFailure});
     f.handle.activity = vi.fn(() => ({phase: 'commit' as const, phaseMs: 9_990}));
+    // Read halfway through the deadline and again at its end: 1,000 of 4,000 ms idle between them.
+    processors.mockClear();
+    processors.mockReturnValueOnce([{times: {user: 5_000, nice: 0, sys: 0, idle: 50_000, irq: 0}}]).mockReturnValueOnce([{times: {user: 7_000, nice: 0, sys: 1_000, idle: 51_000, irq: 0}}]);
     const first = track(f.client.commitEvent({message: {}})), second = track(f.client.appendSamples(P1, []));
     await vi.advanceTimersByTimeAsync(4_000);
+    expect(processors).not.toHaveBeenCalled();
     f.ok(1, COMMITTED);
     await vi.advanceTimersByTimeAsync(COMMAND_DEADLINE_MS);
     expect([code(first.value), code(second.value)]).toEqual(['ok', 'TIMEOUT']);
     expect(f.handle.activity).toHaveBeenCalledExactlyOnceWith(2);
+    expect(processors).toHaveBeenCalledTimes(2);
     expect(onFailure).toHaveBeenCalledExactlyOnceWith(storageError('TIMEOUT'), 'appendSamples',
-      {command: 'appendSamples', queueMs: 4_000, elapsedMs: COMMAND_DEADLINE_MS, cpuMs: expect.any(Number), phase: 'commit', phaseMs: 9_990});
+      {command: 'appendSamples', queueMs: 4_000, elapsedMs: COMMAND_DEADLINE_MS, cpuMs: expect.any(Number), systemIdlePercent: 25, phase: 'commit', phaseMs: 9_990});
 
     const crashed = vi.fn(), g = fixture({onFailure: crashed});
     void g.client.commitEvent({message: {}});

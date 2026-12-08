@@ -2,13 +2,13 @@
 // answer a question about itself; the service reads these cells when a command misses its deadline. Node-safe.
 
 /**
- * `execute` covers everything outside a write transaction, including reads. `begin` waits for the write lock,
- * `statements` runs the transaction's body, and `commit` flushes the WAL and, when it is due, checkpoints it into the
+ * `execute` covers everything outside `writeTransaction`: reads, and the whole of `open`. `begin` starts the transaction,
+ * `statements` runs its body, and `commit` flushes the WAL and, when it is due, checkpoints it into the
  * database file. `answered` means the worker finished the command and is free.
  */
 const PHASES = ['answered', 'execute', 'begin', 'statements', 'commit'] as const;
 export type WorkerPhase = typeof PHASES[number];
-/** `not-received`: the worker thread has not taken the request yet. */
+/** `not-received`: the worker thread has not taken the request yet; `phaseMs` then counts from its previous answer. */
 export interface WorkerActivity {phase: WorkerPhase | 'not-received'; phaseMs: number}
 
 const REQUEST = 0, PHASE = 1, SINCE = 2;
