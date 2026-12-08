@@ -365,6 +365,7 @@ export class TripRecorderSink implements DurableSink {
   private readonly cargoDamageConfiguration: Partial<Record<TripGame, {tripUuid: string; revision: Uint64}>> = {};
   /** The evidence key of the event that storage holds beyond a resumed savepoint, because only its reply was lost. */
   private storedWithoutReply?: string;
+  private counted: RecorderSavepoint['counted'] = {};
   private pendingCargo?: object;
 
   private fillCargoLater(lookup: CargoLookup, anchor: Omit<FillCargoClassification, 'generation' | 'cargoId' | 'classification'>) {
@@ -434,7 +435,8 @@ export class TripRecorderSink implements DurableSink {
 
   savepoint(): RecorderSavepoint | undefined {
     if (this.buffer.rowCount + this.buffer.lossCount > 0) return undefined;
-    return {state: this.state, sampler: this.sampler, cargoDamageConfiguration: {...this.cargoDamageConfiguration}, link: {
+    this.counted = {...this.counted};
+    return {state: this.state, sampler: this.sampler, cargoDamageConfiguration: {...this.cargoDamageConfiguration}, counted: this.counted, link: {
       previousSample: this.previousSample, previousSampleQualified: this.previousSampleQualified, predecessorReset: this.predecessorReset,
       linkProfile: this.linkProfile, boundaryPrevious: this.boundaryPrevious, boundaryRunning: this.boundaryRunning, continuity: this.continuity
     }};
@@ -457,7 +459,7 @@ export class TripRecorderSink implements DurableSink {
       if (!open.ok) return open;
       if (!open.value.trips.some(trip => trip.tripUuid === savepoint.state.games[session.game].trip!.tripUuid)) return {ok: true, value: false};
     }
-    this.state = savepoint.state; this.sampler = savepoint.sampler;
+    this.state = savepoint.state; this.sampler = savepoint.sampler; this.counted = savepoint.counted;
     Object.assign(this.cargoDamageConfiguration, savepoint.cargoDamageConfiguration);
     ({previousSample: this.previousSample, previousSampleQualified: this.previousSampleQualified, predecessorReset: this.predecessorReset,
       linkProfile: this.linkProfile, boundaryPrevious: this.boundaryPrevious, boundaryRunning: this.boundaryRunning, continuity: this.continuity} = savepoint.link);
@@ -537,8 +539,10 @@ export class TripRecorderSink implements DurableSink {
       || this.trustedPredecessor && this.trustedPredecessor.tripUuid!==this.view(message.source.game).current?.tripUuid)this.trustedPredecessor=undefined;
     this.capturedEvidence.delete(key);
     await this.readHardModeTrip(message.source.game);
-    // G6: only a new row stored its effects; a gap covers (previouslyCoveredThrough, lastEventSeq] anew.
-    if (result.value.status === 'committed') {
+    // G6: only a new row stored its effects; a gap covers (previouslyCoveredThrough, lastEventSeq] anew. A recovered event
+    // is a new row too, unless the replaced recorder did get the reply, counted it and failed only afterwards.
+    if (result.value.status === 'committed' || recovered && this.counted.key !== key) {
+      this.counted.key = key;
       this.countIntervals(stepped.effects);
       if (message.kind === 'gap') this.addLostEvents(BigInt(message.data.lastEventSeq) - BigInt(coveredThrough));
     }

@@ -303,24 +303,30 @@ it.each([
   {failure: 'TIMEOUT', accepted: true, opened: 1, resumed: 1},
   {failure: 'TIMEOUT', accepted: false, opened: 2, resumed: 1},
   {failure: 'TRIP_ORDER_VIOLATION', accepted: true, opened: 2, resumed: 0},
-  {failure: 'exception', accepted: true, opened: 2, resumed: 0}
+  {failure: 'exception', accepted: true, opened: 2, resumed: 0},
+  {failure: 'unlink', accepted: true, opened: 1, resumed: 1}
 ] as const)('continues a replaced recorder only after a storage outage that storage confirms ($failure, accepted=$accepted)', async ({failure, accepted, opened, resumed}) => {
   const [first, next] = frames();
   if (next.message.kind !== 'event') throw new Error('Expected authored event');
   const journal = new EmergencyJournal(resources.directory, first.welcome.source.origin);
   const drained = deferred(), consume = journal.consume.bind(journal);
   let consumed = 0;
-  vi.spyOn(journal, 'consume').mockImplementation(async name => { await consume(name); if (++consumed === 2) drained.resolve(); });
+  vi.spyOn(journal, 'consume').mockImplementation(async name => {
+    // The event is stored, but its journal file cannot be removed yet.
+    if (failure === 'unlink' && consumed === 1 && commit.mock.calls.length === 1) throw Object.assign(new Error('synthetic EBUSY'), {code: 'EBUSY', syscall: 'unlink'});
+    await consume(name);
+    if (++consumed === 2) drained.resolve();
+  });
   const savepoint = {} as RecorderSavepoint;
   const openSession = vi.fn(() => ok({committedThroughEventSeq: '0'})), resume = vi.fn(() => ok(accepted));
-  const commit = vi.fn<DurableSink['commit']>(() => ok({status: 'committed', committedThroughEventSeq: '1'}))
-    .mockImplementationOnce(() => failure === 'exception' ? Promise.reject(new Error('synthetic exception'))
-      : Promise.resolve({ok: false, error: {code: failure, retryable: false, message: 'synthetic failure'}}));
+  const commit = vi.fn<DurableSink['commit']>(() => ok({status: 'committed', committedThroughEventSeq: '1'}));
+  if (failure !== 'unlink') commit.mockImplementationOnce(() => failure === 'exception' ? Promise.reject(new Error('synthetic exception'))
+    : Promise.resolve({ok: false, error: {code: failure, retryable: false, message: 'synthetic failure'}}));
   let client = {} as StorageClient;
   const delivery = new EmergencyDelivery(journal, () => client, () => ({openSession, commit, resume, savepoint: () => savepoint,
     checkpoint: () => ok(undefined), observe: () => ({ok: true, value: undefined})}), () => undefined, () => undefined, (event, facts) => {
     if (event !== 'EMERGENCY_JOURNAL_REPLAY_WAIT') return;
-    expect(facts).toEqual({code: failure === 'exception' ? 'IO_ERROR' : failure});
+    expect(facts).toEqual({code: failure === 'exception' || failure === 'unlink' ? 'IO_ERROR' : failure});
     // The replacement worker opens once the failed attempt has settled.
     client = {} as StorageClient;
     setImmediate(() => delivery.storageChanged());

@@ -84,12 +84,14 @@ export interface AttachSink {
 type SampleLink = NonNullable<SampleInput['recording']>;
 /**
  * What the trip recorder knew once an emergency journal entry was stored. The states are never mutated, so a savepoint
- * only keeps references. It lives in memory: a new process starts from storage instead.
+ * only keeps references to them. It lives in memory: a new process starts from storage instead.
  */
 export interface RecorderSavepoint {
   readonly state: TripState;
   readonly sampler: SamplerState;
   readonly cargoDamageConfiguration: Partial<Record<'ets2' | 'ats', {tripUuid: string; revision: Uint64}>>;
+  /** Shared by every recorder that continues from here: the last item whose losses one of them has counted. */
+  readonly counted: {key?: string};
   readonly link: {
     previousSample: SampleLink['previous']; previousSampleQualified: boolean; predecessorReset: SampleLink['predecessorReset'];
     linkProfile: Pick<ProfileObservation, 'binding' | 'scope' | 'loadGeneration'> | undefined;
