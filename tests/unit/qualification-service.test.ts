@@ -6,7 +6,7 @@ import type {QualificationHttpResult,QualificationRoute} from '../../apps/deskto
 import type {UploadActiveConfiguration} from '../../packages/storage/src/upload-sync';
 import type {QualificationWire,QualificationState} from '../../packages/contracts/src/qualification';
 import type {QualificationLocalSource} from '../../packages/storage/src/qualification';
-import {Script,ETS2_A,job} from '../shared/trip-messages';
+import {Script,ETS2_A,job,trailer} from '../shared/trip-messages';
 const fixtures=JSON.parse(readFileSync('tests/fixtures/qualification/companion-v1.json','utf8')) as {schema:string;value:unknown}[];
 const cap=fixtures.find(f=>f.schema==='Capabilities')!.value as QualificationWire['Capabilities'];
 const snapshot=fixtures.find(f=>f.schema==='Qualification')!.value as QualificationWire['Qualification'];
@@ -43,7 +43,7 @@ function sizeError():QualificationHttpResult {
   if(!fixture)throw Error('MISSING_REVIEWED_SIZE_ERROR_FIXTURE');return {...success(fixture.value),statusCode:422};
 }
 describe('companion recovery and retirement (REG-010/011/012/014)',()=>{
-  it('checks a trip on start and resume and keeps its preview visible between checks',async()=>{
+  it('checks a trip on start, resume and trailer attachment, and keeps its preview visible between checks',async()=>{
     vi.useFakeTimers();
     let root=randomUUID(),jobConfig=job();
     const script=new Script(ETS2_A),checkpoint=script.checkpoint(jobConfig);
@@ -109,6 +109,36 @@ describe('companion recovery and retirement (REG-010/011/012/014)',()=>{
       expect(previews()).toHaveLength(6);
       resolveCapabilities(success(cap));pendingCapabilities=null;await vi.advanceTimersByTimeAsync(10000);
       expect(previews()).toHaveLength(7);expect(f.service.get('ets2').preview).not.toBeNull();
+      const withTrailer=(bodyType:string)=>({...next,state:{...next.state,configuration:{...next.state.configuration,
+        trailers:[{available:true as const,value:trailer(0,{bodyType:{available:true,value:bodyType}})},...next.state.configuration.trailers.slice(1)]}}});
+      const detached={...next,state:{...next.state,configuration:{...next.state.configuration,
+        trailers:[{available:false as const,reason:'not-observed' as const},...next.state.configuration.trailers.slice(1)]}}};
+      f.service.observe(detached);
+      expect(f.service.get('ets2').preview).toBeNull();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(previews()).toHaveLength(7);
+      f.service.observe(withTrailer('lowbed'));
+      expect(f.service.get('ets2').preview).toBeNull();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(previews()).toHaveLength(8);
+      expect(f.service.get('ets2').preview).not.toBeNull();
+      const previewInput=()=>{
+        const body=previews().at(-1)?.[2];
+        if(!body)throw Error('MISSING_PREVIEW_INPUT');
+        return JSON.parse(new TextDecoder().decode(body)) as QualificationWire['PreviewInput'];
+      };
+      expect(previewInput().trailers.items.at(-1)).toEqual({code:'lowbed',provenance:'attached'});
+      f.service.observe(withTrailer('dryvan'));
+      expect(f.service.get('ets2').preview).toBeNull();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(previews()).toHaveLength(9);
+      expect(previewInput().trailers.items.slice(-2)).toEqual([
+        {code:'lowbed',provenance:'previous'},{code:'dryvan',provenance:'attached'}
+      ]);
+      expect(f.service.get('ets2').preview?.requestId).toBe(previewInput().requestId);
+      f.service.observe(withTrailer('dryvan'));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(previews()).toHaveLength(9);
       f.service.observe(null);expect(f.service.get('ets2').preview).toBeNull();
     }finally{await f.service.stop();}
   });
