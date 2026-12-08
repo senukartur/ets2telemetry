@@ -287,14 +287,14 @@ A blocked worker cannot answer, so it keeps its current request and phase in mem
 - `HISTORY_STORAGE_STALL_ENDED {waitMs}` when the old worker's thread has ended. Until then it was still blocked or closing its database.
 - `HISTORY_STORAGE_REOPENED {attempts, openMs}` after the next successful open. `openMs` is that open alone; `attempts` includes it and the refused ones before it, up to 60.
 
-For a command on an open database:
+The table gives the first hypothesis for a command on an open database. It follows from the code and has not been checked against a real stall. "Low" and "near" are judgments, not measured limits. `cpuMs` counts every thread of the process for the whole command: a value far below `phaseMs` rules out a long computation in the worker, but a high one can also come from live telemetry.
 
-| `HISTORY_STORAGE_STALL` | Meaning |
+| `HISTORY_STORAGE_STALL` | Likely cause |
 | --- | --- |
-| `commit`, low `cpuMs`, idle processors | The disk: the WAL flush, or the checkpoint that SQLite runs inside a commit when it is due. The two are not told apart |
-| `execute` or `statements`, `cpuMs` near `phaseMs` or above | A long SQL statement or computation |
-| `execute` or `statements`, low `cpuMs`, idle processors | A blocked read |
-| Any phase with low `cpuMs` and `systemIdlePercent` near 0 | The worker thread probably got no CPU time |
+| `commit`, low `cpuMs`, idle processors | A slow disk: the WAL flush, or the checkpoint that SQLite runs inside a commit when it is due. The two are not told apart |
+| `execute` or `statements`, `cpuMs` near `phaseMs` or above | A long SQL statement or computation, unless live telemetry used the CPU time |
+| `execute` or `statements`, low `cpuMs`, idle processors | A blocked read. In `execute` also the commit of a journal read that creates a trip's missing logical revision |
+| Any phase with low `cpuMs` and `systemIdlePercent` near 0 | The worker thread got no CPU time |
 | `not-received` or `begin` | The worker thread did not run. The connection holds its exclusive lock from the open on, so `begin` does not wait for another connection; a locked file is refused with `DATABASE_LOCKED` at the open |
 | `answered` | The worker had finished. A `phaseMs` near 0 means just too late; a large one means the service thread was blocked |
 

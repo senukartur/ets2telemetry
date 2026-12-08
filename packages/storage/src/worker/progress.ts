@@ -2,9 +2,10 @@
 // answer a question about itself; the service reads these cells when a command misses its deadline. Node-safe.
 
 /**
- * `execute` covers everything outside `writeTransaction`: reads, and the whole of `open`. `begin` starts the transaction,
- * `statements` runs its body, and `commit` flushes the WAL and, when it is due, checkpoints it into the
- * database file. `answered` means the worker finished the command and is free.
+ * `execute` covers everything outside `writeTransaction`: reads, the whole of `open`, and the write of a journal read
+ * that creates a trip's missing logical revision. `begin` starts the transaction, `statements` runs its body, and
+ * `commit` flushes the WAL and, when it is due, checkpoints it into the database file. `answered` means the worker
+ * finished the command and is free.
  */
 const PHASES = ['answered', 'execute', 'begin', 'statements', 'commit'] as const;
 export type WorkerPhase = typeof PHASES[number];

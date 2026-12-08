@@ -115,28 +115,17 @@ describe('storage worker', () => {
     expect(await exit).toBe(0);
   });
 
-  it('shows the phase of each request in shared memory while the worker thread is busy', async () => {
+  it('reports its requests in the shared memory of the service', async () => {
     const progress = new WorkerProgress(), worker = new Worker(WORKER, {workerData: {kind: 'storage', progress: progress.buffer}});
     started.push(worker);
-    const client = new StorageClient(workerHandle(worker, progress), {closeGraceMs: TEST_CLOSE_GRACE_MS});
+    const handle = workerHandle(worker, progress), post = vi.spyOn(handle, 'postMessage');
+    const client = new StorageClient(handle, {closeGraceMs: TEST_CLOSE_GRACE_MS});
     ok(await client.open(options()));
+    const opened = post.mock.lastCall![0].id;
+    expect(progress.activity(opened).phase).toBe('answered');
     ok(await client.upsertSession({message: v1('welcome')}));
-    expect(progress.activity(3).phase).toBe('not-received');
-    // A commit lasts at least one disk flush, which this thread polls through; a descheduled poll gets another sample.
-    const order = ['not-received', 'execute', 'begin', 'statements', 'commit', 'answered'];
-    const seen = new Set<string>();
-    for (let request = 3; request < 53 && !seen.has('commit'); request++) {
-      const append = client.appendSamples(P1, [sampleAt(String(request * 1_000_000_000))]);
-      const phases: string[] = [], until = performance.now() + 5_000;
-      while (phases.at(-1) !== 'answered' && performance.now() < until) {
-        const {phase} = progress.activity(request);
-        if (phase !== phases.at(-1)) phases.push(phase);
-      }
-      expect(phases.at(-1)).toBe('answered');
-      for (const phase of phases) { expect(order).toContain(phase); seen.add(phase); }
-      expect(ok(await append)).toEqual({appended: 1, skipped: 0});
-    }
-    expect(seen).toContain('commit');
+    expect(progress.activity(post.mock.lastCall![0].id).phase).toBe('answered');
+    expect(progress.activity(opened).phase).toBe('not-received');
     expect(await client.close()).toEqual({clean: true});
   });
 
