@@ -1,12 +1,13 @@
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {afterEach,describe,expect,it,vi} from 'vitest';
+import {qualificationGuideCue} from '../../apps/desktop/src/overlay-qualification';
 import {QualificationService,type QualificationStorage} from '../../apps/desktop/src/qualification/service';
 import type {QualificationHttpResult,QualificationRoute} from '../../apps/desktop/src/qualification/http';
 import type {UploadActiveConfiguration} from '../../packages/storage/src/upload-sync';
 import type {QualificationWire,QualificationState} from '../../packages/contracts/src/qualification';
 import type {QualificationLocalSource} from '../../packages/storage/src/qualification';
-import {Script,ETS2_A,job} from '../shared/trip-messages';
+import {Script,ETS2_A,job,trailer} from '../shared/trip-messages';
 const fixtures=JSON.parse(readFileSync('tests/fixtures/qualification/companion-v1.json','utf8')) as {schema:string;value:unknown}[];
 const cap=fixtures.find(f=>f.schema==='Capabilities')!.value as QualificationWire['Capabilities'];
 const snapshot=fixtures.find(f=>f.schema==='Qualification')!.value as QualificationWire['Qualification'];
@@ -111,6 +112,86 @@ describe('companion recovery and retirement (REG-010/011/012/014)',()=>{
       expect(previews()).toHaveLength(7);expect(f.service.get('ets2').preview).not.toBeNull();
       f.service.observe(null);expect(f.service.get('ets2').preview).toBeNull();
     }finally{await f.service.stop();}
+  });
+  it('updates the medal after attaching and replacing a trailer during a trip', async()=>{
+    vi.useFakeTimers();
+    const root=randomUUID(),jobConfig=job();
+    const checkpoint=new Script(ETS2_A).checkpoint(jobConfig);
+    const live={source:{...checkpoint.source,origin:'game' as const},capture:checkpoint.capture,state:checkpoint.data.state};
+    const empty={available:false,reason:'not-observed'} as const;
+    const slots=live.state.configuration.trailers.map(()=>empty);
+    const withTrailer=(bodyType:string|null,simulation:'running'|'paused'='running')=>({
+      ...live,state:{...live.state,simulation,configuration:{...live.state.configuration,
+        trailers:[bodyType===null?empty:{available:true as const,value:trailer(0,{bodyType:{available:true,value:bodyType}})},...slots.slice(1)]}}
+    });
+    const pass=fixtures.find(f=>f.schema==='Preview'&&(f.value as QualificationWire['Preview']).outcome==='pass')!.value as QualificationWire['Preview'];
+    const unknown=fixtures.find(f=>f.schema==='Preview')!.value as QualificationWire['Preview'];
+    const requests:QualificationWire['PreviewInput'][]=[];
+    let releasePreview:(()=>void)|undefined;
+    const f=harness((route,body)=>{
+      if(route!=='preview')return Promise.resolve(success(route==='capabilities'?cap:{...snapshot,game:route.endsWith('ats')?'ats':'ets2'}));
+      const input=JSON.parse(new TextDecoder().decode(body)) as QualificationWire['PreviewInput'];
+      requests.push(input);
+      const template=input.trailers.complete?pass:unknown;
+      const response=success({...template,requestId:input.requestId,contextRevision:input.contextRevision,evidenceRevision:input.evidenceRevision,
+        applicability:{...template.applicability,contextRevision:input.contextRevision,qualificationRevision:snapshot.progressRevision}});
+      if(input.trailers.items.at(-1)?.code==='dryvan')return new Promise(resolve=>{releasePreview=()=>resolve(response);});
+      return Promise.resolve(response);
+    },{
+      readQualificationPreview:()=>stored({current:{tripUuid:root,rawTripUuid:root,materialVersion:'1',actualDistance:{availability:'known',metres:'100000',support:'whole-trip',final:false}}}),
+      beginQualificationPreview:({pinId})=>stored({pinId,state:'ready',examined:1,projection:{rootTripUuid:root,purpose:'history',facts:{job:jobConfig,opening:{utcMs:1000}}} as import('../../packages/storage/src/upload-projection').UploadProjection}),
+      releaseQualificationPreview:({pinId})=>stored({pinId,state:'released',examined:1,projection:null})
+    });
+    const preview=()=>f.service.get('ets2').preview;
+    const cue=()=>{const result=preview();return result?qualificationGuideCue(result,'pass'):'neutral';};
+    try{
+      await f.service.activate(configuration,'protected-token');
+      f.service.observe(withTrailer(null));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(1);
+      expect(requests[0].trailers).toEqual({complete:false,items:[{code:null,provenance:'unknown'}]});
+      expect(cue()).toBe('neutral');
+
+      f.service.observe(withTrailer('lowbed'));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(2);
+      expect(requests[1].trailers).toEqual({complete:true,items:[{code:'lowbed',provenance:'attached'}]});
+      expect(cue()).toBe('pass');
+
+      f.service.observe(withTrailer(null));
+      expect(cue()).toBe('neutral');
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(2);
+      f.service.observe(withTrailer('dryvan'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requests).toHaveLength(3);
+      expect(requests[2].trailers).toEqual({complete:true,items:[
+        {code:'lowbed',provenance:'previous'},{code:'dryvan',provenance:'attached'}
+      ]});
+      f.service.observe(withTrailer('flatbed'));
+      expect(releasePreview).toBeDefined();
+      releasePreview?.();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(4);
+      expect(f.updates.some(state=>state.preview?.requestId===requests[2].requestId)).toBe(false);
+      expect(preview()?.requestId).toBe(requests[3].requestId);
+      expect(requests[3].trailers.items.at(-1)).toEqual({code:'flatbed',provenance:'attached'});
+      expect(cue()).toBe('pass');
+
+      f.service.observe(withTrailer('flatbed'));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(4);
+      f.service.observe(withTrailer('double','paused'));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(4);
+      f.service.observe(withTrailer('double'));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(5);
+      expect(requests[4].trailers.items.at(-1)).toEqual({code:'double',provenance:'attached'});
+    }finally{
+      releasePreview?.();
+      await f.service.stop();
+    }
   });
   it('retains and persists the current sweep cursor when a response duplicates one source and omits another',async()=>{
     vi.useFakeTimers();let responses=0;const template=fixtures.filter(f=>f.schema==='ResultBatch').flatMap(f=>(f.value as QualificationWire['ResultBatch']).items).find(item=>item.assessmentBasis==='current')!;
