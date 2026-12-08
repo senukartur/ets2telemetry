@@ -451,6 +451,11 @@ export class TripRecorderSink implements DurableSink {
       if (next?.kind !== 'event' || next.source.pluginSessionId !== session.pluginSessionId || next.data.eventSeq !== covered.value
         || BigInt(covered.value) !== BigInt(session.processedThrough) + 1n) return {ok: true, value: false};
       this.storedWithoutReply = this.evidenceKey(next);
+    } else if (savepoint.state.games[session.game].trip) {
+      // An attach at a profile switch closes the trip and opens another one without changing the event coverage.
+      const open = await this.client.listTrips({game: session.game, outcome: 'open'});
+      if (!open.ok) return open;
+      if (!open.value.trips.some(trip => trip.tripUuid === savepoint.state.games[session.game].trip!.tripUuid)) return {ok: true, value: false};
     }
     this.state = savepoint.state; this.sampler = savepoint.sampler;
     Object.assign(this.cargoDamageConfiguration, savepoint.cargoDamageConfiguration);
@@ -507,9 +512,10 @@ export class TripRecorderSink implements DurableSink {
     // R7: the gap's effects describe only (coveredThrough, lastEventSeq]; another starting point means they were wrong.
     if (message.kind === 'gap' && result.value.previouslyCoveredThrough !== coveredThrough) return refused('TRIP_COVERAGE_MISMATCH');
     this.state = stepped.state;
-    if (this.storedWithoutReply === key) { this.storedWithoutReply = undefined; this.resumeChecks(message.source.game, message.source.pluginSessionId); }
+    const recovered = this.storedWithoutReply === key;
+    if (recovered) { this.storedWithoutReply = undefined; this.resumeChecks(message.source.game, message.source.pluginSessionId); }
     const game = message.source.game, active = this.state.games[game].trip, prior = this.cargoDamageConfiguration[game];
-    if (result.value.status === 'committed' && message.kind === 'event' && active?.pluginSessionId === message.source.pluginSessionId) {
+    if ((result.value.status === 'committed' || recovered) && message.kind === 'event' && active?.pluginSessionId === message.source.pluginSessionId) {
       const revision = message.data.occurred.configurationRevision;
       // A late attach can already know a newer configuration than the event worker's remaining records.
       if (prior?.tripUuid !== active.tripUuid || BigInt(revision) >= BigInt(prior.revision)) {

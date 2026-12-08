@@ -327,6 +327,30 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
     expect([latest().acks, recorder.view('ets2').lastClosed?.outcome, storage.violations]).toEqual([['4', '5'], 'delivered', []]);
   });
 
+  it('continues a savepoint only while storage has its coverage and its open trip (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2');
+    const recorder = start(storage); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    const savepoint = recorder.savepoint()!, paused = s.event(r.paused(), {simulation: 'paused'}), started = s.event(r.started());
+    const resumed = new TripRecorderSink(storage);
+    expect(await resumed.resume(savepoint)).toEqual({ok: true, value: true});
+    expect(resumed.view('ets2').current).toMatchObject({tripUuid: trip, recordingCompleteness: 'unknown'});
+    // A profile switch closes the trip through an attach, which leaves the event coverage unchanged.
+    const listTrips = vi.spyOn(storage, 'listTrips').mockImplementation(() => ok({trips: [], nextCursor: null}));
+    const closed = new TripRecorderSink(storage);
+    expect(await closed.resume(savepoint)).toEqual({ok: true, value: false});
+    expect(closed.view('ets2').current).toBeNull();
+    listTrips.mockRestore();
+    latest().feed(paused);
+    await settle();
+    // Storage is ahead by event 3: only the entry that holds event 3 explains it.
+    expect(await new TripRecorderSink(storage).resume(savepoint)).toEqual({ok: true, value: false});
+    expect(await new TripRecorderSink(storage).resume(savepoint, started)).toEqual({ok: true, value: false});
+    expect(await new TripRecorderSink(storage).resume(savepoint, paused)).toEqual({ok: true, value: true});
+    expect(storage.violations).toEqual([]);
+  });
+
   /** Storage whose gap commits report `committed` with a wrong or missing `previouslyCoveredThrough`. */
   class GapStorage extends ModelStorage {
     constructor(private readonly previous: string | undefined) { super(); }

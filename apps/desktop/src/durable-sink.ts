@@ -116,8 +116,8 @@ export interface RecorderSavepoint {
  * later frame:
  * - `savepoint` returns the sink's state, or undefined while samples are still pending.
  * - `resume` continues a new sink from that state instead of from storage. `next` is the entry to apply when it belongs
- *   to the savepoint's connection. It answers false, changing nothing, when storage does not hold exactly that state, or
- *   that state and the event in `next` whose reply was lost.
+ *   to the savepoint's connection. It answers false, changing nothing, unless storage has the same event coverage and
+ *   still has the trip open, or is ahead by exactly the event in `next`, whose reply was lost.
  */
 export interface DurableSink {
   /** Synchronous, bounded intake capture; released when its queued/in-flight item leaves the delivery FIFO. */

@@ -299,7 +299,9 @@ export class EmergencyDelivery implements IngestionDelivery {
       this.reported = code;
       this.context = undefined;
       this.recorder = undefined;
-      if (!STORAGE_OUTAGE.has(code)) this.savepoint = undefined;
+      // A file-system error of the journal has a syscall; any other exception may come from the recorder's state.
+      const outage = error instanceof ProjectionError ? STORAGE_OUTAGE.has(code) : (error as NodeJS.ErrnoException | undefined)?.syscall !== undefined;
+      if (!outage) this.savepoint = undefined;
       this.releaseLiveEntries();
       this.setRetry(code);
       if (this.client() && !this.stopped) this.retry = setTimeout(() => {

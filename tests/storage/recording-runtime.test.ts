@@ -225,6 +225,8 @@ describe('ET-015c recording runtime with the real storage worker and the real sh
       'world.placement': {x: 10, y: 42, z: 100, heading: 0, pitch: 0, roll: 0}}} : {})}));
     // The pause has its own reading, which a verified reconnection compares with the next connection's first one.
     input.steps.splice(input.steps.findIndex(step => step.event === 'simulation.paused') + 1, 0, {atMs: 4_100, action: 'frame', channels: {}});
+    // Event 5 changes the configuration revision, so a later damage reading belongs to the trip only once it is adopted.
+    input.steps.splice(input.steps.findIndex(step => step.event === 'simulation.paused'), 0, {atMs: 3_500, action: 'frame', channels: {'job.cargo.damage': 0.125}});
     const truck = input.steps[0] as Json & {attributes: Json[]};
     truck.attributes.push({name: 'license.plate', sdkType: 'string', value: 'SYNTH 1'});
     const policy = {durable: true, commit: 'each', ack: 'each'};
@@ -278,7 +280,7 @@ describe('ET-015c recording runtime with the real storage worker and the real sh
         .toEqual(reconnect === 'running' ? ['disconnected'] : reconnect === 'paused' ? ['paused-reconnect'] : []);
       const samples = await storedSamples(reader(name), input.seed, sessionOf(replay));
       const seconds = (samples as {monotonicNs: string}[]).map(sample => BigInt(sample.monotonicNs) / 1_000_000_000n);
-      expect(samples.length).toBeGreaterThan(1);
+      expect(samples).toContainEqual(expect.objectContaining({trip: 'trip@4', cargoDamage: 0.125}));
       expect(new Set(seconds).size).toBe(samples.length);
     } finally {
       runtime.stopStatus();
