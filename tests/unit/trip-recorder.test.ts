@@ -327,6 +327,74 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
     expect([latest().acks, recorder.view('ets2').lastClosed?.outcome, storage.violations]).toEqual([['4', '5'], 'delivered', []]);
   });
 
+  it('continues a savepoint only while storage has its coverage and its open trip (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2');
+    const recorder = start(storage); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    const savepoint = recorder.savepoint()!, paused = s.event(r.paused(), {simulation: 'paused'}), started = s.event(r.started());
+    const resumed = new TripRecorderSink(storage);
+    expect(await resumed.resume(savepoint)).toEqual({ok: true, value: true});
+    expect(resumed.view('ets2').current).toMatchObject({tripUuid: trip, recordingCompleteness: 'unknown'});
+    // A profile switch closes the trip through an attach, which leaves the event coverage unchanged.
+    const listTrips = vi.spyOn(storage, 'listTrips').mockImplementation(() => ok({trips: [], nextCursor: null}));
+    const closed = new TripRecorderSink(storage);
+    expect(await closed.resume(savepoint)).toEqual({ok: true, value: false});
+    expect(closed.view('ets2').current).toBeNull();
+    listTrips.mockRestore();
+    latest().feed(paused);
+    await settle();
+    // Storage is ahead by event 3: only the entry that holds event 3 explains it.
+    expect(await new TripRecorderSink(storage).resume(savepoint)).toEqual({ok: true, value: false});
+    expect(await new TripRecorderSink(storage).resume(savepoint, started)).toEqual({ok: true, value: false});
+    expect(await new TripRecorderSink(storage).resume(savepoint, paused)).toEqual({ok: true, value: true});
+    expect(storage.violations).toEqual([]);
+  });
+
+  it('closes the savepoint\'s connection when the first replayed entry belongs to a newer one (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2'), context = {receivedUtcMs: RECEIVED_UTC};
+    const recorder = start(storage); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    const resumed = new TripRecorderSink(storage), reconnect = s.welcome();
+    expect(await resumed.resume(recorder.savepoint()!)).toEqual({ok: true, value: true});
+    expect((await resumed.openSession(reconnect)).ok).toBe(true);
+    expect(resumed.observe(s.checkpoint(null), context).ok).toBe(true);
+    expect((await resumed.commit(s.event(r.paused(), {simulation: 'paused'}), context)).ok).toBe(true);
+    // The interval of U4, where the recorder was never replaced: no consumer-restart.
+    expect(storage.attempts.at(-1)).toEqual({eventSeq: '3', effects: [
+      {kind: 'trip.update', tripUuid: trip, set: {recordingCompleteness: 'partial'}},
+      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', startUtcMs: BASE_UTC + 2_000, startMonotonicNs: '1001999000000',
+        endMonotonicNs: reconnect.capture.monotonicNs, sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: 0}}}]});
+    expect(storage.violations).toEqual([]);
+  });
+
+  it('marks the Hard Mode checks of the open trip as interrupted once when a savepoint continues (REG-002)', async () => {
+    const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2'), context = {receivedUtcMs: RECEIVED_UTC};
+    const recorder = start(storage); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    const savepoint = recorder.savepoint()!, next = s.event(r.paused(), {simulation: 'paused'});
+    const observeHardMode = vi.fn<NonNullable<TripRecorderClient['observeHardMode']>>(() => ok(undefined));
+    const interrupted = ['ets2', expect.objectContaining({member: trip, diagnostic: 'session-transition', binding: null, pluginSessionId: ETS2_A,
+      assessment: expect.objectContaining({state: 'unknown'}) as unknown}), false];
+    const client = Object.assign(storage, {observeHardMode});
+    // The same connection continues: the resume itself marks the interruption.
+    expect(await new TripRecorderSink(client).resume(savepoint, next)).toEqual({ok: true, value: true});
+    await settle();
+    expect(observeHardMode.mock.calls).toEqual([interrupted]);
+    // Only the reply of the event was lost: the event may have closed the trip, so its commit marks the interruption.
+    observeHardMode.mockClear();
+    expect((await recorder.commit(next, context)).ok).toBe(true);
+    const recovered = new TripRecorderSink(client);
+    expect(await recovered.resume(savepoint, next)).toEqual({ok: true, value: true});
+    await settle();
+    expect(observeHardMode).not.toHaveBeenCalled();
+    expect(await recovered.commit(next, context)).toMatchObject({ok: true, value: {status: 'duplicate'}});
+    await settle();
+    expect(observeHardMode.mock.calls).toEqual([interrupted]);
+  });
+
   /** Storage whose gap commits report `committed` with a wrong or missing `previouslyCoveredThrough`. */
   class GapStorage extends ModelStorage {
     constructor(private readonly previous: string | undefined) { super(); }
@@ -866,6 +934,35 @@ describe('ET-015c committed losses and the trip summary of the recorder', () => 
     expect(recorder.losses()).toEqual({...ZERO, lostEvents: 7, eventLoss: 2, notConnected: 1});
     expect([changes > 0, storage.violations]).toEqual([true, []]);
   });
+
+  it.each([{reply: 'lost', counts: [0, 1, 0]}, {reply: 'received', counts: [1, 0, 0]}])(
+    'counts the intervals of a replayed event once across replaced recorders: its first reply was $reply (G6)', async ({reply, counts}) => {
+      const storage = new ModelStorage(), s = new Script(ETS2_A), recorder = new TripRecorderSink(storage);
+      await recorder.openSession(s.welcome());
+      recorder.observe(s.checkpoint(null), context);
+      for (const record of [r.started(), r.jobConfigured()]) expect((await recorder.commit(s.event(record), context)).ok).toBe(true);
+      await recorder.openSession(s.welcome());
+      recorder.observe(s.checkpoint(null), context);
+      // The first event after the reconnection stores the not-connected interval.
+      const savepoint = recorder.savepoint()!, next = s.event(r.paused(), {simulation: 'paused'}), commitEvent = storage.commitEvent.bind(storage);
+      // Like SQLite, and unlike the strict model, a duplicate ignores its effects.
+      const commits = vi.spyOn(storage, 'commitEvent').mockImplementation(({message}) => commitEvent({message}));
+      commits.mockImplementationOnce(async input => {
+        const result = await commitEvent(input);
+        return reply === 'lost' ? {ok: false, error: storageError('TIMEOUT')} : result;
+      });
+      expect((await recorder.commit(next, context)).ok).toBe(reply === 'received');
+      const recorders = [recorder];
+      // The entry is replayed twice, as when the journal fails to remove its file after the first replay.
+      for (let replay = 0; replay < 2; replay++) {
+        const replacement = new TripRecorderSink(storage);
+        expect(await replacement.resume(savepoint, next)).toEqual({ok: true, value: true});
+        expect(await replacement.commit(next, context)).toMatchObject({ok: true, value: {status: 'duplicate'}});
+        recorders.push(replacement);
+      }
+      expect(recorders.map(each => each.losses())).toEqual(counts.map(notConnected => ({...ZERO, notConnected})));
+      expect(storage.violations).toEqual([]);
+    });
 
   it('L2: counts nothing for a failed commit and reports the open trip of a game (G2, G6)', async () => {
     const storage = new ModelStorage(); storage.failures.set('2', ['DISK_FULL']);
