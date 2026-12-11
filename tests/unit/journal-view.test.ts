@@ -1,6 +1,6 @@
 import {journalCompletenessText, journalPageBound, journalPageSync, journalSiteFacts, journalSiteRow, journalSiteSaved, journalSyncOwnerCurrent, journalTimelineItems, journalTripSideText} from '../../apps/desktop/src/journal-view';
 import {initialDashboardUploadStatus} from '../../packages/contracts/src/dashboard-upload';
-import {journalTileValues} from '../../apps/desktop/src/screens/journal-tiles';
+import {journalTripPageValues} from '../../apps/desktop/src/screens/journal-tiles';
 import {describe, expect, it} from 'vitest';
 import type {
   JournalCallCode, JournalEvent, JournalEventPage, JournalInterval, JournalIntervalPage, JournalSample, JournalSamplePage, JournalStorageCode, JournalTripDetail,
@@ -610,22 +610,17 @@ it('keeps stored SDK names equal to known UI labels exact in both selected langu
   }
 });
 
-it('separates typed hero amounts and missing values from their provenance without converting exact money', () => {
-  expect(journalTileValues(DELIVERED_DETAIL, {language: 'ru'})).toEqual({distance: {value: '152.0 км', note: null},
-    fuel: {value: '—', note: 'недоступно (не наблюдалось)', label: 'Израсходовано', basis: 'по сэмплам, без заправок'}, money: {value: '15000 EUR', note: 'Валюта подтверждена SDK'},
-    planned: '152.0 км', gameDistance: '151.3 км', expected: '12345 (валюта неизвестна)',
-    // ET-112e: the game's delivery distance is the hero of a delivered trip, and the odometer distance is a separate note.
-    distanceTile: {label: 'По данным игры', value: '151.3 км', notes: ['одометр 152.0 км', 'по заказу 152.0 км']}, fuelPartial: null,
-    recorded: {value: '3 с', note: 'по сэмплам 1 Гц, без пауз и пропусков; могут входить сэмплы, не учтённые в дистанции и расходе'}, gameTime: '7 ч 51 мин игрового'});
-  expect(journalTileValues(ZERO_DETAIL).distance).toEqual({value: '0.0 mi', note: null});
-  expect(journalTileValues(ZERO_DETAIL).fuel).toMatchObject({value: '0.0 US gal', note: null, label: 'Fuel used', basis: 'from samples, refuels excluded'});
+it('shows typed hero amounts without parsing formatted text and without converting exact money', () => {
+  const kpis = (detail: JournalTripDetail, language: 'en' | 'ru' = 'en') => Object.fromEntries(journalTripPageValues(detail, {language}).kpis.map(kpi => [kpi.id, kpi.value]));
+  // ET-112e: the game's delivery distance is the total of a delivered trip; the odometer and planned distances stay in the fields.
+  expect(kpis(DELIVERED_DETAIL, 'ru')).toMatchObject({distance: '151.3 км', money: '15000 EUR'});
+  expect(kpis(ZERO_DETAIL)).toMatchObject({distance: '0.0 mi'});
   const detail = structuredClone(DELIVERED_DETAIL);
   if (detail.outcomeDetails?.record.type !== 'job.delivered') throw new Error('Delivered fixture unavailable');
   detail.outcomeDetails.record.revenue = money('9007199254740993.123456', 's64', UNKNOWN_CURRENCY);
-  expect(journalTileValues(detail).money).toEqual({value: '9007199254740993.123456', note: 'Currency unknown'});
-  expect(journalTileValues(CANCELLED_DETAIL).money).toEqual({value: '12000 EUR', note: 'Currency documented by the SDK'});
+  expect(kpis(detail).money).toBe('9007199254740993.123456');
+  expect(journalTripPageValues(CANCELLED_DETAIL).kpis[1]).toMatchObject({label: 'Penalty', value: '12000 EUR'});
 });
-
 
 it.each([
   ['SCHEMA_NEWER', 'база данных создана более новой версией'],
@@ -684,28 +679,20 @@ it('REG-012/014 retains same-owner read-time assessments across connection versi
 
 describe('the compact trip page (ET-077; REG-003, REG-009, REG-014)', () => {
   const withSamples = (count: number, firstUtcMs: number | null, lastUtcMs: number | null): JournalTripDetail => ({...DELIVERED_DETAIL, samples: {count, firstUtcMs, lastUtcMs}});
-  it('derives recorded time from the sample count and never from the UTC labels', () => {
-    // A week between the labels and 13,860 samples: the tile shows the samples.
-    const recorded = journalTileValues(withSamples(13_860, BASE_UTC, BASE_UTC + 604_800_000)).recorded;
-    expect(recorded).toEqual({value: '3 h 51 min', note: 'from 1 Hz samples, without pauses and gaps; may include samples not counted in distance and fuel'});
-    expect(journalTileValues(withSamples(725, BASE_UTC, BASE_UTC + 1)).recorded.value).toBe('12 min 5 s');
-    expect(journalTileValues(withSamples(46, null, null)).recorded.value).toBe('46 s');
+  it('derives the recorded time on the route from the sample count and never from the UTC labels', () => {
+    // A week between the labels and 13,860 samples: the route shows the samples.
+    expect(journalTripPageValues(withSamples(13_860, BASE_UTC, BASE_UTC + 604_800_000)).leg).toBe('151.3 km · 3 h 51 min');
+    expect(journalTripPageValues(withSamples(725, BASE_UTC, BASE_UTC + 1)).leg).toBe('151.3 km · 12 min 5 s');
+    expect(journalTripPageValues(withSamples(46, null, null), {language: 'ru'}).leg).toBe('151.3 км · 46 с');
   });
-  it('shows no samples as a dash with its reason, never as zero time', () => {
-    expect(journalTileValues(withSamples(0, null, null))).toMatchObject({recorded: {value: '—', note: 'no samples recorded'}});
-    expect(journalTileValues(withSamples(0, null, null), {language: 'ru'}).recorded).toEqual({value: '—', note: 'сэмплы не записаны'});
+  it('shows no samples as no time, never as zero time', () => {
+    expect(journalTripPageValues(withSamples(0, null, null)).leg).toBe('151.3 km');
   });
-  it('keeps planned, game-reported and observed values under separate labels', () => {
-    expect(journalTileValues(DELIVERED_DETAIL)).toMatchObject({distance: {value: '152.0 km'}, planned: '152.0 km', gameDistance: '151.3 km', expected: '12345 (currency unknown)', gameTime: '7 h 51 min game time'});
-    expect(journalTileValues(OPEN_DETAIL)).toMatchObject({distance: {value: '—', note: 'unavailable (not observed)'}, gameDistance: null, gameTime: 'game time not available'});
-    expect(journalTileValues(CANCELLED_DETAIL)).toMatchObject({gameDistance: null, gameTime: 'game time not available', money: {value: '12000 EUR'}});
-  });
-  it('keeps an unavailable delivery duration unavailable, and zero is a value', () => {
-    const detail = structuredClone(DELIVERED_DETAIL);
-    if (detail.outcomeDetails?.record.type !== 'job.delivered') throw new Error('Delivered fixture unavailable');
-    detail.outcomeDetails.record.deliveryDuration = {available: false, reason: 'not-observed', unit: 'min'} as never;
-    expect(journalTileValues(detail).gameTime).toBe('game time not available');
-    expect(journalTileValues(ZERO_DETAIL).fuel).toMatchObject({value: '0.0 US gal', note: null});
+  it('shows the observed distance of a trip the game did not deliver, and a dash for what it does not have', () => {
+    expect(journalTripPageValues(OPEN_DETAIL).kpis.map(kpi => kpi.value)).toEqual(['—', '—', expect.any(String), '—']);
+    expect(journalTripPageValues(CANCELLED_DETAIL).kpis[0].value).toBe('—');
+    expect(journalTripPageValues(DELIVERED_DETAIL).money.rows[0]).toEqual({id: 'expectedIncome', label: 'Expected income', value: '12345 (currency unknown)'});
+    expect(journalTripPageValues(ZERO_DETAIL).money.rows.find(row => row.id === 'fuelUsed')?.value).toBe('0.0 US gal');
   });
 
   it('builds the route, the money rows and the vehicle from the detail', () => {
@@ -912,15 +899,11 @@ describe('distance and fuel provenance and the pending profile check (ET-112e; R
     expect(journalDetailText(detailOf(DELIVERED_DETAIL, {membership: 'pending'}), {language}).membership).toBe(text);
     expect(journalDetailText(DELIVERED_DETAIL, {language})).not.toHaveProperty('membership');
   });
-  it('labels a partial distance on the tile and keeps the odometer distance apart from the game distance', () => {
-    expect(journalTileValues(detailOf(DELIVERED_FUEL, {accounting: HOLE}))).toMatchObject({
-      distanceTile: {label: 'According to the game', value: '151.3 km', notes: ['odometer 152.0 km · partial', 'planned 152.0 km']}, fuelPartial: 'partial: readings missing'});
+  it('marks a partial odometer distance on the total, never the game distance', () => {
+    expect(journalTripPageValues(detailOf(DELIVERED_FUEL, {accounting: HOLE})).kpis[0]).toMatchObject({value: '151.3 km', partial: null});
     const cancelled = detailOf(CANCELLED_DETAIL, {observedDistanceM: value(152_000.5), fuelUsedL: value(30), accounting: HOLE});
-    expect(journalTileValues(cancelled)).toMatchObject({
-      distanceTile: {label: 'Distance observed', value: '152.0 km', notes: ['planned 152.0 km', 'partial: readings missing']}, fuelPartial: 'partial: readings missing'});
-    expect(journalTileValues(cancelled, {language: 'ru'}).distanceTile).toEqual({label: 'Пройдено по одометру', value: '152.0 км', notes: ['по заказу 152.0 км', 'частично: пропуск показаний']});
-    // A delivery without the game's distance keeps the observed hero and names the missing game value.
-    expect(journalTileValues(ZERO_DETAIL).distanceTile).toEqual({label: 'Distance observed', value: '0.0 mi', notes: ['planned 0.0 mi', 'game reported unavailable (not provided by the game)']});
-    expect(journalTileValues(OPEN_DETAIL).distanceTile).toEqual({label: 'Distance observed', value: '—', notes: ['unavailable (not observed)', 'planned 152.0 km']});
+    expect(journalTripPageValues(cancelled).kpis[0]).toMatchObject({label: 'Distance', value: '152.0 km', partial: 'partial'});
+    expect(journalTripPageValues(cancelled, {language: 'ru'}).kpis[0]).toMatchObject({label: 'Пробег', value: '152.0 км', partial: 'частично'});
+    expect(journalTripPageValues(ZERO_DETAIL).kpis[0]).toMatchObject({value: '0.0 mi', partial: null});
   });
 });

@@ -1,45 +1,85 @@
 import type {JournalTripDetail} from '../../../../packages/contracts/src';
-import {journalDetailText, journalDurationText, journalEnergyPowertrain, journalPartialText, type JournalTextOptions} from '../journal-view';
+import {journalDamageText, journalDetailText, journalDurationText, journalEnergyPowertrain, journalPartialText, journalTripSideText, localTime, outcomeText, type JournalSideRow, type JournalTextOptions} from '../journal-view';
 import {t} from '../i18n';
-/** Hero text and provenance are separate typed bindings; neither digits nor currency are parsed out of formatted strings. */
-export function journalTileValues(detail: JournalTripDetail, options: JournalTextOptions = {}) {
-  const text = journalDetailText(detail, options), language = options.language ?? 'en';
-  const field = (section: string, id: string) => text.sections.find(item => item.id === section)?.fields.find(value => value.id === id)?.value ?? '—';
-  const record = detail.outcomeDetails?.record;
-  const delivered = record?.type === 'job.delivered' ? record : undefined;
-  const money = delivered ? delivered.revenue : record?.type === 'job.cancelled' ? record.penalty : undefined;
-  const kind = detail.trip.outcome === 'cancelled' ? 'penalty' : detail.trip.outcome === 'delivered' ? 'revenue' : 'revenueOrPenalty';
-  // Each stored sample is one source second, the basis of the list's recorded hours; UTC labels are never a duration (J13).
-  const seconds = detail.samples.count;
-  const observed = field('distance', 'observedDistance'), planned = field('distance', 'plannedDistance');
-  const powertrain = journalEnergyPowertrain(detail);
-  const electric = powertrain === 'electric';
-  const energyKnown = powertrain !== 'unknown' && detail.trip.fuelUsedL.available;
-  const distancePartial = journalPartialText(detail.trip.accounting?.distance, language);
-  // ET-112e: a delivered trip's game distance is the tile's hero, with the odometer distance as a separate note.
-  const distanceTile = delivered?.distance.available
-    ? {label: t('tr.gameDistance', undefined, language), value: field('distance', 'deliveredDistance'),
-      notes: [`${t('tr.odometer', {v: observed}, language)}${distancePartial ? ` · ${t('j.qty.partial', undefined, language)}` : ''}`, t('tr.planned', {v: planned}, language)]}
-    : {label: t('tr.distance', undefined, language), value: detail.trip.observedDistanceM.available ? observed : '—',
-      notes: [...(detail.trip.observedDistanceM.available ? [] : [observed]), t('tr.planned', {v: planned}, language), ...(distancePartial ? [distancePartial] : []),
-        ...(delivered ? [t('tr.delivered', {v: field('distance', 'deliveredDistance')}, language)] : [])]};
-  return {
-    distance: {value: detail.trip.observedDistanceM.available ? field('distance', 'observedDistance') : '—',
-      note: detail.trip.observedDistanceM.available ? null : field('distance', 'observedDistance')},
-    fuel: {value: energyKnown ? field('fuel', 'fuelUsed') : '—', note: energyKnown ? null : field('fuel', 'fuelUsed'),
-      label: t(electric ? 'energy.used' : 'tr.fuel', undefined, language),
-      basis: t(electric ? 'energy.useNote' : 'tr.fuelNote', undefined, language)},
 
-    money: {value: money?.available ? `${money.value.raw}${money.value.currency.status === 'sdk-documented' ? ` ${money.value.currency.code}` : ''}` : '—',
-      note: money?.available ? t(money.value.currency.status === 'sdk-documented' ? 'ui.moneyBasisKnown' : 'ui.moneyBasisUnknown', undefined, language) : field('money', kind)},
-    planned,
-    // The distance tile's label, hero value and notes; `distance` stays the observed value.
-    distanceTile,
-    fuelPartial: powertrain === 'unknown' ? null : journalPartialText(detail.trip.accounting?.fuel, language),
-    // Null unless the game reported a delivery: a trip without one has no game-reported distance to label.
-    gameDistance: delivered ? field('distance', 'deliveredDistance') : null,
-    expected: field('money', 'expectedIncome'),
-    recorded: seconds > 0 ? {value: journalDurationText(seconds, language), note: t('tr.recordedNote', undefined, language)} : {value: '—', note: t('tr.recordedNone', undefined, language)},
-    gameTime: delivered?.deliveryDuration.available ? t('tr.gameTime', {v: field('delivery', 'deliveryDuration')}, language) : t('tr.gameTimeNone', undefined, language)
+export type TripKpiId = 'distance' | 'money' | 'mass' | 'damage';
+export interface TripKpi {id: TripKpiId; label: string; value: string; tone: 'ok' | null; partial: string | null}
+export interface TripPlace {city: string; company: string; time: string}
+export type TripHistoryTone = 'info' | 'ok' | 'error' | 'neutral';
+export interface TripHistoryItem {id: string; tone: TripHistoryTone; text: string; time: string}
+export interface TripPageValues {
+  /** The page heading: the cities of the job, or the cargo when neither city is known. */
+  title: string;
+  from: TripPlace; to: TripPlace;
+  /** Above the route line: the total distance and the recorded time. */
+  leg: string;
+  /** Below the route line: the outcome without its explanation. */
+  status: string;
+  kpis: TripKpi[];
+  cargo: {name: string; rows: JournalSideRow[]};
+  conditions: JournalSideRow[];
+  /** `charges`: fines, tolls, ferries and trains attributed to the trip; null when there are too many to sum. */
+  money: {rows: JournalSideRow[]; notes: string[]; charges: number | null};
+  history: TripHistoryItem[];
+}
+
+/**
+ * The values of the trip page (variant A of the redesign). Hero text and provenance are separate typed bindings; neither
+ * digits nor currency are parsed out of formatted strings. Planned, odometer and per-sample values stay under Technical details.
+ */
+export function journalTripPageValues(detail: JournalTripDetail, options: JournalTextOptions = {}): TripPageValues {
+  const text = journalDetailText(detail, options), side = journalTripSideText(detail, options), language = options.language ?? 'en';
+  const field = (section: string, id: string) => text.sections.find(item => item.id === section)?.fields.find(value => value.id === id)?.value ?? '—';
+  const {trip, job: {values: job}} = detail;
+  const record = detail.outcomeDetails?.record;
+  const delivered = record?.type === 'job.delivered' ? record : undefined, cancelled = record?.type === 'job.cancelled' ? record : undefined;
+  const money = delivered ? delivered.revenue : cancelled?.penalty;
+  // ET-112e: a delivered trip's total is the game's delivery distance; any other trip shows what the odometer observed.
+  const gameDistance = delivered?.distance.available === true;
+  const distance = gameDistance ? field('distance', 'deliveredDistance') : trip.observedDistanceM.available ? field('distance', 'observedDistance') : '—';
+  // The partial mark belongs to the odometer distance, so the game's delivery distance never carries it.
+  const partial = gameDistance || journalPartialText(trip.accounting?.distance, language) === null ? null : t('j.qty.partial', undefined, language);
+  const seconds = detail.samples.count;
+  const city = (value: typeof job.sourceCity) => value.available ? value.value : null;
+  const source = city(job.sourceCity), destination = city(job.destinationCity), cargo = field('job', 'cargo');
+  const vehicle = side.vehicle.rows.filter(row => row.id !== 'cargoMass');
+  const notRecorded = t('tr.notRecorded', undefined, language);
+  const powertrain = journalEnergyPowertrain(detail);
+  const kpis: TripKpi[] = [
+    {id: 'distance', label: t('tr.mileage', undefined, language), value: distance, tone: null, partial},
+    {id: 'money', label: t(trip.outcome === 'cancelled' ? 'tr.penalty' : 'tr.revenue', undefined, language),
+      value: money?.available ? `${money.value.raw}${money.value.currency.status === 'sdk-documented' ? ` ${money.value.currency.code}` : ''}` : '—', tone: null, partial: null},
+    {id: 'mass', label: t('tr.cargoMass', undefined, language), value: job.cargoMass.available ? field('job', 'cargoMass') : '—', tone: null, partial: null},
+    {id: 'damage', label: t('tr.damage', undefined, language), value: delivered?.cargoDamage.available ? journalDamageText(delivered.cargoDamage.value, language) : '—',
+      tone: delivered?.cargoDamage.available && delivered.cargoDamage.value === 0 ? 'ok' : null, partial: null}
+  ];
+  const ended = trip.endedUtcMs === null ? null : localTime(trip.endedUtcMs, options.timeZone);
+  const history: TripHistoryItem[] = [{id: 'start', tone: 'info', text: t(trip.openedBy === 'event' ? 'tr.hJob' : 'tr.hRecording', undefined, language), time: localTime(trip.startedUtcMs, options.timeZone)}];
+  if (trip.outcome === 'delivered') history.push({id: 'end', tone: 'ok', text: t('tr.hDelivered', undefined, language), time: ended ?? '—'});
+  else if (trip.outcome === 'cancelled') history.push({id: 'end', tone: 'error', text: t('tr.hCancelled', undefined, language), time: ended ?? '—'});
+  else if (trip.outcome === 'open') history.push({id: 'end', tone: 'neutral', text: t('tr.hOpen', undefined, language), time: ''});
+  else history.push({id: 'end', tone: 'neutral', text: t('tr.hEnded', undefined, language), time: ended ?? '—'});
+  const fuelRow = {id: 'fuelUsed', label: t(powertrain === 'electric' ? 'energy.used' : 'tr.fuel', undefined, language), value: powertrain !== 'unknown' && trip.fuelUsedL.available ? field('fuel', 'fuelUsed') : '—'};
+  return {
+    title: source !== null || destination !== null ? `${source ?? '—'} → ${destination ?? '—'}` : cargo,
+    from: {city: source ?? '—', company: field('job', 'sourceCompany'), time: localTime(trip.startedUtcMs, options.timeZone)},
+    to: {city: destination ?? '—', company: field('job', 'destinationCompany'), time: ended ?? t('tr.hOpen', undefined, language)},
+    leg: seconds > 0 ? `${distance} · ${journalDurationText(seconds, language)}` : distance,
+    status: outcomeText(trip, language).split(' — ')[0],
+    kpis,
+    cargo: {name: cargo, rows: vehicle.length ? vehicle : [{id: 'truck', label: t('tr.truckLabel', undefined, language), value: notRecorded}]},
+    conditions: [
+      {id: 'gameMode', label: t('tr.gameMode', undefined, language), value: text.mode.text},
+      {id: 'jobType', label: t('tr.jobType', undefined, language), value: text.jobType.kind === 'unavailable' ? '—' : text.jobType.text},
+      {id: 'hardMode', label: t('hm.title', undefined, language), value: t(trip.isHardMode ? 'tr.hmYes' : trip.hardModeDetails ? 'tr.hmNo' : 'tr.hmNone', undefined, language)},
+      {id: 'recording', label: t('tr.recording', undefined, language), value: text.completeness.text}
+    ],
+    money: {
+      rows: [{id: 'expectedIncome', label: t('tr.expectedIncome', undefined, language), value: field('money', 'expectedIncome')}, ...side.money.rows, fuelRow, ...(side.refuels?.rows ?? [])],
+      notes: side.money.notes,
+      // Unknown (null) when the trip has too many charges to sum: each charge can still be listed from the events.
+      charges: detail.money.incomplete ? null : [...detail.money.totals, ...detail.money.unavailable].reduce((sum, entry) => sum + entry.count, 0)
+    },
+    history
   };
 }

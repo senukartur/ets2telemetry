@@ -600,6 +600,7 @@ export type I18nKey =
   | 'out.open' | 'out.delivered' | 'out.late' | 'out.cancelled' | 'out.none'
   | 'sync.sent' | 'sync.queued' | 'sync.error' | 'sync.none'
   | 'j.emptyTitle' | 'j.emptyText' | 'j.specialTransport' | 'j.worldOfTrucks'
+  | 'tr.mileage' | 'tr.cargoMass' | 'tr.damage' | 'tr.cargoCard' | 'tr.cargo' | 'tr.properties' | 'tr.conditions' | 'tr.gameMode' | 'tr.jobType' | 'tr.recording' | 'tr.moneyFuel' | 'tr.expectedIncome' | 'tr.history' | 'tr.hJob' | 'tr.hRecording' | 'tr.hDelivered' | 'tr.hCancelled' | 'tr.hEnded' | 'tr.hOpen' | 'tr.hSite' | 'tr.hmYes' | 'tr.hmNo' | 'tr.hmNone' | 'tr.technical' | 'tr.technicalNote' | 'tr.notRecorded' | 'tr.unknownProps' | 'tr.noProps' | 'tr.charges' | 'tr.chargesLoading' | 'tr.chargesNone' | 'tr.chargesMore' | 'tr.chargesCut' | 'tr.qualRules' | 'tr.qualFailed'
   | 'tr.back' | 'tr.distance' | 'tr.planned' | 'tr.delivered' | 'tr.revenue' | 'tr.penalty' | 'tr.expected'
   | 'tr.time' | 'tr.gameTime' | 'tr.fuel' | 'tr.fuelNote'
   | 'tr.gameDistance' | 'tr.odometer' | 'j.qty.partial' | 'j.qty.partialReasons' | 'j.qty.truck-change' | 'j.qty.position-jump' | 'j.qty.transfer' | 'j.qty.reading-hole'
