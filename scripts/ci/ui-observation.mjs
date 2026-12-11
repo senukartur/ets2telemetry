@@ -1316,20 +1316,26 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         const row = dashboard.getByTestId('journal-row').first(), trip = await row.getAttribute('data-trip'); await row.getByTestId('journal-row-open').click();
         await dashboard.getByTestId('journal-detail-title').waitFor({state: 'visible'});
         assert.equal(await dashboard.getByTestId('trip.header').count(), 1); assert.equal(await dashboard.locator('[data-testid="trip.tiles"] > div').count(), 4);
-        assert.equal(await dashboard.getByTestId('trip.header.cargo').innerText(), 'Synthetic Cargo');
+        assert.equal(await dashboard.getByTestId('trip.cargo.name').innerText(), 'Synthetic Cargo');
+        // The first screen reads only the detail: Technical details are closed and no tab is mounted.
+        assert.equal(await dashboard.getByTestId('trip.technical').evaluate(node => node.open), false, 'UI_TRIP_TECHNICAL_CLOSED');
+        assert.equal(await dashboard.getByTestId('journal-detail-tab-summary').count(), 0, 'UI_TRIP_TABS_UNMOUNTED');
         await save('trip', language, size);
         await dashboard.getByTestId('journal-back').click(); assert.equal(await dashboard.getByTestId('journal-row').first().getAttribute('data-trip'), trip);
         assert.match(await dashboard.getByTestId('journal-list-page').innerText(), /2/);
         await dashboard.getByTestId('journal-list-previous').click(); await until(() => dashboard.getByTestId('journal-row').first().getAttribute('data-trip'), id => id === '7b000000-0000-4000-8000-000000000001', 'UI_JOURNAL_PAGE_ONE');
         await dashboard.getByTestId('journal-row-open').first().click(); await dashboard.getByTestId('journal-detail-title').waitFor({state: 'visible'});
-        // ET-077: the side column stays beside the tabs at both window sizes, and the content never scrolls sideways.
+        // The four cards share the grid at both window sizes, and the content never scrolls sideways.
         const columns = await dashboard.evaluate(() => {
-          const box = selector => globalThis.document.querySelector(selector).getBoundingClientRect(), content = globalThis.document.querySelector('[data-testid="shell.content"]');
-          return {mainRight: box('.yu-trip-main').right, sideLeft: box('.yu-trip-side').left, sideWidth: box('.yu-trip-side').width, overflow: content.scrollWidth > content.clientWidth};
+          const content = globalThis.document.querySelector('[data-testid="shell.content"]');
+          const cards = [...globalThis.document.querySelectorAll('.yu-trip-grid > .yu-trip-info')].map(node => Math.round(node.getBoundingClientRect().width));
+          return {cards, overflow: content.scrollWidth > content.clientWidth};
         });
-        assert.ok(columns.sideLeft >= columns.mainRight && columns.sideWidth >= 260, `UI_TRIP_COLUMNS_${size.width}: ${JSON.stringify(columns)}`);
+        assert.equal(columns.cards.length, 4, `UI_TRIP_CARDS_${size.width}: ${JSON.stringify(columns)}`);
+        assert.ok(columns.cards.every(width => width >= 300), `UI_TRIP_CARD_WIDTH_${size.width}: ${JSON.stringify(columns)}`);
         assert.equal(columns.overflow, false, `UI_TRIP_CONTENT_OVERFLOW_${size.width}`);
         if (size === sizes[0]) await observeFullWidth({application, dashboard, label: `trip_${language}`, pages: [{node: '[data-testid="journal-detail"]'}]});
+        await dashboard.getByTestId('trip.technical.toggle').click();
         // The tabs follow the WAI-ARIA pattern: arrows, Home and End select a tab, and Tab moves into its panel.
         const tabSelected = id => dashboard.getByTestId(`journal-detail-tab-${id}`).getAttribute('aria-selected');
         await dashboard.getByTestId('journal-detail-tab-summary').focus();

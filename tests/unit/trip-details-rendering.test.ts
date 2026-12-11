@@ -1,147 +1,201 @@
 import React from 'react';
+import {readFileSync} from 'node:fs';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe, expect, it, vi} from 'vitest';
-import type {AppLanguage, CargoClassification, JournalTripDetail} from '../../packages/contracts/src';
-import {TripCompleteness, TripFields, TripHeading, TripKpis, TripSide, TripSite, TripTimelineList} from '../../apps/desktop/src/trip-details';
-import {journalCompletenessText, journalDetailText, journalTripSideText, type JournalTimelineItem} from '../../apps/desktop/src/journal-view';
-import {journalTileValues} from '../../apps/desktop/src/screens/journal-tiles';
+import type {AppLanguage, CargoClassification, JournalQualificationDetailRow, JournalTripDetail} from '../../packages/contracts/src';
+import type {QualificationWire} from '../../packages/contracts/src/qualification';
+import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripQualificationBanner, TripRoute, TripSite, TripTechnical, TripTimelineList} from '../../apps/desktop/src/trip-details';
+import {HardModeTrip} from '../../apps/desktop/src/hard-mode/card';
+import {journalCompletenessText, journalDetailText, type JournalTimelineItem} from '../../apps/desktop/src/journal-view';
+import {journalTripPageValues} from '../../apps/desktop/src/screens/journal-tiles';
 import {newHardModeDetails, evaluateHardMode, parseHardModeConfig} from '../../packages/telemetry-core/src/hard-mode';
 import {DETAIL} from '../shared/journal-replies';
 import {HARD_MODE_CONFIG} from '../shared/hard-mode';
 
-// ET-077 (mockup T4; REG-009, REG-014): the static markup of the compact trip page, without the journal bridge. Expected
-// texts are written by hand from en.ts and ru.ts. The site badge is the one shadcn-alias import of the module graph.
+// ET-077 (REG-009, REG-014), redesigned after the Dashboard's trip page: the static markup of the trip page, without the
+// journal bridge. Expected texts are written by hand from en.ts and ru.ts. The site badge is the one shadcn-alias import.
 vi.mock('@/components/ui/badge', () => ({
   Badge: ({variant, children, ...props}: {variant?: string; children?: React.ReactNode}) => React.createElement('span', {...props, 'data-variant': variant}, children)
 }));
 
 const money = (raw: string) => ({available: true as const, value: {raw, sdkType: 's64' as const, currency: {status: 'unknown' as const}}});
 const OPEN = DETAIL as unknown as JournalTripDetail;
-const DELIVERED: JournalTripDetail = {...OPEN, trip: {...OPEN.trip, outcome: 'delivered', closeReason: 'outcome', recordingCompleteness: 'complete'}, outcomeDetails: {eventSeq: '9', record: {type: 'job.delivered', revenue: money('15000'), earnedXp: {available: true, value: 250}, cargoDamage: {available: true, value: 0, unit: 'fraction'},
-  distance: {available: true, value: 150_000, unit: 'm'}, deliveryDuration: {available: true, value: '471', unit: 'min'}, autoParkUsed: {available: true, value: false}, autoLoadUsed: {available: true, value: true}}}};
+const DELIVERED: JournalTripDetail = {...OPEN, trip: {...OPEN.trip, outcome: 'delivered', closeReason: 'outcome', recordingCompleteness: 'complete', endedUtcMs: OPEN.trip.startedUtcMs + 3_000_000},
+  outcomeDetails: {eventSeq: '9', record: {type: 'job.delivered', revenue: money('15000'), earnedXp: {available: true, value: 250}, cargoDamage: {available: true, value: 0, unit: 'fraction'},
+    distance: {available: true, value: 150_000, unit: 'm'}, deliveryDuration: {available: true, value: '471', unit: 'min'}, autoParkUsed: {available: true, value: false}, autoLoadUsed: {available: true, value: true}}}};
 const sentRow = {tripUuid: OPEN.trip.tripUuid, state: 'sent' as const, materialVersion: '1', latestRevision: 3, lastDurableUploadUtcMs: 1_000, reason: null};
-const side = (detail: JournalTripDetail, language: AppLanguage, site: typeof sentRow | null = null) => renderToStaticMarkup(React.createElement(TripSide, {detail, side: journalTripSideText(detail, {language}), site, language}));
-const kpis = (detail: JournalTripDetail, language: AppLanguage) => renderToStaticMarkup(React.createElement(TripKpis, {tiles: journalTileValues(detail, {language}), outcome: detail.trip.outcome, language}));
+const ZONE = 'UTC';
+const page = (detail: JournalTripDetail, language: AppLanguage) => journalTripPageValues(detail, {language, timeZone: ZONE});
+const render = (element: React.ReactElement) => renderToStaticMarkup(element);
 const hardMode = (assessment = evaluateHardMode(parseHardModeConfig(HARD_MODE_CONFIG), 0, 'fixture')) => newHardModeDetails(assessment, null);
+const fixtures = JSON.parse(readFileSync('tests/fixtures/qualification/companion-v1.json', 'utf8')) as {schema: string; value: unknown}[];
+const RESULT = fixtures.filter(f => f.schema === 'ResultBatch').flatMap(f => (f.value as QualificationWire['ResultBatch']).items).find(item => item.assessmentBasis === 'current')!;
+const decision = (current: typeof RESULT | null): JournalQualificationDetailRow => ({...sentRow, qualification: {current, previous: null, awaiting: current === null}});
 
-describe('compact trip page (ET-077)', () => {
-  // ET-112e: a delivered trip's distance tile shows the game's delivery distance as its hero and the odometer distance
-  // (the fixture's 0 m) as a note; the game value is not repeated as a note.
+describe('trip page (ET-077, Dashboard layout)', () => {
   it.each([
-    ['en', ['<span>According to the game</span><strong>150.0 km</strong><small>odometer 0.0 km</small><small>planned 152.0 km</small>', 'Revenue', 'expected 12345 (currency unknown)', 'Recorded time', 'from 1 Hz samples, without pauses and gaps; may include samples not counted in distance and fuel', '7 h 51 min game time', 'Fuel used', 'from samples, refuels excluded'], ['Distance observed', 'game reported']],
-    ['ru', ['<span>По данным игры</span><strong>150.0 км</strong><small>одометр 0.0 км</small><small>по заказу 152.0 км</small>', 'Выручка', 'ожидалось 12345 (валюта неизвестна)', 'Записано времени', 'по сэмплам 1 Гц, без пауз и пропусков; могут входить сэмплы, не учтённые в дистанции и расходе', '7 ч 51 мин игрового', 'Израсходовано', 'по сэмплам, без заправок'], ['Пройдено по одометру', 'по данным игры 150.0 км']]
-  ] as const)('labels the planned, game-reported and observed totals separately in %s', (language, texts, absent) => {
-    const html = kpis(DELIVERED, language);
+    ['en', ['Distance', '150.0 km', 'Revenue', '15000', 'Cargo mass', 'Cargo damage']],
+    ['ru', ['Пробег', '150.0 км', 'Выручка', '15000', 'Масса груза', 'Повреждения']]
+  ] as const)('shows the route and four totals without explanations in %s', (language, texts) => {
+    const html = render(React.createElement(TripRoute, {page: page(DELIVERED, language), language}));
     for (const text of texts) expect(html).toContain(text);
-    for (const text of absent) expect(html).not.toContain(text);
     expect(html.match(/data-testid="trip\.tile\./g)).toHaveLength(4);
+    expect(html).toMatch(/data-testid="trip\.tile\.damage".*?<strong data-tone="ok">0/);
+    // The planned, odometer and expected values and the recording notes stay under Technical details.
+    expect(html).not.toMatch(/odometer|одометр|planned|по заказу|expected|ожидалось|samples|сэмпл/);
+    expect(html).toContain('data-testid="trip.route.from"'); expect(html).toContain('data-testid="trip.route.to"');
   });
-  it('does not show a game-reported distance for a trip the game never delivered, and says that game time is missing', () => {
-    const html = kpis(OPEN, 'en');
-    expect(html).not.toContain('game reported'); expect(html).toContain('game time not available');
-    expect(html).toContain('<span>Distance observed</span><strong>0.0 km</strong><small>planned 152.0 km</small></div>');
+  it('shows what the odometer observed for a trip the game never delivered, and no damage or revenue it does not have', () => {
+    const values = page(OPEN, 'en');
+    expect(values.kpis.map(kpi => [kpi.id, kpi.label, kpi.value])).toEqual([['distance', 'Distance', '0.0 km'], ['money', 'Revenue', '—'], ['mass', 'Cargo mass', expect.any(String)], ['damage', 'Cargo damage', '—']]);
+    expect(values.history.map(item => item.id)).toEqual(['start', 'end']);
+    expect(values.history[1]).toMatchObject({tone: 'neutral', text: 'In progress', time: ''});
+    expect(page({...OPEN, trip: {...OPEN.trip, outcome: 'cancelled', closeReason: 'outcome'}}, 'ru').kpis[1].label).toBe('Штраф за отмену');
   });
-  it('adds the partial notes to the distance and fuel tiles (ET-112e)', () => {
-    // The fixture's 0 m distance and an assumed 2 L of fuel used, both partial after a truck change.
+  it('marks a partial distance with one word (ET-112e)', () => {
     const accounting = {engine: 1 as const, distance: {status: 'partial' as const, breaks: ['truck-change' as const], quality: []}, fuel: {status: 'partial' as const, breaks: ['truck-change' as const], quality: []}};
-    const open = {...OPEN, trip: {...OPEN.trip, fuelUsedL: {available: true as const, value: 2}, accounting}};
-    const html = kpis(open, 'en');
-    expect(html).toContain('<span>Distance observed</span><strong>0.0 km</strong><small>planned 152.0 km</small><small>partial: truck changed</small></div>');
-    expect(html).toContain('<small>from samples, refuels excluded</small><small>partial: truck changed</small></div>');
-    expect(kpis({...DELIVERED, trip: {...DELIVERED.trip, accounting}}, 'ru')).toContain('<small>одометр 0.0 км · частично</small><small>по заказу 152.0 км</small>');
+    const html = render(React.createElement(TripRoute, {page: page({...OPEN, trip: {...OPEN.trip, accounting}}, 'ru'), language: 'ru'}));
+    expect(html).toContain('<strong>0.0 км</strong><small>частично</small>');
+    expect(page(OPEN, 'en').kpis[0].partial).toBeNull();
   });
+
   it.each([['en', 'Profile check pending', 'This recording may still join an earlier trip of the same job if the profile is confirmed in this game session; otherwise it stays separate.'],
     ['ru', 'Ожидает проверки профиля', 'Эта запись может ещё присоединиться к более раннему рейсу с тем же заказом, если профиль подтвердится в этом игровом сеансе; иначе она останется отдельной.']] as const)(
     'shows the pending profile check chip and its keyboard-reachable hint only when the trip carries it in %s', (language, chip, hint) => {
-    const heading = (detail: JournalTripDetail) => renderToStaticMarkup(React.createElement(TripHeading, {game: 'ets2', outcome: detail.trip.outcome, isHardMode: false, cargo: 'Synthetic Cargo',
-      text: journalDetailText(detail, {language}), side: journalTripSideText(detail, {language}), language}));
+    const heading = (detail: JournalTripDetail) => render(React.createElement(TripHeading, {game: 'ets2', isHardMode: false, title: 'A → B', text: journalDetailText(detail, {language}), language}));
     expect(heading({...DELIVERED, trip: {...DELIVERED.trip, membership: 'pending'}})).toMatch(new RegExp(`data-testid="journal-detail-membership"[^>]*><svg.*?<span>${chip}</span>`));
     expect(heading({...DELIVERED, trip: {...DELIVERED.trip, membership: 'pending'}})).toMatch(new RegExp(`data-testid="journal-detail-membership-hint"[^>]*>${hint}<`));
     expect(heading(DELIVERED)).not.toContain('journal-detail-membership');
   });
-
-  it.each([['en', 'Delivered', 'Complete', 'started'], ['ru', 'Доставлен', 'Полная', 'начат']] as const)('shows the cargo title and every chip with a word and an icon in %s', (language, outcome, completeness, started) => {
-    const text = journalDetailText(DELIVERED, {language});
-    const html = renderToStaticMarkup(React.createElement(TripHeading, {game: 'ets2', outcome: 'delivered', isHardMode: true, cargo: 'Synthetic Cargo', text, side: journalTripSideText(DELIVERED, {language}), language}));
-    expect(html).toContain('<h1 data-testid="trip.header.cargo">Synthetic Cargo</h1>');
+  it.each([['en', 'Delivered', 'Complete'], ['ru', 'Доставлен', 'Полная']] as const)('titles the trip by its route and shows every chip with a word and an icon in %s', (language, outcome, completeness) => {
+    const values = page(DELIVERED, language);
+    const html = render(React.createElement(TripHeading, {game: 'ets2', isHardMode: true, title: values.title, text: journalDetailText(DELIVERED, {language}), language}));
+    expect(values.title).toMatch(/ → /);
+    expect(html).toContain(`<h1 data-testid="trip.header.title">${values.title.replaceAll('&', '&amp;')}</h1>`);
     expect(html).toMatch(new RegExp(`data-testid="journal-detail-outcome"[^>]*><svg.*?<span>${outcome}</span>`));
     expect(html).toMatch(new RegExp(`data-testid="journal-detail-completeness"[^>]*><svg.*?<span>${completeness}</span>`));
-    expect(html).toContain(started); expect(html).toContain('hard-mode-badge');
+    expect(html).toContain('hard-mode-badge');
     expect(html).toMatch(/<p class="sr-only" data-testid="journal-detail-title">ETS2: /);
     expect(html).not.toContain('journal-delete');
   });
+  it('titles a trip without cities by its cargo', () => {
+    const job = {...OPEN.job, values: {...OPEN.job.values, sourceCity: {available: false as const, reason: 'not-observed' as const}, destinationCity: {available: false as const, reason: 'not-observed' as const}}};
+    expect(page({...OPEN, job}, 'en').title).toBe('Synthetic Cargo');
+  });
 
-  it.each([['en', 'Heavy', 'Fragile', 'Valuable', 'Corrosive substances', 'Cargo characteristics: unknown'],
-    ['ru', 'Тяжёлый', 'Хрупкий', 'Ценный', 'Едкие вещества', 'Характеристики: неизвестно']] as const)(
-    'shows full cargo badges and an ADR caption on the trip heading in %s', (language, heavy, fragile, valuable, caption, unknown) => {
-      const heading = (cargoClassification?: CargoClassification) => renderToStaticMarkup(React.createElement(TripHeading, {
-        game: 'ets2', outcome: 'delivered', isHardMode: false, cargo: 'Synthetic Cargo', cargoClassification,
-        text: journalDetailText(DELIVERED, {language}), side: journalTripSideText(DELIVERED, {language}), language,
-      }));
+  it.each([['en', 'Heavy', 'Fragile', 'Valuable', 'Corrosive substances', 'unknown', 'none'],
+    ['ru', 'Тяжёлый', 'Хрупкий', 'Ценный', 'Едкие вещества', 'неизвестно', 'нет']] as const)(
+    'shows the cargo badges and the full ADR class name in the cargo card in %s', (language, heavy, fragile, valuable, adrName, unknown, none) => {
+      const card = (classification?: CargoClassification) => render(React.createElement(TripCargo, {page: page(DELIVERED, language), language, ...(classification ? {classification} : {})}));
       const value: CargoClassification = {version: 1, fragility: 0.8, fragile: true, valuable: true, adr: {state: 'class', class: 8},
         overweight: false, oversize: null, groups: ['machinery', 'oversize']};
-      const html = heading(value);
-      const titleline = html.match(/class="yu-trip-titleline"><h1[^>]*>Synthetic Cargo<\/h1>(.*?)<\/div>/)?.[1] ?? '';
-      expect(titleline).toContain('data-layout="full"');
-      expect([...titleline.matchAll(/data-cargo-classification="([^"]+)"/g)].map(match => match[1])).toEqual(['adr', 'heavy', 'fragile', 'valuable']);
-      for (const [label, icon] of [['ADR 8', 'diamond'], [heavy, 'weight'], [fragile, 'wine'], [valuable, 'gem']]) {
-        expect(titleline).toMatch(new RegExp(`lucide-${icon}.*?</svg><span>${label}</span>`));
-      }
-      expect(titleline).not.toContain(caption);
-      expect(html).toContain(`data-testid="trip.header.cargo-adr">${caption}</p>`);
-      expect(html).not.toContain('cargo-unknown');
-      const ordinary = heading({...value, fragility: 0.2, fragile: false, valuable: false, adr: {state: 'none'}, groups: ['machinery']});
-      expect(ordinary).not.toMatch(/cargo-badges|cargo-adr|cargo-unknown/);
-      const missing = heading();
-      expect(missing).toContain(`data-testid="trip.header.cargo-unknown">${unknown}</p>`);
-      expect(missing).not.toMatch(/cargo-badges|cargo-adr/);
+      const html = card(value);
+      expect(html).toContain('data-testid="trip.cargo.name">Synthetic Cargo</dd>');
+      expect(html).toContain('data-layout="full"');
+      expect([...html.matchAll(/data-cargo-classification="([^"]+)"/g)].map(match => match[1])).toEqual(['adr', 'heavy', 'fragile', 'valuable']);
+      for (const label of [heavy, fragile, valuable]) expect(html).toContain(`<span>${label}</span>`);
+      expect(html).toContain(`data-testid="trip.cargo.adr">${adrName}</span>`);
+      expect(card({...value, fragility: 0.2, fragile: false, valuable: false, adr: {state: 'none'}, groups: ['machinery']})).toContain(`data-testid="trip.cargo.properties">${none}</dd>`);
+      expect(card()).toContain(`data-testid="trip.cargo.properties">${unknown}</dd>`);
+      expect(html).toMatch(new RegExp(`<dt>${language === 'en' ? 'Truck' : 'Грузовик'}</dt>`));
+      expect(html).not.toMatch(/Cargo mass<\/dt>|Масса груза<\/dt>/);
     });
 
-  it.each([['en', 'Site', 'Saved by the site', '"Sent" means the site saved the trip. The company decides on the site.'], ['ru', 'Сайт', 'Сохранено сайтом', 'Решение компании принимается на сайте.']] as const)('shows the site card only with a site row, never as company acceptance, in %s', (language, title, saved, note) => {
-    expect(side(OPEN, language)).not.toContain('trip.site');
-    const html = side(OPEN, language, sentRow);
+  it.each([['en', 'Game mode', 'Job type', 'Hard Mode', 'Recording', 'Not evaluated'], ['ru', 'Режим игры', 'Тип заказа', 'Hard Mode', 'Запись', 'Не оценивался']] as const)(
+    'lists the conditions and the site state only with a site row in %s', (language, ...labels) => {
+      const [mode, job, hm, recording, none] = labels;
+      const html = render(React.createElement(TripConditions, {page: page(OPEN, language), site: null, language}));
+      for (const label of [mode, job, hm, recording]) expect(html).toContain(`<dt>${label}</dt>`);
+      expect(html).toContain(`data-testid="trip.conditions.hardMode">${none}</dd>`);
+      expect(html).not.toContain('trip.site.state');
+      expect(render(React.createElement(TripConditions, {page: page(OPEN, language), site: sentRow, language}))).toContain('data-testid="trip.site.state"');
+      const qualified = page({...DELIVERED, trip: {...DELIVERED.trip, isHardMode: true, hardModeDetails: hardMode()}}, 'en').conditions.find(row => row.id === 'hardMode');
+      expect(qualified?.value).toBe('Qualifies');
+    });
+
+  it.each([['en', 'Site', 'Saved by the site', '"Sent" means the site saved the trip. The company decides on the site.'], ['ru', 'Сайт', 'Сохранено сайтом', 'Решение компании принимается на сайте.']] as const)('keeps the site card free of company acceptance in %s', (language, title, saved, note) => {
+    const html = render(React.createElement(TripSite, {row: sentRow, language}));
     expect(html).toContain('data-testid="trip.site"'); expect(html).toContain(`<h2>${title}</h2>`); expect(html).toContain(saved);
     expect(html).toContain(note.replaceAll('"', '&quot;'));
-    expect(html).toContain('data-testid="trip.site.state"');
-    expect(html).toContain(language === 'en' ? 'Synchronization assessed when this page was read.' : 'Состояние синхронизации на момент чтения страницы.');
     expect(html).not.toMatch(/accepted|approved|принят\b|одобрен/i);
-    expect(html).not.toContain('journal-delete');
   });
   it('keeps the site text free of acceptance wording for a state other than sent', () => {
-    const html = renderToStaticMarkup(React.createElement(TripSite, {row: {...sentRow, state: 'held', reason: 'validation', lastDurableUploadUtcMs: null}, language: 'en'}));
+    const html = render(React.createElement(TripSite, {row: {...sentRow, state: 'held', reason: 'validation', lastDurableUploadUtcMs: null}, language: 'en'}));
     expect(html).not.toContain('trip.site.saved');
     expect(html).toContain('A trip needs validation.');
   });
 
-  it('names the latest evaluation by the outcome and counts the passing rules', () => {
+  it('shows the site decision with its failed requirements, and keeps the rules one click away', () => {
+    const html = render(React.createElement(TripQualificationBanner, {row: decision(RESULT), language: 'en', timeZone: ZONE}));
+    const outcome = RESULT.assessment?.availability === 'retained' ? RESULT.assessment.outcome : null;
+    expect(html).toContain(`data-tone="${outcome === 'pass' ? 'ok' : outcome === 'fail' ? 'error' : 'neutral'}"`);
+    expect(html).toContain(`data-testid="trip.qualification.verdict">${outcome === 'pass' ? 'Pass' : outcome === 'fail' ? 'Does not meet requirements' : 'Unknown'}</strong>`);
+    expect(html).toMatch(/<details class="yu-trip-verdict-rules" data-testid="trip\.qualification\.rules"><summary>.*?Show rules<\/summary>.*?data-testid="trip-qualification"/);
+    const awaiting = render(React.createElement(TripQualificationBanner, {row: decision(null), language: 'ru'}));
+    expect(awaiting).toContain('data-tone="neutral"'); expect(awaiting).toContain('Ожидается оценка сервера');
+    expect(awaiting).not.toContain('trip.qualification.failed');
+  });
+  it('names a failed requirement on the banner', () => {
+    if (RESULT.assessment?.availability !== 'retained' || !RESULT.assessment.limits) throw new Error('Retained fixture unavailable');
+    const failed = {...RESULT, assessment: {...RESULT.assessment, outcome: 'fail' as const, rules: RESULT.assessment.rules.map((rule, index) => index === 0 ? {...rule, result: 'fail' as const} : rule)}};
+    const html = render(React.createElement(TripQualificationBanner, {row: decision(failed), language: 'en'}));
+    expect(html).toContain('data-tone="error"');
+    expect(html).toMatch(/data-testid="trip\.qualification\.failed">Not met: [^<]+</);
+  });
+
+  it('keeps money per category with the fuel used and adds nothing a trip does not store', () => {
+    const values = page(OPEN, 'en');
+    const html = render(React.createElement(TripMoney, {page: values, language: 'en', charges: () => null}));
+    for (const label of ['Expected income', 'Fines', 'Tolls', 'Ferries', 'Trains', 'Fuel used']) expect(html).toContain(`<dt>${label}</dt>`);
+    expect(html.match(/journal-field-/g)).toBeNull();
+    expect(html).not.toMatch(/Length|Refuel cost/);
+    // The list of each charge is offered only while the trip has charges or their count is unknown, and reads nothing before
+    // it opens. journal-view.test.ts pins how the count is derived.
+    expect(render(React.createElement(TripMoney, {page: {...values, money: {...values.money, charges: 0}}, language: 'en', charges: () => 'read'}))).not.toContain('trip.charges');
+    const charged = render(React.createElement(TripMoney, {page: {...values, money: {...values.money, charges: 2}}, language: 'ru', charges: open => open ? 'read' : null}));
+    expect(charged).toMatch(/<details class="yu-trip-charges" data-testid="trip\.charges"><summary data-testid="trip\.charges\.toggle">.*?Каждое списание<\/summary><\/details>/);
+    expect(render(React.createElement(TripMoney, {page: {...values, money: {...values.money, charges: null}}, language: 'en', charges: () => null}))).toContain('trip.charges.toggle');
+    expect(render(React.createElement(TripMoney, {page: {...values, money: {...values.money, charges: 2}}, language: 'en'}))).not.toContain('trip.charges');
+  });
+
+  it('tells the history from the detail, and adds the site decision', () => {
+    const items = page(DELIVERED, 'en').history;
+    expect(items.map(item => [item.id, item.tone, item.text])).toEqual([['start', 'info', expect.stringMatching(/^(Job accepted|Recording started)$/)], ['end', 'ok', 'Cargo delivered']]);
+    const html = render(React.createElement(TripHistory, {items, site: decision(RESULT), language: 'en', timeZone: ZONE}));
+    expect(html.match(/<li /g)).toHaveLength(3);
+    expect(html).toMatch(/data-testid="trip\.history\.site"><span>Site: /);
+    expect(render(React.createElement(TripHistory, {items, site: decision(null), language: 'en'}))).not.toContain('trip.history.site');
+    expect(page({...OPEN, trip: {...OPEN.trip, outcome: 'cancelled', closeReason: 'outcome', endedUtcMs: OPEN.trip.startedUtcMs}}, 'ru').history[1]).toMatchObject({tone: 'error', text: 'Заказ отменён'});
+  });
+
+  it('keeps Technical details closed and renders their tabs only while open', () => {
+    const tabs = vi.fn((open: boolean) => open ? 'tabs' : null);
+    const html = render(React.createElement(TripTechnical, {language: 'en', always: React.createElement('p', null, 'fields'), children: tabs}));
+    expect(html).toMatch(/^<details class="yu-trip-technical" data-testid="trip\.technical"><summary data-testid="trip\.technical\.toggle">.*?Technical details.*?<\/summary>/);
+    expect(html).toContain('<p>fields</p>'); expect(html).not.toContain('tabs');
+    expect(tabs).toHaveBeenCalledWith(false);
+  });
+
+  it('names the latest Hard Mode evaluation by the outcome and counts the passing rules', () => {
     const details = hardMode();
     // A continued trip can keep the original rule count for its opening assessment.
     details.opening = {...details.opening, rules: details.opening.rules.slice(0, 12)};
-    const delivered = side({...DELIVERED, trip: {...DELIVERED.trip, isHardMode: true, hardModeDetails: details}}, 'en');
+    const delivered = render(React.createElement(HardModeTrip, {qualified: true, details, delivered: true, language: 'en'}));
     expect(delivered).toContain('At job start'); expect(delivered).toContain('At delivery'); expect(delivered).not.toContain('Latest check');
     expect(delivered).toContain('This trip qualifies'); expect(delivered).toContain('Settings snapshot kept with the trip');
     expect(delivered).toMatch(/data-testid="trip\.hardMode\.opening" data-state="pass"><span aria-hidden="true">✓ <\/span><span class="sr-only">pass: <\/span>12 of 12/);
     expect(delivered).toMatch(/data-testid="trip\.hardMode\.latest" data-state="pass"><span aria-hidden="true">✓ <\/span><span class="sr-only">pass: <\/span>13 of 13/);
-    const open = side({...OPEN, trip: {...OPEN.trip, hardModeDetails: details}}, 'ru');
+    const open = render(React.createElement(HardModeTrip, {qualified: false, details, language: 'ru'}));
     expect(open).toContain('В начале заказа'); expect(open).toContain('Последняя проверка'); expect(open).not.toContain('При доставке');
-  });
-  it('says that a trip without Hard Mode details was not evaluated', () => {
-    const html = side(OPEN, 'en');
-    expect(html).toContain('Not evaluated.'); expect(html).not.toContain('At job start');
-  });
-
-  it('keeps money per category and adds nothing a trip does not store', () => {
-    const html = side(OPEN, 'en');
-    for (const label of ['Fines', 'Tolls', 'Ferries', 'Trains', 'Truck', 'Trailer', 'Cargo mass']) expect(html).toContain(`<dt>${label}</dt>`);
-    expect(html.match(/journal-field-/g)).toBeNull();
-    expect(html).not.toMatch(/Length|Refuel cost/);
+    const none = render(React.createElement(HardModeTrip, {qualified: false, details: null, language: 'en'}));
+    expect(none).toContain('Not evaluated.'); expect(none).not.toContain('At job start');
   });
 
   it('marks gaps and refuels apart from the event rows and keeps the five cells in order', () => {
     const items: JournalTimelineItem[] = [{kind: 'event', key: 'a', tone: 'info', eventSeq: '4', time: 't', type: 'Job configured', detail: 'd', attribution: 'this trip'},
       {kind: 'gap', key: 'b', tone: 'warn', eventSeq: '—', time: '—', type: 'Gap: lost events', detail: 'Lost events · 46 s', attribution: '—'},
       {kind: 'refuel', key: 'c', tone: 'ok', eventSeq: '—', time: 't2', type: 'Refuelled', detail: '286.0 L', attribution: '—'}];
-    const html = renderToStaticMarkup(React.createElement(TripTimelineList, {items}));
+    const html = render(React.createElement(TripTimelineList, {items}));
     expect(html.match(/data-testid="journal-event-row"/g)).toHaveLength(1);
     expect(html).toContain('data-testid="journal-timeline-gap"'); expect(html).toContain('data-testid="journal-timeline-refuel"');
     expect(html).toContain('data-event-seq="4"');
@@ -149,7 +203,7 @@ describe('compact trip page (ET-077)', () => {
   });
 
   it('shows the completeness totals and the no-guessing note', () => {
-    const html = renderToStaticMarkup(React.createElement(TripCompleteness, {text: journalCompletenessText(OPEN, 'ru'), language: 'ru'}));
+    const html = render(React.createElement(TripCompleteness, {text: journalCompletenessText(OPEN, 'ru'), language: 'ru'}));
     expect(html).toContain('role="img"'); expect(html).toContain('aria-label="Записано 1 с, пропуски без сэмплов нет"');
     expect(html).toContain('Пропуски без сэмплов'); expect(html).toMatch(/data-testid="trip\.completeness\.withoutSamples">нет</);
     expect(html).toMatch(/data-testid="trip\.completeness\.recordedNote">В записанное время могут входить сэмплы/);
@@ -158,7 +212,7 @@ describe('compact trip page (ET-077)', () => {
   });
 
   it('keeps every field in a closed section', () => {
-    const html = renderToStaticMarkup(React.createElement(TripFields, {sections: journalDetailText(DELIVERED, {language: 'en'}).sections, language: 'en'}));
+    const html = render(React.createElement(TripFields, {sections: journalDetailText(DELIVERED, {language: 'en'}).sections, language: 'en'}));
     expect(html).toMatch(/^<details class="yu-trip-fields" data-testid="trip\.fields">/);
     expect(html).toContain('data-testid="journal-field-trip-tripId"'); expect(html).toContain('data-testid="journal-section-trip-note"');
   });

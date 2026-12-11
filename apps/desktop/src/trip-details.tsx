@@ -1,39 +1,40 @@
 import React from 'react';
-import {ChevronRight} from 'lucide-react';
-import type {AppLanguage, CargoClassification, JournalGame, JournalOutcome, JournalTripDetail} from '../../../packages/contracts/src';
+import {Banknote, Check, ChevronRight, CircleHelp, Route, ShieldCheck, Truck, Weight, X} from 'lucide-react';
+import type {AppLanguage, CargoClassification, JournalGame, JournalQualificationDetailRow} from '../../../packages/contracts/src';
 import type {JournalSyncRow} from '../../../packages/contracts/src/journal';
+import type {QualificationResult} from '../../../packages/contracts/src/qualification';
 // Relative imports, so that renderer tests load the page without the '@' alias (like journal-table.tsx).
 import {Badge} from './components/ui/badge';
 import {JournalSyncBadge} from './dashboard-upload/journal-sync';
-import {JournalQualificationResult} from './qualification/journal-result';
+import {JournalQualificationResult, qualificationResultLabel} from './qualification/journal-result';
+import {qualificationRuleRows} from './qualification/view';
 import {journalSyncView} from './dashboard-upload/view';
-import {HardModeBadge, HardModeTrip} from './hard-mode/card';
+import {HardModeBadge} from './hard-mode/card';
 import {t} from './i18n';
 import {InfoHint} from './info-hint';
-import {journalSiteSaved, type JournalCompletenessText, type JournalDetailText, type JournalSection, type JournalTextOptions, type JournalTimelineItem, type JournalTripSideText} from './journal-view';
-import type {journalTileValues} from './screens/journal-tiles';
-import {cargoAdrClassName, CargoBadges, CompletenessBadge, JobTypeBadge, ModeBadge, OutcomeBadge, ProfileBadge, SpecialTransportBadge} from './trip-badges';
+import {journalSiteSaved, localTime, type JournalCompletenessText, type JournalDetailText, type JournalSection, type JournalSideRow, type JournalTextOptions, type JournalTimelineItem} from './journal-view';
+import type {TripHistoryItem, TripKpiId, TripPageValues} from './screens/journal-tiles';
+import {cargoAdrClassName, CargoBadges, hasCargoBadges, CompletenessBadge, JobTypeBadge, ModeBadge, OutcomeBadge, ProfileBadge, SpecialTransportBadge} from './trip-badges';
 
 /**
- * The compact trip page (ET-077, mockup T4). These components only present text that journal-view.ts and journal-tiles.ts
- * built: the planned, game-reported and observed values each keep their own label, an unavailable value keeps its reason,
- * and every status has an icon and a word. journal.tsx owns the reads and the actions.
+ * The trip page (ET-077; redesigned after the Dashboard's trip page). These components only present text that
+ * journal-view.ts and journal-tiles.ts built. The first screen keeps what a driver reads: the route, the site's decision,
+ * four totals, the cargo, the conditions, the money and a short history. Charts, samples, completeness intervals, the
+ * full timeline and every recorded field stay under Technical details. journal.tsx owns the reads and the actions.
  */
 
-type Tiles = ReturnType<typeof journalTileValues>;
-
-/** The cargo, the chips and the route line. The accessible trip title stays for readers that name the trip by its cities. */
-export function TripHeading({game, isHardMode, cargo, cargoClassification, text, side, language}: {game: JournalGame; outcome: JournalOutcome; isHardMode: boolean; cargo: string; cargoClassification?: CargoClassification; text: JournalDetailText; side: JournalTripSideText; language: AppLanguage}) {
-  const adr = cargoClassification?.adr;
+/** The route as the heading, with the chips. The accessible trip title stays for readers that name the trip by its game. */
+export function TripHeading({game, isHardMode, title, text, language}: {game: JournalGame; isHardMode: boolean; title: string; text: JournalDetailText; language: AppLanguage}) {
   return <div className="yu-trip-heading">
     <div className="yu-trip-titleline">
-      <h1 data-testid="trip.header.cargo">{cargo}</h1>
-      <CargoBadges value={cargoClassification} language={language} />
+      <h1 data-testid="trip.header.title">{title}</h1>
+      <OutcomeBadge outcome={text.outcomeKind} text={text.outcome} testId="journal-detail-outcome" />
+    </div>
+    <div className="yu-trip-chips">
       <Badge variant={game}>{game.toUpperCase()}</Badge>
       <ModeBadge mode={text.mode} testId="journal-detail-mode" />
       <JobTypeBadge job={text.jobType} language={language} testId="journal-detail-job-type" />
       {text.specialTransport ? <SpecialTransportBadge text={text.specialTransport} testId="journal-detail-special" /> : null}
-      <OutcomeBadge outcome={text.outcomeKind} text={text.outcome} testId="journal-detail-outcome" />
       <CompletenessBadge badge={text.completeness} testId="journal-detail-completeness" />
       {isHardMode ? <HardModeBadge language={language} /> : null}
       {text.membership ? <>
@@ -41,33 +42,133 @@ export function TripHeading({game, isHardMode, cargo, cargoClassification, text,
         <InfoHint testId="journal-detail-membership-hint" label={t('ui.moreAbout', {v: text.membership}, language)}>{t('j.membershipPendingHint', undefined, language)}</InfoHint>
       </> : null}
     </div>
-    {adr?.state === 'class' ? <p className="yu-trip-cargo-note" data-testid="trip.header.cargo-adr">{cargoAdrClassName(adr.class, language)}</p> : null}
-    {!cargoClassification ? <p className="yu-trip-cargo-note" data-testid="trip.header.cargo-unknown">{t('cargo.unknown', undefined, language)}</p> : null}
-    <p className="yu-trip-route" data-testid="trip.header.route">{side.route}</p>
     <p className="sr-only" data-testid="journal-detail-title">{text.title}</p>
   </div>;
 }
 
-function Kpi({label, value, notes, testId}: {label: string; value: string; notes: readonly (string | null)[]; testId: string}) {
-  return <div className="yu-trip-kpi" data-testid={testId}><span>{label}</span><strong>{value}</strong>{notes.map(note => note ? <small key={note}>{note}</small> : null)}</div>;
-}
+const verdictTone = (result: QualificationResult | null): TripHistoryItem['tone'] => {
+  const assessment = result?.assessment;
+  return assessment?.availability !== 'retained' ? 'neutral' : assessment.outcome === 'pass' ? 'ok' : assessment.outcome === 'fail' ? 'error' : 'neutral';
+};
 /**
- * The totals row: what the odometer observed, what the job planned and what the game reported are separate labels. A
- * delivered trip shows the game's distance as the hero and the odometer distance as a note (ET-112e).
+ * The site's decision on the trip, as on the Dashboard: the verdict, the requirements it failed and when it was made. The
+ * rules, the company decision and the credit stay one click away; a decision never reads as company acceptance.
  */
-export function TripKpis({tiles, outcome, language}: {tiles: Tiles; outcome: JournalOutcome; language: AppLanguage}) {
-  const text = (key: Parameters<typeof t>[0], values?: Record<string, string | number>) => t(key, values, language);
-  return <section className="yu-trip-kpis" data-testid="trip.tiles" aria-label={text('tr.kpis')}>
-    <Kpi testId="trip.tile.distance" label={tiles.distanceTile.label} value={tiles.distanceTile.value} notes={tiles.distanceTile.notes} />
-    <Kpi testId="trip.tile.money" label={text(outcome === 'cancelled' ? 'tr.penalty' : 'tr.revenue')} value={tiles.money.value} notes={[tiles.money.note, text('tr.expected', {v: tiles.expected})]} />
-    <Kpi testId="trip.tile.time" label={text('tr.recordedTime')} value={tiles.recorded.value} notes={[tiles.recorded.note, tiles.gameTime]} />
-    <Kpi testId="trip.tile.fuel" label={tiles.fuel.label} value={tiles.fuel.value} notes={[tiles.fuel.note, tiles.fuel.basis, tiles.fuelPartial]} />
+export function TripQualificationBanner({row, language, timeZone}: {row: JournalQualificationDetailRow; language: AppLanguage; timeZone?: string}) {
+  const decoration = row.qualification;
+  if (!decoration) return null;
+  // The verdict is the current assessment; the latest metadata only carries the company decision and the credit.
+  const result = decoration.current, assessment = result?.assessment ?? null, tone = verdictTone(result);
+  const failed = assessment?.availability === 'retained' && assessment.limits
+    ? qualificationRuleRows(assessment.limits, assessment.rules, assessment.trailerDisplay, language).filter(rule => rule.result === 'fail').map(rule => rule.label) : [];
+  const Icon = tone === 'ok' ? Check : tone === 'error' ? X : CircleHelp;
+  return <section className="yu-trip-verdict-banner" data-tone={tone} data-testid="trip.qualification" aria-label={t('tr.site', undefined, language)}>
+    <span className="yu-trip-verdict-icon"><Icon aria-hidden="true" /></span>
+    <div className="yu-trip-verdict-body">
+      <strong data-testid="trip.qualification.verdict">{qualificationResultLabel(result, language)}</strong>
+      {failed.length ? <p data-testid="trip.qualification.failed">{t('tr.qualFailed', {v: failed.join(', ')}, language)}</p> : null}
+      {assessment ? <p className="yu-trip-note"><time dateTime={assessment.decidedAt}>{localTime(Date.parse(assessment.decidedAt), timeZone)}</time></p> : null}
+      <details className="yu-trip-verdict-rules" data-testid="trip.qualification.rules">
+        <summary><ChevronRight aria-hidden="true" />{t('tr.qualRules', undefined, language)}</summary>
+        <JournalQualificationResult row={row} language={language} />
+      </details>
+    </div>
   </section>;
 }
 
-function SideRows({rows, testId}: {rows: JournalTripSideText['money']['rows']; testId: string}) {
-  return <dl>{rows.map(row => <div className="yu-trip-row" key={row.id}><dt>{row.label}</dt><dd data-testid={`${testId}.${row.id}`}>{row.value}</dd></div>)}</dl>;
+const KPI_ICONS: Record<TripKpiId, typeof Route> = {distance: Route, money: Banknote, mass: Weight, damage: ShieldCheck};
+
+/** The route card: where the job started and ended, the leg between them and the four totals without explanations. */
+export function TripRoute({page, language}: {page: TripPageValues; language: AppLanguage}) {
+  return <section className="yu-trip-card yu-trip-route-card" data-testid="trip.route" aria-label={t('tr.kpis', undefined, language)}>
+    <div className="yu-trip-route">
+      <div className="yu-trip-place" data-testid="trip.route.from"><strong>{page.from.city}</strong><span>{page.from.company}</span><small>{page.from.time}</small></div>
+      <div className="yu-trip-leg">
+        <span data-testid="trip.route.leg">{page.leg}</span>
+        <span className="yu-trip-leg-line" aria-hidden="true"><i /><Truck /><i /></span>
+        <small data-testid="trip.route.status">{page.status}</small>
+      </div>
+      <div className="yu-trip-place" data-testid="trip.route.to"><strong>{page.to.city}</strong><span>{page.to.company}</span><small>{page.to.time}</small></div>
+    </div>
+    <div className="yu-trip-kpis" data-testid="trip.tiles">
+      {page.kpis.map(kpi => {
+        const Icon = KPI_ICONS[kpi.id];
+        return <div key={kpi.id} className="yu-trip-kpi" data-kpi={kpi.id} data-testid={`trip.tile.${kpi.id}`}>
+          <span className="yu-trip-kpi-icon"><Icon aria-hidden="true" /></span>
+          <div><span>{kpi.label}</span><strong data-tone={kpi.tone ?? undefined}>{kpi.value}</strong>{kpi.partial ? <small>{kpi.partial}</small> : null}</div>
+        </div>;
+      })}
+    </div>
+  </section>;
 }
+
+function Rows({rows, testId}: {rows: readonly JournalSideRow[]; testId: string}) {
+  return <>{rows.map(row => <div className="yu-trip-row" key={row.id}><dt>{row.label}</dt><dd data-testid={`${testId}.${row.id}`}>{row.value}</dd></div>)}</>;
+}
+function InfoCard({title, testId, children}: {title: string; testId: string; children: React.ReactNode}) {
+  return <section className="yu-trip-card yu-trip-info" data-testid={testId} aria-label={title}><h2>{title}</h2>{children}</section>;
+}
+
+/** The cargo with its characteristics and the full ADR class name, then the trailers and the truck. */
+export function TripCargo({page, classification, language}: {page: TripPageValues; classification?: CargoClassification; language: AppLanguage}) {
+  const adr = classification?.adr;
+  const badges = classification && hasCargoBadges(classification) ? <CargoBadges value={classification} language={language} /> : null;
+  return <InfoCard title={t('tr.cargoCard', undefined, language)} testId="trip.cargo">
+    <dl>
+      <div className="yu-trip-row"><dt>{t('tr.cargo', undefined, language)}</dt><dd data-testid="trip.cargo.name">{page.cargo.name}</dd></div>
+      <div className="yu-trip-row"><dt>{t('tr.properties', undefined, language)}</dt><dd data-testid="trip.cargo.properties">
+        {badges ?? t(classification ? 'tr.noProps' : 'tr.unknownProps', undefined, language)}
+        {adr?.state === 'class' ? <span className="yu-trip-cargo-adr" data-testid="trip.cargo.adr">{cargoAdrClassName(adr.class, language)}</span> : null}
+      </dd></div>
+      <Rows rows={page.cargo.rows} testId="trip.vehicle" />
+    </dl>
+  </InfoCard>;
+}
+
+/** How the trip was played and recorded, and the site's upload state when the trip has one. */
+export function TripConditions({page, site, language}: {page: TripPageValues; site: JournalSyncRow | null; language: AppLanguage}) {
+  return <InfoCard title={t('tr.conditions', undefined, language)} testId="trip.conditions">
+    <dl>
+      <Rows rows={page.conditions} testId="trip.conditions" />
+      {site ? <div className="yu-trip-row"><dt>{t('tr.site', undefined, language)}</dt><dd><JournalSyncBadge row={site} language={language} testId="trip.site.state" /></dd></div> : null}
+    </dl>
+  </InfoCard>;
+}
+
+/** Expected income, every charge category, the fuel used and the refuels. `charges` lists each charge when it opens. */
+export function TripMoney({page, language, charges}: {page: TripPageValues; language: AppLanguage; charges?: (open: boolean) => React.ReactNode}) {
+  const [open, setOpen] = React.useState(false);
+  return <InfoCard title={t('tr.moneyFuel', undefined, language)} testId="trip.money">
+    <dl><Rows rows={page.money.rows} testId="trip.money" /></dl>
+    {charges && page.money.charges !== 0 ? <details className="yu-trip-charges" data-testid="trip.charges" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary data-testid="trip.charges.toggle"><ChevronRight aria-hidden="true" />{t('tr.charges', undefined, language)}</summary>
+      {charges(open)}
+    </details> : null}
+    {page.money.notes.map(note => <p className="yu-trip-note" key={note}>{note}</p>)}
+  </InfoCard>;
+}
+
+/** The key moments of the trip, oldest first, and the site's decision when there is one. */
+export function TripHistory({items, site, language, timeZone}: {items: readonly TripHistoryItem[]; site: JournalQualificationDetailRow | null; language: AppLanguage; timeZone?: string}) {
+  const result = site?.qualification?.current ?? null;
+  const decided: TripHistoryItem | null = result?.assessment ? {id: 'site', tone: verdictTone(result),
+    text: t('tr.hSite', {v: qualificationResultLabel(result, language)}, language), time: localTime(Date.parse(result.assessment.decidedAt), timeZone)} : null;
+  return <InfoCard title={t('tr.history', undefined, language)} testId="trip.history">
+    <ol className="yu-trip-history">{[...items, ...(decided ? [decided] : [])].map(item => <li key={item.id} data-tone={item.tone} data-testid={`trip.history.${item.id}`}>
+      <span>{item.text}</span>{item.time ? <small>{item.time}</small> : null}
+    </li>)}</ol>
+  </InfoCard>;
+}
+
+/** Technical details, closed by default. `children` renders only while open, so the charts and tables read nothing before. */
+export function TripTechnical({language, always, children}: {language: AppLanguage; always: React.ReactNode; children: (open: boolean) => React.ReactNode}) {
+  const [open, setOpen] = React.useState(false);
+  return <details className="yu-trip-technical" data-testid="trip.technical" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary data-testid="trip.technical.toggle"><span><ChevronRight aria-hidden="true" />{t('tr.technical', undefined, language)}</span><small>{t('tr.technicalNote', undefined, language)}</small></summary>
+    <div className="yu-trip-technical-body">{children(open)}{always}</div>
+  </details>;
+}
+
 function SideCard({title, testId, badge, children}: {title: string; testId: string; badge?: React.ReactNode; children: React.ReactNode}) {
   return <section className="yu-trip-card" data-testid={testId} aria-label={title}>
     <div className="yu-trip-card-head"><h2>{title}</h2>{badge}</div>
@@ -80,31 +181,11 @@ function SideCard({title, testId, badge, children}: {title: string; testId: stri
  */
 export function TripSite({row, language, options}: {row: JournalSyncRow; language: AppLanguage; options?: JournalTextOptions}) {
   const saved = journalSiteSaved(row, {...options, language});
-  return <SideCard title={t('tr.site', undefined, language)} testId="trip.site" badge={<JournalSyncBadge row={row} language={language} testId="trip.site.state" />}>
+  return <SideCard title={t('tr.site', undefined, language)} testId="trip.site" badge={<JournalSyncBadge row={row} language={language} testId="trip.site.badge" />}>
     {saved ? <p data-testid="trip.site.saved">{saved}</p> : null}
     <p className="yu-trip-note" data-testid="trip.site.note">{t('j.syncNote', undefined, language)}</p>
     <p className="yu-trip-note" data-testid="trip.site.hint">{journalSyncView(row, language).hint}</p>
   </SideCard>;
-}
-/** The side column of the trip detail. */
-export function TripSide({detail, side, site, language, options}: {detail: JournalTripDetail; side: JournalTripSideText; site: JournalSyncRow | null; language: AppLanguage; options?: JournalTextOptions}) {
-  return <div className="yu-trip-side">
-    {site&&detail.qualification?<JournalQualificationResult row={detail.qualification.row} language={language}/>:null}
-    <div data-testid="trip.hardMode"><HardModeTrip qualified={detail.trip.isHardMode} details={detail.trip.hardModeDetails} delivered={detail.trip.outcome === 'delivered'} language={language} /></div>
-    <SideCard title={t('tr.money', undefined, language)} testId="trip.money">
-      {side.money.rows.length ? <SideRows rows={side.money.rows} testId="trip.money" /> : null}
-      {side.money.notes.map(note => <p className="yu-trip-note" key={note}>{note}</p>)}
-    </SideCard>
-    {side.refuels ? <SideCard title={t('energy.added', undefined, language)} testId="trip.refuels">
-      <SideRows rows={side.refuels.rows} testId="trip.refuels" />
-      {side.refuels.notes.map(note => <p className="yu-trip-note" key={note}>{note}</p>)}
-    </SideCard> : null}
-    <SideCard title={t('tr.truck', undefined, language)} testId="trip.vehicle">
-      <SideRows rows={side.vehicle.rows} testId="trip.vehicle" />
-      {side.vehicle.notes.map(note => <p className="yu-trip-note" key={note}>{note}</p>)}
-    </SideCard>
-    {site ? <TripSite row={site} language={language} {...(options ? {options} : {})} /> : null}
-  </div>;
 }
 
 /** Timeline rows. Each keeps the event table's five cells in order, so the eventSeq and the attribution stay on the row. */

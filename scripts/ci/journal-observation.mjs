@@ -217,8 +217,13 @@ const table = {
 };
 /** Every row of the current Timeline page, in order: its stable key and whether it is an event, a gap or a refuel. */
 const timelineItems = dashboard => dashboard.getByTestId('journal-timeline').locator('[data-item-key]').evaluateAll(nodes => nodes.map(node => ({key: node.dataset.itemKey, kind: node.dataset.testid})));
+/** The trip page keeps its tabs under Technical details, closed on every newly opened trip; their tabs mount only while it is open. */
+async function openTechnical(dashboard) {
+  if (!await dashboard.getByTestId('trip.technical').evaluate(node => node.open)) await clickTestId(dashboard, 'trip.technical.toggle');
+}
 async function openTable(dashboard, kind, count) {
   // ET-077: each table is under its tab of the trip page, and an inactive tab holds no page.
+  await openTechnical(dashboard);
   await clickTestId(dashboard, table[kind].tab);
   if (kind === 'samples') {
     // The sample table renders only while its section under the chart is open; a trip without samples has no section.
@@ -314,6 +319,11 @@ export async function runJournalSeeded({dashboard, record}) {
   assert.equal(await dashboard.getByTestId('journal-detail-mode').evaluate(node => (node.closest('.yu-badge-label') ?? node).textContent), 'TruckersMP · ambiguous evidence');
   record.pagingSummary = {toll: paging.fields['money-toll'] ?? null, samples: paging.fields['samples-sampleCount'] ?? null};
   assert.deepEqual(record.pagingSummary, {toll: '104 EUR (SDK-documented), 104 amounts', samples: '3600'});
+  // The money card lists each charge from the trip's events only when it opens: 104 tolls over two event pages.
+  await clickTestId(dashboard, 'trip.charges.toggle');
+  await dashboard.getByTestId('trip.charges.list').waitFor({state: 'visible', timeout: 10000});
+  record.pagingCharges = {rows: await dashboard.getByTestId('trip.charge').count(), missing: await dashboard.getByTestId('trip.charges.missing').count(), cut: await dashboard.getByTestId('trip.charges.cut').count()};
+  assert.deepEqual(record.pagingCharges, {rows: 104, missing: 0, cut: 0});
   const timeline = await openTable(dashboard, 'timeline', 100);
   const firstItems = await timelineItems(dashboard);
   const timeline2 = await nextTable(dashboard, 'timeline', 2, 5);

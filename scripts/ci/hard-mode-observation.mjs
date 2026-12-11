@@ -323,6 +323,9 @@ export async function runHardModeSmoke({application, dashboard, overlay, source,
   await dashboard.getByTestId('journal-row').first().waitFor({state: 'visible'});
   assert.equal(await dashboard.getByTestId('hard-mode-badge').count(), 1); record.badge = true;
   await openDetail(dashboard, record.qualified);
+  // The first screen names the result; the Hard Mode checks are under Technical details.
+  assert.match(await dashboard.getByTestId('trip.conditions.hardMode').innerText(), /Qualifies/);
+  await dashboard.getByTestId('trip.technical.toggle').click({timeout: 5000});
   assert.match(await dashboard.getByTestId('trip-hard-mode').innerText(), /This trip qualifies/);
   await dashboard.evaluate(() => globalThis.desktop.setLanguage('ru'));
   await until(() => dashboard.getByTestId('trip-hard-mode').innerText(), text => text.includes('Рейс засчитывается как Hard Mode'), 'HARD_MODE_RUSSIAN_TRIP_AUDIT', 5000);
