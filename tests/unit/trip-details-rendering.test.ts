@@ -73,7 +73,7 @@ describe('compact trip page (ET-077)', () => {
 
   it.each([['en', 'Heavy', 'Fragile', 'Valuable', 'Corrosive substances', 'Cargo characteristics: unknown'],
     ['ru', 'Тяжёлый', 'Хрупкий', 'Ценный', 'Едкие вещества', 'Характеристики: неизвестно']] as const)(
-    'shows full cargo badges and an ADR caption on the trip heading in %s', (language, heavy, fragile, valuable, caption, unknown) => {
+    'shows full cargo badges with a named ADR class on the trip heading in %s', (language, heavy, fragile, valuable, adr, unknown) => {
       const heading = (cargoClassification?: CargoClassification) => renderToStaticMarkup(React.createElement(TripHeading, {
         game: 'ets2', outcome: 'delivered', isHardMode: false, cargo: 'Synthetic Cargo', cargoClassification,
         text: journalDetailText(DELIVERED, {language}), side: journalTripSideText(DELIVERED, {language}), language,
@@ -84,11 +84,9 @@ describe('compact trip page (ET-077)', () => {
       const titleline = html.match(/class="yu-trip-titleline"><h1[^>]*>Synthetic Cargo<\/h1>(.*?)<\/div>/)?.[1] ?? '';
       expect(titleline).toContain('data-layout="full"');
       expect([...titleline.matchAll(/data-cargo-classification="([^"]+)"/g)].map(match => match[1])).toEqual(['adr', 'heavy', 'fragile', 'valuable']);
-      for (const [label, icon] of [['ADR 8', 'diamond'], [heavy, 'weight'], [fragile, 'wine'], [valuable, 'gem']]) {
+      for (const [label, icon] of [[adr, 'flask-conical'], [heavy, 'weight'], [fragile, 'wine'], [valuable, 'gem']]) {
         expect(titleline).toMatch(new RegExp(`lucide-${icon}.*?</svg><span>${label}</span>`));
       }
-      expect(titleline).not.toContain(caption);
-      expect(html).toContain(`data-testid="trip.header.cargo-adr">${caption}</p>`);
       expect(html).not.toContain('cargo-unknown');
       const ordinary = heading({...value, fragility: 0.2, fragile: false, valuable: false, adr: {state: 'none'}, groups: ['machinery']});
       expect(ordinary).not.toMatch(/cargo-badges|cargo-adr|cargo-unknown/);

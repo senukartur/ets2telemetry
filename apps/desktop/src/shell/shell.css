@@ -167,9 +167,10 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-journal-table .yu-journal-num { text-align: right; }
 .yu-journal-table [data-testid="journal-row-started"], .yu-journal-table [data-testid="journal-row-expected"] { color: var(--yu-text-secondary); }
 .yu-journal-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.yu-journal-table .yu-cargo-badges { flex: none; flex-wrap: nowrap; }
-/* The cargo name opens the trip and is the only part of the cell that gives way: it ends in an ellipsis and never wraps. */
+.yu-journal-table .yu-cargo-badges { flex-wrap: nowrap; }
+/* The cargo name opens the trip and ends in an ellipsis when its column runs out of room. */
 .yu-journal-open { min-width: 0; padding: 0; border: 0; background: transparent; color: var(--yu-text-strong); font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+.yu-journal-open:has(+ .yu-cargo-badges [data-cargo-classification="adr"]) { flex-shrink: 8; min-width: 6ch; }
 .yu-journal-open > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yu-journal-open:hover { text-decoration: underline; }
 .yu-journal-open:focus-visible { outline: 2px solid var(--yu-accent-text); outline-offset: -2px; }
@@ -216,8 +217,11 @@ h1[tabindex="-1"]:focus { outline: none; }
   .yu-journal-short { display: inline; }
 }
 .yu-cargo-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.yu-journal-table:has([data-cargo-classification="adr"]) { min-width: 1160px; }
+.yu-journal-table:has([data-cargo-classification="adr"]) .yu-journal-col-route { width: 16%; }
 .yu-cargo-badges[data-layout="compact"] [data-slot="badge"] { width: var(--yu-control-h-xs); padding: 0; }
-.yu-cargo-badges[data-layout="compact"] [data-cargo-classification="adr"] { width: auto; padding: 0 5px; gap: 3px; }
+.yu-cargo-badges[data-layout="compact"] [data-cargo-classification="adr"] { flex-shrink: 1; min-width: 0; width: auto; padding: 0 5px; gap: 3px; }
+.yu-cargo-badges [data-cargo-classification="adr"] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Table-specific 18 px size: overrides the base 22 px .yu-info-hint sizing through descendant specificity. */
 .yu-journal-table button.yu-info-hint { position: relative; width: 18px; height: 18px; min-width: 18px; min-height: 18px; max-width: 18px; max-height: 18px; }
 /* The pointer target stays 32 px high inside the cell's 7 px padding, so the row keeps its height and does not reach the next row. */

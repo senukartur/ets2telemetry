@@ -121,22 +121,21 @@ describe('TripTable (ET-076)', () => {
     expect(render([special], 'en')).not.toContain('data-cargo-classification="heavy"');
   });
 
-  it.each([['en', 'ADR 8: Corrosive substances', 'Heavy', 'Fragile', 'Valuable'],
-    ['ru', 'ADR 8: Едкие вещества', 'Тяжёлый', 'Хрупкий', 'Ценный']] as const)(
+  it.each([['en', 'Flammable liquids', 'Heavy', 'Fragile', 'Valuable'],
+    ['ru', 'Легковоспламеняющиеся жидкости', 'Тяжёлый', 'Хрупкий', 'Ценный']] as const)(
     'places accessible compact cargo badges beside the cargo name in %s', (language, adr, heavy, fragile, valuable) => {
       const cargoClassification: CargoClassification = {version: 1, fragility: 0.8, fragile: true, valuable: true,
-        adr: {state: 'class', class: 8}, overweight: true, oversize: null, groups: ['machinery']};
+        adr: {state: 'class', class: 3}, overweight: true, oversize: null, groups: ['machinery']};
       const item = {...ITEM, cargoClassification, job: {...ITEM.job, cargo: {available: true as const, value: 'Steel'}}};
       const html = render([item], language);
       const cargo = html.match(/data-testid="journal-row-cargo">Steel<\/span><\/button>(.*?)<\/div>/)?.[1] ?? '';
       expect(cargo).toContain('data-layout="compact"');
       expect([...cargo.matchAll(/data-cargo-classification="([^"]+)"/g)].map(match => match[1])).toEqual(['adr', 'heavy', 'fragile', 'valuable']);
-      for (const [label, icon, variant] of [[adr, 'diamond', 'warn'], [heavy, 'weight', 'neutral'],
-        [fragile, 'wine', 'neutral'], [valuable, 'gem', 'neutral']]) {
-        expect(cargo).toMatch(new RegExp(`data-variant="${variant}"[^>]*role="img" aria-label="${label}" title="${label}"[^>]*><svg[^>]*lucide-${icon}`));
+      expect(cargo).toMatch(new RegExp(`data-variant="warn"[^>]*role="img" aria-label="ADR: ${adr}" title="ADR: ${adr}"[^>]*><svg[^>]*lucide-flame.*?</svg><span>${adr}</span>`));
+      for (const [label, icon] of [[heavy, 'weight'], [fragile, 'wine'], [valuable, 'gem']]) {
+        expect(cargo).toMatch(new RegExp(`data-variant="neutral"[^>]*role="img" aria-label="${label}" title="${label}"[^>]*><svg[^>]*lucide-${icon}`));
         expect(cargo).not.toContain(`<span>${label}</span>`);
       }
-      expect(cargo).toContain('</svg><span>8</span>');
       expect(render([ITEM], language)).not.toContain('cargo-badges');
       expect(render([ITEM], language)).not.toContain('cargo-unknown');
     });
