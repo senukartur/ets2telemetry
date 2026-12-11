@@ -14,7 +14,7 @@ import {t} from './i18n';
 import {InfoHint} from './info-hint';
 import {journalSiteSaved, localTime, type JournalCompletenessText, type JournalDetailText, type JournalSection, type JournalSideRow, type JournalTextOptions, type JournalTimelineItem} from './journal-view';
 import type {TripHistoryItem, TripKpiId, TripPageValues} from './screens/journal-tiles';
-import {cargoAdrClassName, CargoBadges, hasCargoBadges, CompletenessBadge, JobTypeBadge, ModeBadge, OutcomeBadge, ProfileBadge, SpecialTransportBadge} from './trip-badges';
+import {CargoBadges, hasCargoBadges, CompletenessBadge, JobTypeBadge, ModeBadge, OutcomeBadge, ProfileBadge, SpecialTransportBadge} from './trip-badges';
 
 /**
  * The trip page (ET-077; redesigned after the Dashboard's trip page). These components only present text that
@@ -111,14 +111,12 @@ function InfoCard({title, testId, children}: {title: string; testId: string; chi
 
 /** The cargo with its characteristics and the full ADR class name, then the trailers and the truck. */
 export function TripCargo({page, classification, language}: {page: TripPageValues; classification?: CargoClassification; language: AppLanguage}) {
-  const adr = classification?.adr;
   const badges = classification && hasCargoBadges(classification) ? <CargoBadges value={classification} language={language} /> : null;
   return <InfoCard title={t('tr.cargoCard', undefined, language)} testId="trip.cargo">
     <dl>
       <div className="yu-trip-row"><dt>{t('tr.cargo', undefined, language)}</dt><dd data-testid="trip.cargo.name">{page.cargo.name}</dd></div>
       <div className="yu-trip-row"><dt>{t('tr.properties', undefined, language)}</dt><dd data-testid="trip.cargo.properties">
         {badges ?? t(classification ? 'tr.noProps' : 'tr.unknownProps', undefined, language)}
-        {adr?.state === 'class' ? <span className="yu-trip-cargo-adr" data-testid="trip.cargo.adr">{cargoAdrClassName(adr.class, language)}</span> : null}
       </dd></div>
       <Rows rows={page.cargo.rows} testId="trip.vehicle" />
     </dl>

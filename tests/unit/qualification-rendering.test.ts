@@ -2,9 +2,9 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {readFileSync} from 'node:fs';
 import {describe,expect,it} from 'vitest';
-import {initialQualificationState,isQualificationState,type QualificationSnapshot,type QualificationPreview} from '../../packages/contracts/src/qualification';
+import {initialQualificationState,isQualificationState,type QualificationSnapshot,type QualificationPreview,type QualificationWire} from '../../packages/contracts/src/qualification';
 import {validateJournalTripDetail} from '../../packages/contracts/src/journal';
-import {QualificationScreenView} from '../../apps/desktop/src/qualification/screen';
+import {QualificationRules,QualificationScreenView} from '../../apps/desktop/src/qualification/screen';
 import {JournalQualificationResult} from '../../apps/desktop/src/qualification/journal-result';
 import {qualificationKilometres,qualificationRuleRows} from '../../apps/desktop/src/qualification/view';
 import {SidebarNav} from '../../apps/desktop/src/shell/sidebar-nav';
@@ -43,6 +43,19 @@ describe('qualification presentation (REG-009/014/016)',()=>{
     expect(qualificationRuleRows(snapshot.assignment!.limits,null,[],language)[1].limit).toBe(language==='ru'?'100–500 км':'100–500 km');
     const terminal=structuredClone(state);Object.assign(terminal.snapshot.progress!,{terminal:true,nextLevel:null,remainingTrips:null,remainingDistanceM:null});
     expect(renderToStaticMarkup(React.createElement(QualificationScreenView,{state:terminal,language,onGame:()=>undefined,onRefresh:()=>undefined}))).not.toContain('<progress ');
+  });
+  it.each([
+    {language: 'en', required: 'Required', observed: 'Observed', classes: 'Explosives, Gases, Flammable liquids, Flammable solids, Toxic substances, Corrosive substances', cargo: 'Flammable liquids'},
+    {language: 'ru', required: 'Требуется', observed: 'Наблюдаемое', classes: 'Взрывчатые вещества, Газы, Легковоспламеняющиеся жидкости, Легковоспламеняющиеся твёрдые вещества, Токсичные вещества, Едкие вещества', cargo: 'Легковоспламеняющиеся жидкости'},
+  ] as const)('names the allowed and observed ADR classes in $language', ({language, required, observed, classes, cargo}) => {
+    const adr: QualificationWire['Limits']['adr'] = {mode: 'selected', classes: ['1', '2', '3', '4', '6', '8']};
+    const rule: QualificationWire['Rule'] = {rule: 'adr', mode: adr.mode, allowedClasses: adr.classes,
+      observed: '3', result: 'pass', reasons: ['within_limits']};
+    const html = renderToStaticMarkup(React.createElement(QualificationRules, {
+      limits: {...snapshot.assignment!.limits, adr}, rules: [rule], display: [], language,
+    }));
+    expect(html).toContain(required + ': </span>' + classes + '<p>');
+    expect(html).toContain(observed + ': </span>' + cargo + '</p>');
   });
   it.each([
     {language: 'en', totals: '4,684 / 20,001', remaining: 'Remaining: 15,317'},

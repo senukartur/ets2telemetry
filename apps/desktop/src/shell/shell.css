@@ -308,7 +308,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-trip-info h2 { margin: 0 0 2px; font-size: 13px; font-weight: 700; color: var(--yu-text-strong); }
 .yu-trip-info .yu-trip-row dd .yu-cargo-badges { justify-content: flex-end; }
 .yu-trip-info .yu-trip-row dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 6px; }
-.yu-trip-cargo-adr { flex-basis: 100%; text-align: right; font-size: 12px; font-weight: 400; color: var(--yu-warn-fg); }
+.yu-trip-info .yu-cargo-badges [data-cargo-classification="adr"] { height: auto; max-height: none; padding-block: 1px; white-space: normal; }
 .yu-trip-charges { padding-top: 2px; }
 .yu-trip-charges[open] > summary { margin-bottom: 6px; }
 .yu-trip-charge-list { display: grid; gap: 6px; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--yu-border-strong); list-style: none; font-size: 12px; }

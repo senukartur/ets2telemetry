@@ -85,7 +85,7 @@ describe('trip page (ET-077, Dashboard layout)', () => {
 
   it.each([['en', 'Heavy', 'Fragile', 'Valuable', 'Corrosive substances', 'unknown', 'none'],
     ['ru', 'Тяжёлый', 'Хрупкий', 'Ценный', 'Едкие вещества', 'неизвестно', 'нет']] as const)(
-    'shows the cargo badges and the full ADR class name in the cargo card in %s', (language, heavy, fragile, valuable, adrName, unknown, none) => {
+    'shows the full ADR class name inside the cargo card badge in %s', (language, heavy, fragile, valuable, adrName, unknown, none) => {
       const card = (classification?: CargoClassification) => render(React.createElement(TripCargo, {page: page(DELIVERED, language), language, ...(classification ? {classification} : {})}));
       const value: CargoClassification = {version: 1, fragility: 0.8, fragile: true, valuable: true, adr: {state: 'class', class: 8},
         overweight: false, oversize: null, groups: ['machinery', 'oversize']};
@@ -94,7 +94,8 @@ describe('trip page (ET-077, Dashboard layout)', () => {
       expect(html).toContain('data-layout="full"');
       expect([...html.matchAll(/data-cargo-classification="([^"]+)"/g)].map(match => match[1])).toEqual(['adr', 'heavy', 'fragile', 'valuable']);
       for (const label of [heavy, fragile, valuable]) expect(html).toContain(`<span>${label}</span>`);
-      expect(html).toContain(`data-testid="trip.cargo.adr">${adrName}</span>`);
+      expect(html).toMatch(new RegExp(`data-cargo-classification="adr"[^>]*><svg[^>]*lucide-flask-conical[ "][^>]*>.*?</svg><span>${adrName}</span>`));
+      expect(html.match(new RegExp(`>${adrName}<`, 'g'))).toHaveLength(1);
       expect(card({...value, fragility: 0.2, fragile: false, valuable: false, adr: {state: 'none'}, groups: ['machinery']})).toContain(`data-testid="trip.cargo.properties">${none}</dd>`);
       expect(card()).toContain(`data-testid="trip.cargo.properties">${unknown}</dd>`);
       expect(html).toMatch(new RegExp(`<dt>${language === 'en' ? 'Truck' : 'Грузовик'}</dt>`));

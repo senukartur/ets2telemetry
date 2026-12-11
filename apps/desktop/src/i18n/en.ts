@@ -729,7 +729,7 @@ export const EN_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   'j.unknownJobType': 'Job type unknown',
   'cargo.fragile': 'Fragile',
   'cargo.valuable': 'Valuable',
-  'cargo.adr': 'ADR {v}',
+  'cargo.adr': 'ADR: {v}',
   'cargo.heavy': 'Heavy',
   'cargo.unknown': 'Cargo characteristics: unknown',
   'cargo.adrClass.1': 'Explosives',

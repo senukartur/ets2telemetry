@@ -1,33 +1,39 @@
 import React from 'react';
-import {Check, Circle, CircleHelp, Construction, Diamond, Gem, Globe, Package, TriangleAlert, Truck, UserRound, UsersRound, Weight, Wine, X, Zap} from 'lucide-react';
+import {Bomb, Check, Circle, CircleHelp, Construction, Cylinder, Flame, FlameKindling, FlaskConical, Gem, Globe, Package, Skull, TriangleAlert, Truck, UserRound, UsersRound, Weight, Wine, X, Zap, type LucideIcon} from 'lucide-react';
 import type {AdrClass, AppLanguage, CargoClassification, JournalOutcome} from '../../../packages/contracts/src';
 import {Badge} from './components/ui/badge';
-import {t} from './i18n';
+import {cargoAdrClassName, t} from './i18n';
 import type {JournalBadge, JournalJobBadge, JournalJobLine, JournalModeBadge} from './journal-view';
 
-export function cargoAdrClassName(adrClass: AdrClass, language: AppLanguage): string {
-  return t(`cargo.adrClass.${adrClass}`, undefined, language);
-}
+const ADR_ICONS: Record<AdrClass, LucideIcon> = {
+  1: Bomb,
+  2: Cylinder,
+  3: Flame,
+  4: FlameKindling,
+  6: Skull,
+  8: FlaskConical,
+};
 
 const heavyCargo = (value: CargoClassification) => value.overweight || value.oversize || value.groups.includes('oversize');
 /** Whether CargoBadges shows anything for these characteristics. */
 export const hasCargoBadges = (value: CargoClassification) => value.adr.state === 'class' || heavyCargo(value) || value.fragile || value.valuable;
 export function CargoBadges({value, language, compact = false}: {value?: CargoClassification; language: AppLanguage; compact?: boolean}) {
   if (!value) return null;
-  const badges: {id: 'adr' | 'heavy' | 'fragile' | 'valuable'; text: string; Icon: typeof Diamond; adrClass?: AdrClass}[] = [];
+  const badges: {id: 'adr' | 'heavy' | 'fragile' | 'valuable'; text: string; Icon: LucideIcon}[] = [];
   if (value.adr.state === 'class') {
     const adrClass = value.adr.class;
-    badges.push({id: 'adr', text: t('cargo.adr', {v: String(adrClass)}, language), Icon: Diamond, adrClass});
+    badges.push({id: 'adr', text: cargoAdrClassName(adrClass, language), Icon: ADR_ICONS[adrClass]});
   }
   if (heavyCargo(value)) badges.push({id: 'heavy', text: t('cargo.heavy', undefined, language), Icon: Weight});
   if (value.fragile) badges.push({id: 'fragile', text: t('cargo.fragile', undefined, language), Icon: Wine});
   if (value.valuable) badges.push({id: 'valuable', text: t('cargo.valuable', undefined, language), Icon: Gem});
   return badges.length ? <span className="yu-cargo-badges" data-testid="cargo-badges" data-layout={compact ? 'compact' : 'full'}>
-    {badges.map(({id, text, Icon, adrClass}) => {
-      const label = adrClass ? `${text}: ${cargoAdrClassName(adrClass, language)}` : text;
-      return <Badge key={id} variant={id === 'adr' ? 'warn' : 'neutral'} data-cargo-classification={id}
-        {...(compact ? {role: 'img', 'aria-label': label, title: label} : {})}>
-        <Icon aria-hidden="true" />{compact ? adrClass && <span>{adrClass}</span> : <span>{text}</span>}
+    {badges.map(({id, text, Icon}) => {
+      const isAdr = id === 'adr';
+      const label = isAdr ? t('cargo.adr', {v: text}, language) : text;
+      return <Badge key={id} variant={isAdr ? 'warn' : 'neutral'} data-cargo-classification={id}
+        {...(compact || isAdr ? {role: 'img', 'aria-label': label, title: label} : {})}>
+        <Icon aria-hidden="true" />{(!compact || isAdr) && <span>{compact ? 'ADR' : text}</span>}
       </Badge>;
     })}
   </span> : null;

@@ -729,7 +729,7 @@ export const RU_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   'j.unknownJobType': 'Тип заказа неизвестен',
   'cargo.fragile': 'Хрупкий',
   'cargo.valuable': 'Ценный',
-  'cargo.adr': 'ADR {v}',
+  'cargo.adr': 'ADR: {v}',
   'cargo.heavy': 'Тяжёлый',
   'cargo.unknown': 'Характеристики: неизвестно',
   'cargo.adrClass.1': 'Взрывчатые вещества',
