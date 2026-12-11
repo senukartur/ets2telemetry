@@ -131,7 +131,7 @@ describe('TripTable (ET-076)', () => {
       const cargo = html.match(/data-testid="journal-row-cargo">Steel<\/span><\/button>(.*?)<\/div>/)?.[1] ?? '';
       expect(cargo).toContain('data-layout="compact"');
       expect([...cargo.matchAll(/data-cargo-classification="([^"]+)"/g)].map(match => match[1])).toEqual(['adr', 'heavy', 'fragile', 'valuable']);
-      expect(cargo).toMatch(new RegExp(`data-variant="warn"[^>]*role="img" aria-label="ADR: ${adr}" title="ADR: ${adr}"[^>]*><svg[^>]*lucide-flame.*?</svg><span>${adr}</span>`));
+      expect(cargo).toMatch(new RegExp(`data-variant="warn"[^>]*role="img" aria-label="ADR: ${adr}" title="ADR: ${adr}"[^>]*><svg[^>]*lucide-flame.*?</svg><span>ADR</span>`));
       for (const [label, icon] of [[heavy, 'weight'], [fragile, 'wine'], [valuable, 'gem']]) {
         expect(cargo).toMatch(new RegExp(`data-variant="neutral"[^>]*role="img" aria-label="${label}" title="${label}"[^>]*><svg[^>]*lucide-${icon}`));
         expect(cargo).not.toContain(`<span>${label}</span>`);

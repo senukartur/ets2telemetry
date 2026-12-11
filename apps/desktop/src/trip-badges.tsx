@@ -1,9 +1,8 @@
 import React from 'react';
 import {Bomb, Check, Circle, CircleHelp, Construction, Cylinder, Flame, FlameKindling, FlaskConical, Gem, Globe, Package, Skull, TriangleAlert, Truck, UserRound, UsersRound, Weight, Wine, X, Zap, type LucideIcon} from 'lucide-react';
 import type {AdrClass, AppLanguage, CargoClassification, JournalOutcome} from '../../../packages/contracts/src';
-import {cargoAdrClassName} from './cargo-adr';
 import {Badge} from './components/ui/badge';
-import {t} from './i18n';
+import {cargoAdrClassName, t} from './i18n';
 import type {JournalBadge, JournalJobBadge, JournalJobLine, JournalModeBadge} from './journal-view';
 
 const ADR_ICONS: Record<AdrClass, LucideIcon> = {
@@ -31,7 +30,7 @@ export function CargoBadges({value, language, compact = false}: {value?: CargoCl
       const label = isAdr ? t('cargo.adr', {v: text}, language) : text;
       return <Badge key={id} variant={isAdr ? 'warn' : 'neutral'} data-cargo-classification={id}
         {...(compact || isAdr ? {role: 'img', 'aria-label': label, title: label} : {})}>
-        <Icon aria-hidden="true" />{(!compact || isAdr) && <span>{text}</span>}
+        <Icon aria-hidden="true" />{(!compact || isAdr) && <span>{compact ? 'ADR' : text}</span>}
       </Badge>;
     })}
   </span> : null;

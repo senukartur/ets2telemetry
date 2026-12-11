@@ -72,7 +72,7 @@ Mode detection checks one known TruckersMP module inside the game process when t
 
 Each trip row and detail header also shows the trip's job type: **Cargo market**, **Freight market**, **Quick job**, or **World of Trucks** (external contracts and the external market), with a **Special transport** badge for special transport jobs. This includes trips recorded by earlier versions.
 
-The Journal and trip details show the ADR class name and its icon next to the cargo name. The Journal uses icons for **Heavy**, **Fragile** and **Valuable**, and trip details also label them. The application reads these characteristics from the installed base game and official DLC. Details show **Cargo characteristics: unknown** for trips without captured classification.
+The Journal shows an **ADR** badge with the class icon next to the cargo name. Hover over the badge to see the class name. In trip details, the badge shows the full class name. The Journal uses icons for **Heavy**, **Fragile** and **Valuable**, and trip details also label them. The application reads these characteristics from the installed base game and official DLC. Details show **Cargo characteristics: unknown** for trips without captured classification.
 
 ### My qualification
 

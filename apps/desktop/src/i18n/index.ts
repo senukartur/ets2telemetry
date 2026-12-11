@@ -1,3 +1,4 @@
+import type {AdrClass} from '../../../../packages/contracts/src';
 import type {AppLanguage, I18nKey, TranslationDictionary} from './types';
 import {EN_DICTIONARY} from './en';
 import {RU_DICTIONARY} from './ru';
@@ -36,6 +37,10 @@ export function t(key: I18nKey, vars?: Record<string, string | number>, language
   const template = dict[key] ?? EN_DICTIONARY[key];
   if (template === undefined) return `⟦${key}⟧`;
   return interpolate(template, vars);
+}
+
+export function cargoAdrClassName(adrClass: AdrClass | `${AdrClass}`, language: AppLanguage): string {
+  return t(`cargo.adrClass.${adrClass}`, undefined, language);
 }
 
 const UNIT_MAP: Readonly<Record<string, I18nKey>> = Object.freeze({
