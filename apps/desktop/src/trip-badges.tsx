@@ -14,6 +14,9 @@ const ADR_ICONS: Record<AdrClass, LucideIcon> = {
   8: FlaskConical,
 };
 
+const heavyCargo = (value: CargoClassification) => value.overweight || value.oversize || value.groups.includes('oversize');
+/** Whether CargoBadges shows anything for these characteristics. */
+export const hasCargoBadges = (value: CargoClassification) => value.adr.state === 'class' || heavyCargo(value) || value.fragile || value.valuable;
 export function CargoBadges({value, language, compact = false}: {value?: CargoClassification; language: AppLanguage; compact?: boolean}) {
   if (!value) return null;
   const badges: {id: 'adr' | 'heavy' | 'fragile' | 'valuable'; text: string; Icon: LucideIcon}[] = [];
@@ -21,7 +24,7 @@ export function CargoBadges({value, language, compact = false}: {value?: CargoCl
     const adrClass = value.adr.class;
     badges.push({id: 'adr', text: cargoAdrClassName(adrClass, language), Icon: ADR_ICONS[adrClass]});
   }
-  if (value.overweight || value.oversize || value.groups.includes('oversize')) badges.push({id: 'heavy', text: t('cargo.heavy', undefined, language), Icon: Weight});
+  if (heavyCargo(value)) badges.push({id: 'heavy', text: t('cargo.heavy', undefined, language), Icon: Weight});
   if (value.fragile) badges.push({id: 'fragile', text: t('cargo.fragile', undefined, language), Icon: Wine});
   if (value.valuable) badges.push({id: 'valuable', text: t('cargo.valuable', undefined, language), Icon: Gem});
   return badges.length ? <span className="yu-cargo-badges" data-testid="cargo-badges" data-layout={compact ? 'compact' : 'full'}>
