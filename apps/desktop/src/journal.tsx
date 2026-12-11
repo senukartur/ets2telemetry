@@ -1,6 +1,6 @@
-import {journalCompletenessText, journalPageBound, journalPageSync, journalRangeText, journalSiteFacts, journalSiteRow, journalTimelineItems, journalTotalsText, type JournalEventRow, type JournalSiteFacts} from './journal-view';
+import {journalCompletenessText, journalPageBound, journalPageSync, journalRangeText, journalSiteFacts, journalSiteRow, journalTimelineItems, journalTotalsText, type JournalSiteFacts} from './journal-view';
 import {type DashboardUploadStatus} from '../../../packages/contracts/src/dashboard-upload';
-import {journalTripPageValues} from './screens/journal-tiles';
+import {journalTripPageValues, readTripCharges, type TripChargeList} from './screens/journal-tiles';
 import {HardModeTrip} from './hard-mode/card';
 import {SampleChart} from './screens/sample-chart';
 import {t} from './i18n';
@@ -8,7 +8,7 @@ import {ChevronLeft, ChevronRight, Download, Plus, RefreshCw, Search, X} from 'l
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {
-  AppLanguage, JournalCallResult, JournalCompleteness, JournalDatabase, JournalEvent, JournalGame, JournalGameMode, JournalJobFilter, JournalOutcome, JournalTripDetail, JournalTripPage, JournalTripsQuery, JournalTripTotals, RecordingHealth, UnitProfiles
+  AppLanguage, JournalCallResult, JournalCompleteness, JournalDatabase, JournalGame, JournalGameMode, JournalJobFilter, JournalOutcome, JournalTripDetail, JournalTripPage, JournalTripsQuery, JournalTripTotals, RecordingHealth, UnitProfiles
 } from '../../../packages/contracts/src';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -318,44 +318,31 @@ function DeleteTrip({tripUuid, onDeleted}: {tripUuid: string; onDeleted?: () => 
   </div>;
 }
 
-/** Charge events of the money card's list, and the most events it reads before saying the list was cut. */
-const CHARGE_TYPES: ReadonlySet<string> = new Set(['player.fined', 'player.tollgate.paid', 'player.use.ferry', 'player.use.train']);
-const CHARGE_EVENT_LIMIT = 2_000;
-type Charges = {rows: JournalEventRow[]; read: number; cut: boolean} | {failed: (language: AppLanguage) => string};
+type Charges = TripChargeList | {failed: (language: AppLanguage) => string};
 /**
- * Each fine, toll, ferry and train charge of the trip, read from its events when the list opens. Only events attributed
- * to this trip count, like the money totals; a charge of another recording of the trip is counted as missing.
+ * Each charge of the trip, read from its events when the list opens and again after every detail read (Refresh), so the
+ * list and the totals beside it come from the same moment. A late answer of a closed list is dropped.
  */
-function TripCharges({trip, options, onDatabase, expected}: {trip: Selected; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; expected: number | null}) {
+function TripCharges({trip, detail, options, onDatabase, expected}: {trip: Selected; detail: JournalTripDetail; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; expected: number | null}) {
   const language = options.language ?? 'en';
-  const [charges, setCharges] = useState<Charges>();
+  // Kept with the detail it was read for, so a list read before a Refresh shows as loading, never beside newer totals.
+  const [read, setRead] = useState<{detail: JournalTripDetail; charges: Charges}>();
   useEffect(() => {
     let live = true;
-    const rows: JournalEventRow[] = [];
-    const own = (event: JournalEvent) => event.attribution !== null && (event.attribution.kind === 'trip' || event.attribution.kind === 'trip-before-loaded')
-      && (event.attribution.logicalTripUuid ?? event.attribution.tripUuid) === trip.tripUuid;
-    const step = (cursor: string | undefined, read: number): Promise<void> => window.desktop.listJournalEvents(trip.tripUuid, cursor).then(result => {
-      if (!live) return;
-      if (!result.ok) { setCharges({failed: value => journalErrorText(result, value)}); return; }
-      onDatabase(result.value.database);
-      const page = result.value, text = journalEventText(page, trip, {...options, firstPage: cursor === undefined});
-      page.events.forEach((event, index) => { if (CHARGE_TYPES.has(event.type) && own(event)) rows.push(text.rows[index]); });
-      const total = read + page.events.length;
-      if (page.nextCursor !== null && total < CHARGE_EVENT_LIMIT) return step(page.nextCursor, total);
-      setCharges({rows: [...rows], read: total, cut: page.nextCursor !== null});
-    });
-    step(undefined, 0).catch(() => { if (live) setCharges({failed: value => journalCopy[value].JOURNAL_STRINGS.requestRefused}); });
+    readTripCharges(cursor => window.desktop.listJournalEvents(trip.tripUuid, cursor), trip, expected, options, page => { if (live) onDatabase(page.database); })
+      .then(result => { if (live) setRead({detail, charges: result.ok ? result.value : {failed: value => journalErrorText(result, value)}}); },
+        () => { if (live) setRead({detail, charges: {failed: value => journalCopy[value].JOURNAL_STRINGS.requestRefused}}); });
     return () => { live = false; };
-  }, [trip, options, onDatabase]);
+  }, [trip, detail, options, onDatabase, expected]);
+  const charges = read?.detail === detail ? read.charges : undefined;
   if (!charges) return <p className="yu-trip-note" data-testid="trip.charges.loading">{t('tr.chargesLoading', undefined, language)}</p>;
   if ('failed' in charges) return <p className="yu-trip-note" role="alert" data-testid="trip.charges.error">{charges.failed(language)}</p>;
-  // A cut read cannot say which charges are missing; it says that it was cut instead.
-  const missing = expected === null || charges.cut ? 0 : expected - charges.rows.length;
   return <div data-testid="trip.charges.list">
     {charges.rows.length ? <ul className="yu-trip-charge-list">{charges.rows.map(row => <li key={row.key} data-testid="trip.charge">
       <span><strong>{row.type}</strong><small>{row.time}</small></span><span>{row.detail}</span>
     </li>)}</ul> : <p className="yu-trip-note" data-testid="trip.charges.none">{t('tr.chargesNone', undefined, language)}</p>}
-    {missing > 0 ? <p className="yu-trip-note" data-testid="trip.charges.missing">{t('tr.chargesMore', {n: missing}, language)}</p> : null}
+    {charges.missing > 0 ? <p className="yu-trip-note" data-testid="trip.charges.missing">{t('tr.chargesMore', {n: charges.missing}, language)}</p> : null}
+    {charges.discarded ? <p className="yu-trip-note" data-testid="trip.charges.discarded">{t('tr.chargesDiscarded', undefined, language)}</p> : null}
     {charges.cut ? <p className="yu-trip-note" data-testid="trip.charges.cut">{t('tr.chargesCut', {n: charges.read}, language)}</p> : null}
   </div>;
 }
@@ -407,7 +394,7 @@ function TripDetail({trip, site, options, onDatabase, onBack, onDeleted}: {trip:
       <div className="yu-trip-grid">
         <TripCargo page={page} {...(detail.trip.cargoClassification ? {classification: detail.trip.cargoClassification} : {})} language={language} />
         <TripConditions page={page} site={site} language={language} />
-        <TripMoney page={page} language={language} charges={open => open ? <TripCharges trip={trip} options={options} onDatabase={onDatabase} expected={page.money.charges} /> : null} />
+        <TripMoney page={page} language={language} charges={open => open ? <TripCharges trip={trip} detail={detail} options={options} onDatabase={onDatabase} expected={page.money.charges} /> : null} />
         <TripHistory items={page.history} site={decision} language={language} {...(options.timeZone ? {timeZone: options.timeZone} : {})} />
       </div>
       <TripTechnical language={language} always={<>

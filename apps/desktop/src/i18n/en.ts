@@ -907,6 +907,7 @@ export const EN_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   'tr.chargesNone': 'No charges in the events of this recording.',
   'tr.chargesMore': '{n} more are not in the events of this recording.',
   'tr.chargesCut': 'Only the first {n} events were read.',
+  'tr.chargesDiscarded': 'The list also holds charges on progress discarded after a save load, which the totals above leave out.',
   'tr.qualRules': 'Show rules',
   'tr.qualFailed': 'Not met: {v}',
   'ev.accepted': 'Job accepted',

@@ -1,5 +1,5 @@
-import type {JournalTripDetail} from '../../../../packages/contracts/src';
-import {journalDamageText, journalDetailText, journalDurationText, journalEnergyPowertrain, journalPartialText, journalTripSideText, localTime, outcomeText, type JournalSideRow, type JournalTextOptions} from '../journal-view';
+import type {JournalCallResult, JournalEvent, JournalEventPage, JournalGame, JournalTripDetail} from '../../../../packages/contracts/src';
+import {journalDamageText, journalDetailText, journalDurationText, journalEnergyPowertrain, journalEventText, journalPartialText, journalTripSideText, localTime, type JournalEventRow, type JournalSideRow, type JournalTextOptions} from '../journal-view';
 import {t} from '../i18n';
 
 export type TripKpiId = 'distance' | 'money' | 'mass' | 'damage';
@@ -65,7 +65,7 @@ export function journalTripPageValues(detail: JournalTripDetail, options: Journa
     from: {city: source ?? '—', company: field('job', 'sourceCompany'), time: localTime(trip.startedUtcMs, options.timeZone)},
     to: {city: destination ?? '—', company: field('job', 'destinationCompany'), time: ended ?? t('tr.hOpen', undefined, language)},
     leg: seconds > 0 ? `${distance} · ${journalDurationText(seconds, language)}` : distance,
-    status: outcomeText(trip, language).split(' — ')[0],
+    status: t(`out.${text.outcomeKind}`, undefined, language),
     kpis,
     cargo: {name: cargo, rows: vehicle.length ? vehicle : [{id: 'truck', label: t('tr.truckLabel', undefined, language), value: notRecorded}]},
     conditions: [
@@ -82,4 +82,42 @@ export function journalTripPageValues(detail: JournalTripDetail, options: Journa
     },
     history
   };
+}
+
+/** Charge events of the money card's list, and the most events it reads before saying the list was cut. */
+const CHARGE_TYPES: ReadonlySet<string> = new Set(['player.fined', 'player.tollgate.paid', 'player.use.ferry', 'player.use.train']);
+export const TRIP_CHARGE_EVENT_LIMIT = 2_000;
+/**
+ * `missing`: charges the money totals count that the events did not list; 0 when the totals are unknown or the read was cut.
+ * `discarded`: the totals are a subtotal or unknown, so the list may hold charges they leave out (progress discarded after a
+ * save load).
+ */
+export interface TripChargeList {rows: JournalEventRow[]; read: number; cut: boolean; missing: number; discarded: boolean}
+/**
+ * Each fine, toll, ferry and train charge of the trip, read page by page from its events. Only events attributed to this
+ * trip count, like the money totals; a charge of another recording of the trip is counted as missing. `expected` is
+ * `money.charges` of the page values.
+ */
+export async function readTripCharges(list: (cursor?: string) => Promise<JournalCallResult<JournalEventPage>>, trip: {tripUuid: string; game: JournalGame},
+  expected: number | null, options: JournalTextOptions = {}, onPage: (page: JournalEventPage) => void = () => undefined, limit = TRIP_CHARGE_EVENT_LIMIT
+): Promise<JournalCallResult<TripChargeList>> {
+  const rows: JournalEventRow[] = [];
+  const own = (event: JournalEvent) => event.attribution !== null && (event.attribution.kind === 'trip' || event.attribution.kind === 'trip-before-loaded')
+    && (event.attribution.logicalTripUuid ?? event.attribution.tripUuid) === trip.tripUuid;
+  let cursor: string | undefined, read = 0;
+  for (;;) {
+    const result = await list(cursor);
+    if (!result.ok) return result;
+    const page = result.value;
+    onPage(page);
+    const text = journalEventText(page, trip, {...options, firstPage: cursor === undefined});
+    page.events.forEach((event, index) => { if (CHARGE_TYPES.has(event.type) && own(event)) rows.push(text.rows[index]); });
+    read += page.events.length;
+    if (page.nextCursor === null || read >= limit) {
+      const cut = page.nextCursor !== null;
+      // A cut read cannot say which charges are missing; it says that it was cut instead.
+      return {ok: true, value: {rows, read, cut, missing: expected === null || cut ? 0 : Math.max(0, expected - rows.length), discarded: expected === null}};
+    }
+    cursor = page.nextCursor;
+  }
 }

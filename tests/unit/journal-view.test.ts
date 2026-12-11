@@ -1,6 +1,6 @@
 import {journalCompletenessText, journalPageBound, journalPageSync, journalSiteFacts, journalSiteRow, journalSiteSaved, journalSyncOwnerCurrent, journalTimelineItems, journalTripSideText} from '../../apps/desktop/src/journal-view';
 import {initialDashboardUploadStatus} from '../../packages/contracts/src/dashboard-upload';
-import {journalTripPageValues} from '../../apps/desktop/src/screens/journal-tiles';
+import {journalTripPageValues, readTripCharges} from '../../apps/desktop/src/screens/journal-tiles';
 import {describe, expect, it} from 'vitest';
 import type {
   JournalCallCode, JournalEvent, JournalEventPage, JournalInterval, JournalIntervalPage, JournalSample, JournalSamplePage, JournalStorageCode, JournalTripDetail,
@@ -905,5 +905,74 @@ describe('distance and fuel provenance and the pending profile check (ET-112e; R
     expect(journalTripPageValues(cancelled).kpis[0]).toMatchObject({label: 'Distance', value: '152.0 km', partial: 'partial'});
     expect(journalTripPageValues(cancelled, {language: 'ru'}).kpis[0]).toMatchObject({label: 'Пробег', value: '152.0 км', partial: 'частично'});
     expect(journalTripPageValues(ZERO_DETAIL).kpis[0]).toMatchObject({value: '0.0 mi', partial: null});
+  });
+});
+
+describe('the money card and the route status of the trip page (REG-009, REG-014)', () => {
+  const occurred = (utcMs: number) => ({monotonicNs: NO, gameTime: {minutes: NO, clockId: CLOCK}, utcUnixMs: value(String(utcMs)),
+    simulation: 'running' as const, configurationRevision: '1', boundaryOrder: '1'});
+  const event = (eventSeq: string, record: EventRecord, attribution: JournalEvent['attribution']): JournalEvent =>
+    ({eventSeq, type: record.type, occurred: occurred(BASE_UTC + Number(eventSeq) * 1_000), record, attribution});
+  const own = {kind: 'trip', tripUuid: T.delivered} as const;
+  const eventPage = (events: JournalEvent[], nextCursor: string | null): JournalEventPage => ({database: DATABASE, window: DELIVERED_DETAIL.window, events, nextCursor});
+  // Two pages: an own fine, an own toll before loading, another trip's ferry and a pause; then an own train of another
+  // recording's segment under the same logical trip and an unattributed toll.
+  const PAGES: Record<string, JournalEventPage> = {
+    first: eventPage([event('5', {type: 'player.fined', offence: value('crash'), amount: money('400', 's64', EUR)}, own),
+      event('6', {type: 'player.tollgate.paid', amount: money('35', 's64', EUR)}, {kind: 'trip-before-loaded', tripUuid: T.delivered}),
+      event('7', {type: 'player.use.ferry', amount: money('677', 's64', EUR), sourceId: value('a'), sourceName: value('Port A'), targetId: value('b'), targetName: value('Port B')}, {kind: 'trip', tripUuid: T.cancelled}),
+      event('8', {type: 'simulation.paused'}, {kind: 'free-driving', tripUuid: null})], 'p2'),
+    p2: eventPage([event('9', {type: 'player.use.train', amount: money('90', 's64', EUR), sourceId: value('c'), sourceName: value('Yard C'), targetId: value('d'), targetName: value('Yard D')},
+      {kind: 'trip', tripUuid: T.open, logicalTripUuid: T.delivered}),
+    event('10', {type: 'player.tollgate.paid', amount: money('20', 's64', EUR)}, null)], null)
+  };
+  const reader = (pages = PAGES) => {
+    const cursors: (string | undefined)[] = [];
+    return {cursors, list: (cursor?: string) => { cursors.push(cursor); return Promise.resolve({ok: true as const, value: pages[cursor ?? 'first']}); }};
+  };
+  const trip = {tripUuid: T.delivered, game: 'ets2'} as const;
+
+  it('lists only this trip\'s charges across the event pages, in order', async () => {
+    const {cursors, list} = reader(), seen: JournalEventPage[] = [];
+    const result = await readTripCharges(list, trip, 3, {timeZone: ZONE}, page => seen.push(page));
+    if (!result.ok) throw new Error('Charges unavailable');
+    expect(result.value.rows.map(row => [row.eventSeq, row.type, row.detail])).toEqual([['5', 'Fine', 'crash: 400 EUR (SDK-documented)'], ['6', 'Toll', '35 EUR (SDK-documented)'],
+      ['9', 'Train', 'Yard C → Yard D: 90 EUR (SDK-documented)']]);
+    expect(result.value).toMatchObject({read: 6, cut: false, missing: 0, discarded: false});
+    expect(cursors).toEqual([undefined, 'p2']); expect(seen).toEqual([PAGES.first, PAGES.p2]);
+  });
+  it('counts the charges the totals have and the events do not, and never when the totals are unknown', async () => {
+    expect(await readTripCharges(reader().list, trip, 5)).toMatchObject({ok: true, value: {missing: 2, discarded: false}});
+    expect(await readTripCharges(reader().list, trip, 1)).toMatchObject({ok: true, value: {missing: 0}});
+    expect(await readTripCharges(reader().list, trip, null)).toMatchObject({ok: true, value: {missing: 0, discarded: true}});
+  });
+  it('stops at the event limit and says the list was cut, but not when the last page ends on the limit', async () => {
+    const cut = await readTripCharges(reader().list, trip, 10, {}, undefined, 4);
+    expect(cut).toMatchObject({ok: true, value: {read: 4, cut: true, missing: 0}});
+    if (!cut.ok) throw new Error('Charges unavailable');
+    expect(cut.value.rows).toHaveLength(2);
+    expect(await readTripCharges(reader().list, trip, 3, {}, undefined, 6)).toMatchObject({ok: true, value: {read: 6, cut: false, missing: 0}});
+  });
+  it('returns a refused page as it is', async () => {
+    const list = (cursor?: string) => Promise.resolve(cursor === undefined ? {ok: true as const, value: PAGES.first} : {ok: false as const, code: 'BUSY' as const});
+    expect(await readTripCharges(list, trip, 3)).toEqual({ok: false, code: 'BUSY'});
+  });
+
+  it('counts every summed and unavailable charge, and leaves the count unknown when the totals are not summed', () => {
+    const total = (category: 'fine' | 'toll', count: number) => ({category, sdkType: 's64' as const, currency: EUR, raw: '1', count});
+    const withMoney = (money: JournalTripDetail['money']) => journalTripPageValues({...DELIVERED_DETAIL, money}).money.charges;
+    expect(withMoney({incomplete: false, totals: [total('fine', 2), total('toll', 1)], unavailable: [{category: 'toll', reason: 'not-observed', count: 1}]})).toBe(4);
+    expect(withMoney({incomplete: false, totals: [], unavailable: []})).toBe(0);
+    expect(withMoney({incomplete: true, totals: [], unavailable: [], retainedSubtotal: {totals: [total('fine', 1)], unavailable: []}})).toBeNull();
+    expect(withMoney({incomplete: true, totals: [], unavailable: []})).toBeNull();
+  });
+  it.each([
+    ['en', {open: 'In progress', delivered: 'Delivered', cancelled: 'Cancelled', none: 'No outcome', differentJob: 'Cancelled'}],
+    ['ru', {open: 'В пути', delivered: 'Доставлен', cancelled: 'Отменён', none: 'Без итога', differentJob: 'Отменён'}]
+  ] as const)('names every outcome on the route without its explanation in %s', (language, expected) => {
+    const status = (outcome: JournalTripListItem['outcome'], closeReason: JournalTripListItem['closeReason']) =>
+      journalTripPageValues({...DELIVERED_DETAIL, trip: {...DELIVERED_DETAIL.trip, outcome, closeReason}}, {language}).status;
+    expect({open: status('open', null), delivered: status('delivered', 'outcome'), cancelled: status('cancelled', 'outcome'), none: status('none', 'restart'),
+      differentJob: status('none', 'different-job')}).toEqual(expected);
   });
 });

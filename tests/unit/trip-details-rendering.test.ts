@@ -149,8 +149,9 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     for (const label of ['Expected income', 'Fines', 'Tolls', 'Ferries', 'Trains', 'Fuel used']) expect(html).toContain(`<dt>${label}</dt>`);
     expect(html.match(/journal-field-/g)).toBeNull();
     expect(html).not.toMatch(/Length|Refuel cost/);
-    // The list of each charge is offered only while the trip has charges, and reads nothing before it opens.
-    expect(html.includes('data-testid="trip.charges"')).toBe(values.money.charges !== 0);
+    // The list of each charge is offered only while the trip has charges or their count is unknown, and reads nothing before
+    // it opens. journal-view.test.ts pins how the count is derived.
+    expect(render(React.createElement(TripMoney, {page: {...values, money: {...values.money, charges: 0}}, language: 'en', charges: () => 'read'}))).not.toContain('trip.charges');
     const charged = render(React.createElement(TripMoney, {page: {...values, money: {...values.money, charges: 2}}, language: 'ru', charges: open => open ? 'read' : null}));
     expect(charged).toMatch(/<details class="yu-trip-charges" data-testid="trip\.charges"><summary data-testid="trip\.charges\.toggle">.*?Каждое списание<\/summary><\/details>/);
     expect(render(React.createElement(TripMoney, {page: {...values, money: {...values.money, charges: null}}, language: 'en', charges: () => null}))).toContain('trip.charges.toggle');
