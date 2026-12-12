@@ -286,7 +286,6 @@ export type I18nKey =
   | "copy.the-journal-could-not-be-read"
   | "copy.export-json"
   | "copy.exporting"
-  | "copy.uninstalling-ets2telemetry-removes-its-local-trip-history-and-settin"
   | "copy.saved-the-trip-as-json-events-events-intervals-completeness-interval"
   | "copy.export-cancelled-nothing-was-written"
   | "copy.the-export-request-was-refused"
@@ -594,7 +593,7 @@ export type I18nKey =
   | 'cargo.fragile' | 'cargo.valuable' | 'cargo.adr' | 'cargo.heavy' | 'cargo.unknown' | `cargo.adrClass.${AdrClass}`
   | 'col.started' | 'col.game' | 'col.cargo' | 'col.route' | 'col.distance' | 'col.money' | 'col.outcome' | 'col.recording' | 'col.sync'
   | 'col.jobType' | 'col.jobShort' | 'col.income' | 'j.filters' | 'j.tripsTable' | 'j.mode' | 'j.anyMode' | 'j.anyJobType' | 'j.jobOther' | 'j.modeUnknown'
-  | 'j.openTrip' | 'j.showing' | 'j.syncNote' | 'j.syncNoteList' | 'j.trips.one' | 'j.trips.few' | 'j.trips.many' | 'j.trips.other' | 'j.hours'
+  | 'j.openTrip' | 'j.showing' | 'j.syncNote' | 'j.trips.one' | 'j.trips.few' | 'j.trips.many' | 'j.trips.other' | 'j.hours'
   | 'j.clearFilter' | 'j.reset' | 'j.found' | 'j.range' | 'j.pages' | 'j.previousPage' | 'j.nextPage' | 'j.retry'
   | 'j.of' | 'j.expected' | 'j.page' | 'j.prev' | 'j.next' | 'j.count'
   | 'out.open' | 'out.delivered' | 'out.late' | 'out.cancelled' | 'out.none'

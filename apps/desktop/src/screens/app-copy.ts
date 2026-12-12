@@ -139,7 +139,6 @@ export const APP_COPY_KEYS: Readonly<Record<string, I18nKey>> = Object.freeze(ch
   "The journal could not be read.": "copy.the-journal-could-not-be-read",
   "Export JSON": "copy.export-json",
   "Exporting…": "copy.exporting",
-  "Uninstalling Yukon Union Telemetry removes its local trip history and settings. The JSON export is a copy for your own records; it cannot be imported back.": "copy.uninstalling-ets2telemetry-removes-its-local-trip-history-and-settin",
   "Saved the trip as JSON: {events} events, {intervals} completeness intervals and {samples} one-second samples.": "copy.saved-the-trip-as-json-events-events-intervals-completeness-interval",
   "Export cancelled. Nothing was written.": "copy.export-cancelled-nothing-was-written",
   "The export request was refused.": "copy.the-export-request-was-refused",

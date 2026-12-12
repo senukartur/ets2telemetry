@@ -109,8 +109,7 @@ describe('the user-facing product name', () => {
   });
 });
 
-// Fix round 1: the packaged journal smoke still expected the old export note (scripts/ci/journal-observation.mjs). Every
-// smoke driver, receipt check and unit test is scanned for the old form of a product-naming UI text: the current text
+// Every smoke driver, receipt check and unit test is scanned for the old form of a product-naming UI text: the current text
 // with "Yukon Union Telemetry" put back to "ETS2Telemetry", split at its {placeholders}, each fragment of at least 20
 // characters, both as written at runtime and as written in a source literal (a backslash doubled).
 describe('test and smoke expectations of the UI copy', () => {
@@ -135,7 +134,6 @@ describe('test and smoke expectations of the UI copy', () => {
 
   it('collects the old forms of the renamed texts', () => {
     const fragments = oldFragments();
-    expect(fragments).toContain('Uninstalling ETS2Telemetry removes its local trip history and settings. The JSON export is a copy for your own records; it cannot be imported back.');
     expect(fragments).toContain('Gaps recorded since ETS2Telemetry started');
     expect(sourceFiles()).toContain('scripts/ci/journal-observation.mjs');
   });

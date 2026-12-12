@@ -1117,6 +1117,15 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         // ET-057, ET-074: This trip shows only the recording completeness, never placeholder rows for data the app does not have.
         assert.equal(await dashboard.getByTestId('live.trip').count(), 1);
         assert.equal(await dashboard.getByTestId('live.trip').evaluate(node => /Real time|Game time|Fuel used|Реальное время|Игровое время|Израсходовано/.test(node.textContent)), false, 'UI_LIVE_TRIP_PLACEHOLDER');
+        const cardBounds = await dashboard.locator('.yu-live-cards > [data-slot="card"]').evaluateAll(cards => cards.map(card => {
+          const {top, bottom} = card.getBoundingClientRect();
+          return {top, bottom};
+        }));
+        assert.equal(cardBounds.length, 3);
+        if (size === sizes[0]) assert.equal(new Set(cardBounds.map(card => card.top)).size, 1, 'UI_LIVE_CARDS_SHARE_ROW');
+        for (const card of cardBounds) {
+          assert.ok(cardBounds.every(peer => peer.top !== card.top || Math.abs(peer.bottom - card.bottom) < 1), 'UI_LIVE_CARDS_SAME_ROW_HEIGHT');
+        }
         assert.ok(await dashboard.getByTestId('live.instrument.gauge').getByRole('img').getAttribute('aria-label'));
         const jobVisible = await dashboard.evaluate(() => {
           const content = globalThis.document.querySelector('[data-testid="shell.content"]'), outer = content.getBoundingClientRect();
