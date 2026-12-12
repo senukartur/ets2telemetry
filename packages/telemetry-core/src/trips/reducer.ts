@@ -914,7 +914,7 @@ function stepReading(state: TripState, sample: StepSample & {utcMs?: number}, cu
     if (prev !== null && acc.lastReading !== 'none') {
       if (hole) queueHole(slot, trip, prev, next, session.connectionSinceNs);
       if (acc.lastReading === 'active' && trip.phase === 'active') {
-        const step = classifyStep(prev, next, session.lastTransfer, session.runClock === null ? 0n : runningNsAt(session.runClock, next.capture.monotonicNs));
+        const step = classifyStep(prev, next, session.lastTransfer);
         const pause = session.roadsidePause;
         const meters = !hole && pause && (currentJob === undefined || currentJob !== null && jobKey(currentJob) === trip.jobKey)
           ? roadsideRelocation(pause, prev, next, step) : null;

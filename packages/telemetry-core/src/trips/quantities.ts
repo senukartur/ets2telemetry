@@ -129,12 +129,12 @@ export function advanceQuantities<R extends QuantityRun>(previous: QuantityPoint
   } else if (step.seconds >= READING_HOLE_SECONDS) {
     // ET-112 E4 and REG-008: distance bridges a hole only inside one recorder connection. A step across the hole that is
     // not continuous movement is also a jump, so the trip's odometer difference never covers it.
-    const moved = gameDistanceStep(e, anchor, step.seconds, step.seconds);
+    const moved = gameDistanceStep(e, anchor, step.seconds, step.linked ? 0 : step.seconds);
     if (step.linked && moved.kind === 'continuous') { credit(moved.meters); flags |= F.distanceBridged; }
     else { run = 'new'; flags |= F.distanceHole | (moved.kind === 'continuous' ? 0 : F.distanceJump); }
     flags |= F.fuelHole;
   } else {
-    const moved = gameDistanceStep(e, anchor, step.seconds, step.seconds);
+    const moved = gameDistanceStep(e, anchor, step.seconds, step.linked ? 0 : step.seconds);
     if (moved.kind === 'continuous') credit(moved.meters);
     else if (moved.kind === 'discontinuity' && moved.cause === 'odometer-regressed') restore('member');
     else { run = 'new'; flags |= F.distanceJump; }

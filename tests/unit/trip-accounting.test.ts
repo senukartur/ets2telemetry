@@ -303,11 +303,11 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), reading(s, {ms: 1000}), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s), reading(s, {ms: 4000}), s.event(r.fined())]);
     expect(result.intervals.at(-1)).toMatchObject({kind: 'discontinuity', startMonotonicNs: ns(1000), detail: {cause: 'short-reconnect', runningMs: 3000}});
   });
-  it.each([[4000, ['odometer-jump'], 'missing'], [6000, [], 'value']] as const)('finds an odometer jump between two stops of one connection only when they are adjacent: %d ms', (gap, causes, state) => {
+  it.each([4000, 6000])('finds an odometer jump between two stops of one connection %d ms apart', gap => {
     const {s, rows} = opened(), stop = {speed: 0, minutes: 12345};
     const result = steps([...rows.map(([step]) => step), reading(s, {...stop, ms: 1000, odometer: 1000, position: {x: 0, y: 0, z: 0}}),
       reading(s, {...stop, ms: 1000 + gap, odometer: 1040, position: {x: 40, y: 0, z: 0}}), s.event(r.fined())]);
-    expect([result.causes, result.view.current?.observedDistanceM.state]).toEqual([causes, state]);
+    expect([result.causes, result.view.current?.observedDistanceM.state]).toEqual([['odometer-jump'], 'missing']);
   });
   it('still finds a jump inside a short loss, and counts a refuel in it once', () => {
     const jump = driving(s => [s.event(r.paused(), paused)], {ms: 10_000, odometer: 1000, minutes: 12_945, position: {x: 9000, y: 0, z: 0}});
@@ -320,6 +320,14 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     const result = driving(s => [s.event(r.delivered(), {advanceMs: 1000 + advanceMs}), s.event(r.jobCleared())], {ms: 90_000});
     expect([result.view.lastClosed?.outcome, result.view.lastClosed?.recordingCompleteness]).toEqual(['delivered', completeness]);
     expect(result.causes).toEqual([completeness === 'complete' ? 'short-reconnect' : 'disconnected']);
+  });
+  it('leaves the distance and fuel after the last reading out of a trip that closes during the loss', () => {
+    const {s, rows, trip} = opened();
+    const before = [reading(s, {ms: 1000, odometer: 1000, fuel: 400}), reading(s, {ms: 2000, odometer: 1020, fuel: 399.5}), {kind: 'disconnected'} as const];
+    const {state} = steps([...rows.map(([step]) => step), ...before]), events = [s.event(r.delivered(), {advanceMs: 1000}), s.event(r.jobCleared())];
+    const result = steps([welcome(s, '2'), checkpoint(s, 2), reading(s, {ms: 9000, odometer: 1120, fuel: 397}), ...events], state);
+    expect(result.effects.filter(effect => effect.kind === 'trip.update')).toEqual([fuel(trip, 0.5, 20)]);
+    expect([result.view.lastClosed?.recordingCompleteness, result.causes]).toEqual(['complete', ['short-reconnect']]);
   });
   it.each([[0, 'complete', ['short-reconnect']], [60_000, 'partial', ['opened-before-attach']]] as const)(
     'keeps a trip that opens during a loss when less than a minute of it is driven without a connection: %d ms', (advanceMs, completeness, causes) => {

@@ -82,8 +82,8 @@ export interface ReadingStep {
   /** The straight-line position step, when it exceeds the plausible speed. */
   positionJump: {meters: number} | null;
 }
-/** Classifies one step between consecutive readings, with the running simulation time between them when it is known. */
-export function classifyStep(prev: ReadingPoint, next: ReadingPoint, transfer: TransferMark | null = null, runningNs = 0n): ReadingStep {
+/** Classifies one step between consecutive readings, with the running simulation time of a connection loss between them. */
+export function classifyStep(prev: ReadingPoint, next: ReadingPoint, transfer: TransferMark | null = null, lossNs = 0n): ReadingStep {
   const a = sampleOf(prev), b = sampleOf(next), primitive = odometerStep(a, b);
   const sameClock = prev.capture.clockId === next.capture.clockId && prev.source.pluginSessionId === next.source.pluginSessionId;
   const ns = sameClock ? BigInt(next.capture.monotonicNs) - BigInt(prev.capture.monotonicNs) : null, elapsedNs = ns !== null && ns >= 0n ? ns : null;
@@ -94,7 +94,7 @@ export function classifyStep(prev: ReadingPoint, next: ReadingPoint, transfer: T
   const fuel: FuelStep = crossing ? {kind: 'unavailable'} : fuelStep(a, b);
   const point = (p: ReadingPoint) => ({odometerM: p.odometer.state === 'value' ? p.odometer.value.meters : null,
     speedMps: p.speedMps ?? null, position: p.position, gameMinutes: p.gameTime.minutes});
-  const odometer: OdometerStep = crossing ? {kind: 'unavailable'} : boundary ? primitive : gameDistanceStep(point(prev), point(next), elapsedNs === null ? NaN : Number(elapsedNs) / 1e9, Number(runningNs) / 1e9);
+  const odometer: OdometerStep = crossing ? {kind: 'unavailable'} : boundary ? primitive : gameDistanceStep(point(prev), point(next), elapsedNs === null ? NaN : Number(elapsedNs) / 1e9, Number(lossNs) / 1e9);
   const step: ReadingStep = {odometer, fuel, elapsedNs, boundary, positionJump: null};
   if (elapsedNs === null || boundary) return step;
   if (prev.position !== null && next.position !== null) {
