@@ -306,6 +306,11 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-trip-info h2 { margin: 0 0 2px; font-size: 13px; font-weight: 700; color: var(--yu-text-strong); }
 .yu-trip-info .yu-trip-row dd .yu-cargo-badges { justify-content: flex-end; }
 .yu-trip-info .yu-trip-row dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 6px; }
+.yu-trip-qualification-value button.yu-info-hint { margin-left: 0; background: transparent; }
+.yu-trip-qualification-rule { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+.yu-trip-qualification-rule > svg { width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--yu-text-muted); }
+.yu-trip-qualification-rule[data-state="pass"] > svg { color: var(--yu-ok-graphic); }
+.yu-trip-qualification-rule[data-state="fail"] > svg { color: var(--yu-err-fg); }
 .yu-trip-info .yu-cargo-badges [data-cargo-classification="adr"] { height: auto; max-height: none; padding-block: 1px; white-space: normal; }
 .yu-trip-charges { padding-top: 2px; }
 .yu-trip-charges[open] > summary { margin-bottom: 6px; }

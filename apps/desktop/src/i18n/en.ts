@@ -908,6 +908,8 @@ export const EN_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   'tr.chargesDiscarded': 'The list also holds charges on progress discarded after a save load, which the totals above leave out.',
   'tr.qualRules': 'Show rules',
   'tr.qualFailed': 'Not met: {v}',
+  'tr.qualification': 'Qualification',
+  'tr.qualMet': 'Met {n} of {total} requirements',
   'ev.accepted': 'Job accepted',
   'ev.refuel': 'Refuelled',
   'ev.fine': 'Fine: speeding',

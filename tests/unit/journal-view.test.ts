@@ -1,4 +1,4 @@
-import {journalCompletenessText, journalPageBound, journalPageSync, journalSiteFacts, journalSiteRow, journalSiteSaved, journalSyncOwnerCurrent, journalTimelineItems, journalTripSideText} from '../../apps/desktop/src/journal-view';
+import {journalCompletenessText, journalPageBound, journalPageSync, journalSiteFacts, journalSiteRow, journalSiteSaved, journalSyncConnectionOwner, journalSyncOwnerCurrent, journalTimelineItems, journalTripSideText} from '../../apps/desktop/src/journal-view';
 import {initialDashboardUploadStatus} from '../../packages/contracts/src/dashboard-upload';
 import {journalTripPageValues, readTripCharges} from '../../apps/desktop/src/screens/journal-tiles';
 import {describe, expect, it} from 'vitest';
@@ -827,6 +827,9 @@ describe('the compact trip page (ET-077; REG-003, REG-009, REG-014)', () => {
   });
   it('REG-012/014 shows a trip\'s site facts only while sync is configured for the same settled owner', () => {
     const status = {...initialDashboardUploadStatus(origin), state: 'connected' as const, owner};
+    expect(journalSyncConnectionOwner(status)).toBe(owner);
+    expect(journalSyncConnectionOwner({...status, state: 'paused'})).toBe(owner);
+    expect(journalSyncConnectionOwner(initialDashboardUploadStatus(origin))).toBeNull();
     expect(journalSyncOwnerCurrent(owner, status)).toBe(true);
     expect(journalSyncOwnerCurrent(owner, {...status, state: 'paused'})).toBe(true);
     for (const hidden of [null, undefined, initialDashboardUploadStatus(null), {...status, state: 'verifying' as const}, {...status, owner: {...owner, identityEpoch: 'other'}}, {...status, origin: null}]) expect(journalSyncOwnerCurrent(owner, hidden)).toBe(false);

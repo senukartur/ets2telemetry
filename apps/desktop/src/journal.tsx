@@ -1,4 +1,4 @@
-import {journalCompletenessText, journalPageBound, journalPageSync, journalRangeText, journalSiteFacts, journalSiteRow, journalTimelineItems, journalTotalsText, type JournalSiteFacts} from './journal-view';
+import {journalCompletenessText, journalPageBound, journalPageSync, journalRangeText, journalSiteFacts, journalSiteRow, journalSyncConnectionOwner, journalSyncOwnerCurrent, journalTimelineItems, journalTotalsText, type JournalSiteFacts} from './journal-view';
 import {type DashboardUploadStatus} from '../../../packages/contracts/src/dashboard-upload';
 import {journalTripPageValues, readTripCharges, type TripChargeList} from './screens/journal-tiles';
 import {HardModeTrip} from './hard-mode/card';
@@ -24,7 +24,6 @@ import {ACTIVE_CHANNEL} from './channel';
 import {ShellSlot} from './shell/shell-slots';
 import {TripTable, type JournalOpenTrip} from './journal-table';
 import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripQualificationBanner, TripRoute, TripSite, TripTechnical, TripTimelineList} from './trip-details';
-import type {JournalSyncRow} from '../../../packages/contracts/src/journal';
 const JournalLanguage = React.createContext<AppLanguage>('en');
 const baseCopy = {JOURNAL_COMPLETENESS_TEXT, JOURNAL_EXPORT_STRINGS, JOURNAL_GAME_MODE_TEXT, JOURNAL_GAME_TEXT, JOURNAL_LABEL_TEXT, JOURNAL_OUTCOME_TEXT, JOURNAL_STRINGS};
 const journalCopy = {en: baseCopy, ru: copyTable(baseCopy, 'ru')};
@@ -369,15 +368,18 @@ function TripTechnicalTabs({trip, detail, options, onDatabase}: {trip: Selected;
  * read. Technical details hold the charts, the timeline, the completeness intervals, the Hard Mode checks and every field;
  * their tabs mount only while the section is open, so the first screen reads nothing more than the detail.
  */
-function TripDetail({trip, site, options, onDatabase, onBack, onDeleted}: {trip: Selected; site: JournalSyncRow | null; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; onBack: () => void; onDeleted?: () => void}) {
+function TripDetail({trip, uploadStatus, options, onDatabase, onBack, onDeleted}: {trip: Selected; uploadStatus: DashboardUploadStatus | null | undefined; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; onBack: () => void; onDeleted?: () => void}) {
   const read = useCallback<Read<JournalTripDetail & {nextCursor: null}>>(
     () => window.desktop.getJournalTrip(trip.tripUuid).then(result => result.ok ? {ok: true, value: {...result.value, nextCursor: null}} : result), [trip.tripUuid]);
   const paged = usePagedRead(read, onDatabase), detail = paged.loaded.state === 'value' ? paged.loaded.value : undefined;
   const {JOURNAL_STRINGS} = useJournalCopy();
   const text = detail ? journalDetailText(detail, options) : undefined, language = options.language ?? 'en';
   const page = detail ? journalTripPageValues(detail, options) : undefined;
-  // The site's decision is shown only with validated sync facts of the current owner, like the site card.
-  const decision = site && detail?.qualification ? detail.qualification.row : null;
+  const site = journalSiteRow(trip.site, uploadStatus);
+  const qualification = detail?.qualification;
+  const currentQualification = qualification && journalSyncOwnerCurrent(qualification.owner, uploadStatus) ? qualification.row : null;
+  // The banner and history only show a decision with validated sync facts of the current owner.
+  const decision = site ? currentQualification : null;
   return <div className="yu-trip" data-testid="journal-detail" data-trip={trip.tripUuid}>
     <ShellSlot name="actions"><Button size="sm" variant="outline" disabled={paged.loaded.state === 'loading'} onClick={paged.refresh} data-testid="journal-summary-refresh"><RefreshCw aria-hidden="true" />{JOURNAL_STRINGS.refresh}</Button></ShellSlot>
     {page ? <ShellSlot name="breadcrumb"><span className="yu-breadcrumb-separator" aria-hidden="true">/</span><span className="yu-trip-crumb" title={page.title} data-testid="trip.breadcrumb">{page.title}</span></ShellSlot> : null}
@@ -392,7 +394,8 @@ function TripDetail({trip, site, options, onDatabase, onBack, onDeleted}: {trip:
       <TripRoute page={page} language={language} />
       <div className="yu-trip-grid">
         <TripCargo page={page} {...(detail.trip.cargoClassification ? {classification: detail.trip.cargoClassification} : {})} language={language} />
-        <TripConditions page={page} site={site} language={language} />
+        <TripConditions conditions={page.conditions} site={site} qualification={currentQualification?.qualification}
+          serverConfigured={journalSyncConnectionOwner(uploadStatus) !== null} language={language} />
         <TripMoney page={page} language={language} charges={open => open ? <TripCharges trip={trip} detail={detail} options={options} onDatabase={onDatabase} expected={page.money.charges} /> : null} />
         <TripHistory items={page.history} site={decision} language={language} {...(options.timeZone ? {timeZone: options.timeZone} : {})} />
       </div>
@@ -451,7 +454,7 @@ export function Journal({units, recording, language, uploadStatus}: {uploadStatu
     'world-of-trucks': t('j.worldOfTrucks', undefined, active), 'other': t('j.jobOther', undefined, active)};
   return <JournalLanguage.Provider value={active}><div className="yu-journal" data-testid="journal">
     {banner ? <Alert variant="destructive"><AlertDescription data-testid="journal-banner">{banner}</AlertDescription></Alert> : null}
-    {selected ? <TripDetail key={selected.tripUuid} trip={selected} site={journalSiteRow(selected.site, uploadStatus)} options={options} onDatabase={setDatabase} onBack={() => setSelected(null)} onDeleted={handleDeleted} /> : null}
+    {selected ? <TripDetail key={selected.tripUuid} trip={selected} uploadStatus={uploadStatus} options={options} onDatabase={setDatabase} onBack={() => setSelected(null)} onDeleted={handleDeleted} /> : null}
     {/* The list stays mounted, hidden, while a trip is open, so Back returns to the same page without reading it again. */}
     <div className="yu-journal" hidden={selected !== null}>
       <div className="yu-journal-toolbar" role="group" aria-label={t('j.filters', undefined, active)} data-testid="journal-toolbar">
