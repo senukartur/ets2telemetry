@@ -163,7 +163,7 @@ export interface SessionState {
   attachedFromEventSeq: Uint64 | null;
   /** The connection loss that started when the last connection of this session ended; null while connected. */
   disconnected: ConnectionLoss | null;
-  /** The current connection's last reading; null before its first. Steps never bridge connections (T16). */
+  /** The current connection's last reading; null before its first. Only a short connection loss is bridged (T16). */
   lastReading: ReadingPoint | null;
   /** The source time of the current connection's first reading: waiting reading holes from before it belong to an earlier connection. */
   connectionSinceNs: string | null;

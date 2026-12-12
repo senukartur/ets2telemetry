@@ -231,34 +231,31 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
     await advance(250); connectLatest(); expect(latest().hello.durableEvents).toBe(true);
     latest().feed(s.welcome(), s.checkpoint(null, 1), s.redeliver(job));
     await settle();
-    const opened: TripEffect[] = [
-      {kind: 'trip.open', tripUuid: trip, game: 'ets2', gameMode: UNKNOWN_MODE, jobConfiguration: 'this-event', recordingCompleteness: 'partial', startedUtcMs: BASE_UTC + 1_000},
-      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'discontinuity', detail: {cause: 'opened-at-load', atEventSeq: '1'}}}];
-    // The same trip.open again, from the kept state. The redelivered configuration lies before the new checkpoint's
-    // nextEventSeq (2), so it is replayed from the producer's retention and also gets an opened-before-attach cause
-    // (docs/trips.md, "Replayed events"): the consumer has no readings from before it attached.
+    // The same trip.open again, from the kept state. The configuration was retained during a connection loss, which the
+    // next input decides for the new trip (docs/trips.md, short connection losses).
     const pendingLoad: TripEffect[] = [
       {kind: 'trip.open', tripUuid: trip, game: 'ets2', gameMode: UNKNOWN_MODE, jobConfiguration: 'this-event', recordingCompleteness: 'unknown', startedUtcMs: BASE_UTC + 1_000},
       {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'discontinuity', detail: {cause: 'opened-at-load', annotation: true, atEventSeq: '1'}}}];
-    expect(storage.attempts).toEqual([{eventSeq: '1', effects: pendingLoad}, {eventSeq: '1', effects: [...opened,
-      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', detail: {cause: 'opened-before-attach', atEventSeq: '1'}}}]}]);
+    expect(storage.attempts).toEqual([{eventSeq: '1', effects: pendingLoad}, {eventSeq: '1', effects: pendingLoad}]);
     expect([latest().acks, recorder.view('ets2').phase]).toEqual([['1'], 'active']);
 
     // A failure after the trip opened: the redelivery is stepped from the kept state and adds only the interval of the
-    // short connection loss, decided by that event and committed with it (the trip is already partial).
+    // second short connection loss. The first loss was still unsent, so both attempts carry it: it starts with the trip
+    // (1,000,999 ms of source time), which runs 1 ms until the checkpoint at 1,001,000 ms, and the trip has no reading yet.
     storage.failures.set('2', ['DISK_FULL']);
-    const started = s.event(r.started());
+    const started = s.event(r.started()), loss = (startUtcMs: number, startMonotonicNs: string, endMonotonicNs: string, detail: Record<string, unknown>): TripEffect => ({kind: 'completeness.add',
+      interval: {tripUuid: trip, kind: 'discontinuity', startUtcMs, startMonotonicNs, endMonotonicNs, sourceClockId: s.clockId, detail: {cause: 'short-reconnect', annotation: true, ...detail}}});
+    const first = loss(BASE_UTC + 1_000, '1000999000000', '1001000000000', {runningMs: 1, odometerDeltaM: null, recoveredThroughEventSeq: '1'});
     latest().feed(started); await settle();
     expect(latest().destroyed).toBe(true);
     await advance(250); connectLatest();
     const reconnect = s.welcome();
     latest().feed(reconnect, s.checkpoint(null, 1), s.redeliver(started));
     await settle();
-    expect(storage.attempts.slice(2)).toEqual([{eventSeq: '2', effects: []}, {eventSeq: '2', effects: [{kind: 'completeness.add', interval: {tripUuid: trip, kind: 'discontinuity',
+    expect(storage.attempts.slice(2)).toEqual([{eventSeq: '2', effects: [first]}, {eventSeq: '2', effects: [first,
       // From the last committed item (eventSeq 1, label BASE + 1 s, source time 1,000,999,000,000 ns) to the reconnection's welcome.
-      startUtcMs: BASE_UTC + 1_000, startMonotonicNs: '1000999000000', endMonotonicNs: reconnect.capture.monotonicNs, sourceClockId: s.clockId,
       // Both checkpoints report the same truck and odometer, so the change across the hole is 0 m (T16).
-      detail: {cause: 'short-reconnect', annotation: true, runningMs: 1_000, odometerDeltaM: 0, recoveredThroughEventSeq: '2'}}}]}]);
+      loss(BASE_UTC + 1_000, '1000999000000', reconnect.capture.monotonicNs, {runningMs: 1_000, odometerDeltaM: 0, recoveredThroughEventSeq: '2'})]}]);
     expect(reconnect.capture.monotonicNs).toBe('1002000000000');
     expect([latest().acks, storage.model.committedThrough(ETS2_A), storage.violations]).toEqual([['2'], '2', []]);
   });

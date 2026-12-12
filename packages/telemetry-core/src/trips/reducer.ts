@@ -432,6 +432,8 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
   const c = carrierFor(draft, session, label, occurred.monotonicNs.available ? occurred.monotonicNs.value : null, message.data.eventSeq, occurred.simulation);
   c.gameTime = occurred.gameTime.minutes.available ? {minutes: occurred.gameTime.minutes.value, clockId: occurred.gameTime.clockId} : null;
   updateRoadsidePause(c, message);
+  // A trip that the last retained event opened is stored by now.
+  settleReconnect(session, c.slot);
   if (session.reconnect !== null) stepReconnect(session, c.slot, session.reconnect, message);
   // The next non-mode-metadata event after the first start may still be the load's regression (O10).
   // Cached source evidence does not consume the load window; other events keep their existing decisive behavior.
@@ -487,7 +489,8 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
   if (coverage && coverage.start === null) coverage.start = c.gameTime;
   session.processedThrough = message.data.eventSeq; session.lastUtcMs = label; session.clockId = message.capture.clockId;
   session.simulation = occurred.simulation;
-  settleReconnect(session, c.slot);
+  // Queued effects precede the event's own, so a trip that this event opens waits for the next input.
+  if (!c.own.some(effect => effect.kind === 'trip.open')) settleReconnect(session, c.slot);
   if (c.monotonicNs !== null) session.lastMonotonicNs = c.monotonicNs;
   // T17: each live event's simulation state splits the running time since the last reading. A replayed event happened
   // before the connection's first reading.
@@ -528,6 +531,7 @@ function stepGap(state: TripState, message: GapMessage, coveredThrough: Uint64, 
   session.emptyJobObserved=false;
   if(first!==1n || last>2n)session.prestartBlocked=true;
   const c = carrierFor(draft, session, session.lastUtcMs ?? receivedUtcMs, null, null, null);
+  settleReconnect(session, c.slot);
   // Events after the gap can still open the next trip during the same connection loss.
   if (session.reconnect !== null) { recordLoss(session, c.slot, session.reconnect, 'event-gap'); session.reconnect.tripUuid = null; }
   const d = message.data, whole = first === suffixFirst;
@@ -578,9 +582,9 @@ function queueNotConnected(slot: GameSlot, trip: OpenTrip, interval: Omit<Comple
 }
 
 /** The not-connected interval of a connection loss; `odometerDeltaM` is null while no reading after it is known. */
-function queueLoss(slot: GameSlot, trip: OpenTrip, loss: ConnectionLoss, endNs: Uint64 | null, delta: number | null) {
-  queueNotConnected(slot, trip, loss.openedEventSeq !== null ? {detail: {cause: 'opened-before-attach', atEventSeq: loss.openedEventSeq}}
-    : {...lossBounds(loss, endNs), detail: {cause: 'disconnected', odometerDeltaM: delta}});
+function queueLoss(slot: GameSlot, trip: OpenTrip, loss: ConnectionLoss, endNs: Uint64 | null, delta: number | null, undecided: {undecided?: true} = {}) {
+  queueNotConnected(slot, trip, loss.openedEventSeq !== null ? {detail: {cause: 'opened-before-attach', atEventSeq: loss.openedEventSeq, ...undecided}}
+    : {...lossBounds(loss, endNs), detail: {cause: 'disconnected', odometerDeltaM: delta, ...undecided}});
 }
 function lossBounds(loss: ConnectionLoss, endNs: Uint64 | null): Pick<CompletenessInterval, 'startUtcMs' | 'startMonotonicNs' | 'endMonotonicNs' | 'sourceClockId'> {
   return {...(loss.utcMs !== null ? {startUtcMs: loss.utcMs} : {}),
@@ -609,11 +613,9 @@ function decideReconnect(session: SessionState, slot: GameSlot, loss: PendingRec
     detail: {cause: 'short-reconnect', annotation: true, runningMs: Number(runningNs / 1_000_000n), odometerDeltaM: end === null ? null : odometerDeltaM(before, end), recoveredThroughEventSeq: loss.through}}}]);
   if (before === null || end === null || !loss.active || trip.phase !== 'active') return;
   const jump = advanceGameTime(null, before, end).jump;
-  // The truck can drive between two stops during the loss, so standing still at both ends is no odometer jump.
-  const moving = before.speedMps === 0 ? {...before, speedMps: 1} : before;
   // Readings after `end` may have been counted already, so a refuel across the loss is an episode of its own.
   trip.accounting.refuelling = false;
-  accountStep(slot, trip, session, before, end, classifyStep(moving, end, session.lastTransfer), jump === null ? null : {...jump, grows: 'new'});
+  accountStep(slot, trip, session, before, end, classifyStep(before, end, session.lastTransfer, runningNs), jump === null ? null : {...jump, grows: 'new'});
   trip.accounting.refuelling = false;
 }
 /** A retained event moves the running time of the undecided connection loss on. */
@@ -643,8 +645,8 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
     const draft = structuredClone(state), session = draft.sessions[id], slot = draft.games[game], gone = session.disconnected;
     draft.connection = id; session.disconnected = null;
     if (gone !== null) {
-      const sameClock = gone.clockId === welcome.capture.clockId, loss = {...gone, ...(sameClock ? {} : {monotonicNs: null}), endNs: welcome.capture.monotonicNs, through: null, read: null};
-      if (gone.runClock !== null && gone.runClock.clockId === welcome.capture.clockId && loss.monotonicNs !== null) session.reconnect = {...loss, runClock: gone.runClock};
+      const loss = {...gone, ...(gone.clockId === welcome.capture.clockId ? {} : {monotonicNs: null}), endNs: welcome.capture.monotonicNs, through: null, read: null};
+      if (gone.runClock !== null && gone.runClock.clockId === welcome.capture.clockId) session.reconnect = {...loss, runClock: gone.runClock};
       else recordLoss(session, slot, loss, gone.runClock === null ? 'no-earlier-reading' : 'source-clock-changed');
     }
     return {ok: true, state: draft, effects: []};
@@ -655,9 +657,9 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
   // An earlier plugin session of this game has ended: its open trip closes at the new session's first carrier (T11).
   const previous = slot.trip !== null && has(draft.sessions, slot.trip.pluginSessionId) ? draft.sessions[slot.trip.pluginSessionId] : null;
   if (slot.trip !== null) {
-    // A connection loss that the last connection left undecided is not known to be free of losses.
+    // A connection loss that the last connection left undecided is not known to be free of losses, whatever the new session shows.
     const lost = previous?.disconnected;
-    if (lost?.undecided && lost.tripUuid === slot.trip.tripUuid) queueLoss(slot, slot.trip, lost, null, null);
+    if (lost?.undecided && lost.tripUuid === slot.trip.tripUuid) queueLoss(slot, slot.trip, lost, null, null, {undecided: true});
     restartClose(slot, slot.trip, previous?.lastUtcMs ?? null); slot.trip = null;
   }
   for (const other of Object.keys(draft.sessions)) if (draft.sessions[other].game === game) delete draft.sessions[other];
@@ -838,16 +840,19 @@ function stepDisconnected(state: TripState): TripStepResult {
     // A pending late-attach trip belongs to this connection's checkpoint; the next connection's checkpoint decides again.
     // The checkpoint's untracked job is kept: the job is still likely active, and the next checkpoint replaces or clears it.
     session.pendingAttach = null; session.checkpointJob = null;
-    const undecided = session.reconnect, trip = draft.games[session.game].trip;
+    settleReconnect(session, draft.games[session.game]);
+    const undecided = session.reconnect, trip = draft.games[session.game].trip, last = session.lastReading, run = session.runClock;
     session.reconnect = null;
     if (undecided !== null) {
       const {endNs: _endNs, through: _through, read, ...loss} = undecided;
       void _endNs; void _through;
-      // Readings taken meanwhile were counted on their own, so the step across the whole loss is not.
+      // Readings taken meanwhile were counted on their own, so the step across the whole loss is not (docs/trips.md).
       session.disconnected = {...loss, undecided: true, active: loss.active && read === null};
-    } else session.disconnected = {utcMs: session.lastUtcMs, monotonicNs: session.lastMonotonicNs, clockId: session.clockId, tripUuid: trip?.tripUuid ?? null, openedEventSeq: null,
-      reading: session.lastReading, active: trip !== null && trip.phase === 'active' && trip.accounting.lastReading === 'active', runClock: session.runClock, undecided: false};
-    // The next connection starts its own readings: no step crosses a connection hole (T16).
+    } else session.disconnected = {utcMs: session.lastUtcMs, ...(session.lastMonotonicNs === null && last !== null ? last.capture : {monotonicNs: session.lastMonotonicNs, clockId: session.clockId}),
+      tripUuid: trip?.tripUuid ?? null, openedEventSeq: null, reading: last, active: trip !== null && trip.phase === 'active' && trip.accounting.lastReading === 'active',
+      // A reading can lag the events, so the time runs when either of them says so.
+      runClock: run === null ? null : {...run, running: run.running || session.simulation === 'running'}, undecided: false};
+    // The next connection starts its own readings; only a short connection loss is bridged (T16).
     session.lastReading = null; session.connectionSinceNs = null; session.runClock = null; session.gameTimeWindow = null; session.jumpEpisode = null; session.bridge = null;
     delete session.roadsidePause;
   }
@@ -909,7 +914,7 @@ function stepReading(state: TripState, sample: StepSample & {utcMs?: number}, cu
     if (prev !== null && acc.lastReading !== 'none') {
       if (hole) queueHole(slot, trip, prev, next, session.connectionSinceNs);
       if (acc.lastReading === 'active' && trip.phase === 'active') {
-        const step = classifyStep(prev, next, session.lastTransfer);
+        const step = classifyStep(prev, next, session.lastTransfer, session.runClock === null ? 0n : runningNsAt(session.runClock, next.capture.monotonicNs));
         const pause = session.roadsidePause;
         const meters = !hole && pause && (currentJob === undefined || currentJob !== null && jobKey(currentJob) === trip.jobKey)
           ? roadsideRelocation(pause, prev, next, step) : null;

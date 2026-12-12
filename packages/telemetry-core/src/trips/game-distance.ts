@@ -1,13 +1,22 @@
 import {MAX_PLAUSIBLE_SPEED_MPS, odometerJumpMargin, type OdometerStep} from '../derived';
 
 export const GAME_TIME_JUMP_MINUTES = 30, GAME_TIME_JUMP_RATE = 60;
+/**
+ * Two readings less than this apart are adjacent: a refuel amount and a save-load or junction proof need adjacent
+ * readings, and a refuel between readings that are not adjacent breaks engine-1 fuel.
+ */
+export const ADJACENT_READING_SECONDS = 5;
 
 export interface GameDistancePoint {
   odometerM: number | null; speedMps: number | null; gameMinutes: string | null;
   position: {x: number; y: number; z: number} | null;
 }
-/** Callers establish source, truck, game-clock and uninterrupted running ownership before comparing these points. */
-export function gameDistanceStep(a: GameDistancePoint, b: GameDistancePoint, elapsed: number): OdometerStep {
+/**
+ * Callers establish source, truck, game-clock and uninterrupted running ownership before comparing these points.
+ * `running` is the running simulation time between them in seconds: a truck that stands at both points can have driven
+ * between them, unless they are adjacent.
+ */
+export function gameDistanceStep(a: GameDistancePoint, b: GameDistancePoint, elapsed: number, running = 0): OdometerStep {
   if (a.odometerM === null || b.odometerM === null || !Number.isFinite(elapsed) || elapsed < 0) return {kind: 'unavailable'};
   const meters = b.odometerM - a.odometerM;
   if (meters < 0) return {kind: 'discontinuity', cause: 'odometer-regressed'};
@@ -16,7 +25,7 @@ export function gameDistanceStep(a: GameDistancePoint, b: GameDistancePoint, ela
   if (![a.odometerM, b.odometerM, a.speedMps, b.speedMps, ...Object.values(a.position), ...Object.values(b.position)].every(Number.isFinite)) return {kind: 'unavailable'};
   const motion = Math.hypot(b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z);
   const speed = Math.max(Math.abs(a.speedMps), Math.abs(b.speedMps));
-  if (motion <= 0 || speed <= 0 || speed > MAX_PLAUSIBLE_SPEED_MPS || motion > MAX_PLAUSIBLE_SPEED_MPS * elapsed + 50) return {kind: 'discontinuity', cause: 'odometer-jump'};
+  if (motion <= 0 || speed <= 0 && running < ADJACENT_READING_SECONDS || speed > MAX_PLAUSIBLE_SPEED_MPS || motion > MAX_PLAUSIBLE_SPEED_MPS * elapsed + 50) return {kind: 'discontinuity', cause: 'odometer-jump'};
   const minutes = BigInt(b.gameMinutes) - BigInt(a.gameMinutes);
   if (minutes < 0n) return {kind: 'unavailable'};
   if (minutes >= BigInt(GAME_TIME_JUMP_MINUTES) && Number(minutes) * 60 > GAME_TIME_JUMP_RATE * elapsed) return {kind:'discontinuity',cause:'odometer-jump'};

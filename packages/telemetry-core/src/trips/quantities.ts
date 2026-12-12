@@ -6,8 +6,8 @@
 // are stated in this file; the owner decisions E1-E7 they cite are in DECISION-LOG.md (ET-112), and docs/storage.md,
 // Schema version 10, describes the stored columns.
 import {FUEL_NOISE_LITERS} from '../derived';
-import {ADJACENT_READING_SECONDS, READING_HOLE_SECONDS} from './accounting';
-import {gameDistanceStep} from './game-distance';
+import {READING_HOLE_SECONDS} from './accounting';
+import {ADJACENT_READING_SECONDS, gameDistanceStep} from './game-distance';
 import {matchesSavedEndpoint} from './saved-endpoint';
 
 export const QUANTITY_ENGINE_VERSION = 1;
@@ -129,12 +129,12 @@ export function advanceQuantities<R extends QuantityRun>(previous: QuantityPoint
   } else if (step.seconds >= READING_HOLE_SECONDS) {
     // ET-112 E4 and REG-008: distance bridges a hole only inside one recorder connection. A step across the hole that is
     // not continuous movement is also a jump, so the trip's odometer difference never covers it.
-    const moved = gameDistanceStep(e, anchor, step.seconds);
+    const moved = gameDistanceStep(e, anchor, step.seconds, step.seconds);
     if (step.linked && moved.kind === 'continuous') { credit(moved.meters); flags |= F.distanceBridged; }
     else { run = 'new'; flags |= F.distanceHole | (moved.kind === 'continuous' ? 0 : F.distanceJump); }
     flags |= F.fuelHole;
   } else {
-    const moved = gameDistanceStep(e, anchor, step.seconds);
+    const moved = gameDistanceStep(e, anchor, step.seconds, step.seconds);
     if (moved.kind === 'continuous') credit(moved.meters);
     else if (moved.kind === 'discontinuity' && moved.cause === 'odometer-regressed') restore('member');
     else { run = 'new'; flags |= F.distanceJump; }

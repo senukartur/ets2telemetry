@@ -215,6 +215,8 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
       expect(state).toEqual(frozen);
       expect(JSON.stringify(result.state)).not.toContain('reconnectRefused');
       state = result.state; effects.push(...result.effects);
+      // Storage applies one commit's effects in order, so nothing may name a trip before its trip.open.
+      for (const [index, effect] of result.effects.entries()) if (effect.kind === 'trip.open') expect(JSON.stringify(result.effects.slice(0, index))).not.toContain(effect.tripUuid);
       if (result.reconnectRefused) refusals.push(result.reconnectRefused.reason);
     }
     const intervals = effects.flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval] : []);
@@ -276,6 +278,24 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     const result = steps([welcome(s), checkpoint(s), reading(s, {ms: 30_000, ...stationary, speed: 0, odometer: 10_300, position: {x: 301, y: 2, z: 3}}), s.event(r.started())], state);
     expect([result.causes, result.view.current?.observedDistanceM]).toEqual([['short-reconnect'], {state: 'value', value: 300}]);
   });
+  it('finds an odometer jump in a loss that was paused throughout', () => {
+    const {s, state} = lost({speed: 0});
+    const result = steps([welcome(s), checkpoint(s), reading(s, {ms: 30_000, ...stationary, speed: 0, odometer: 10_300, position: {x: 301, y: 2, z: 3}}), s.event(r.started())], state);
+    expect(result.causes).toEqual(['short-reconnect', 'odometer-jump']);
+  });
+  it('measures a loss from the events when the last reading still shows the pause before them', () => {
+    // The checkpoint lags the retained start, and the connection ends before the next snapshot.
+    const {s, rows} = opened(), started = s.event(r.started());
+    const result = steps([...rows.map(([step]) => step), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s, 1), reading(s, {ms: 3000, simulation: 'paused'}), started, {kind: 'disconnected'},
+      welcome(s), checkpoint(s), reading(s, {ms: 600_000, odometer: 10_000})]);
+    expect(result.refusals).toEqual(['no-earlier-reading', 'running-time']);
+  });
+  it('knows a loss that ends before the first event of the service', () => {
+    const s = new Script(ETS2_A), configured = s.event(r.jobConfigured());
+    const result = steps([sessionInput(s.welcome()), checkpoint(s, 0, null), reading(s, {ms: 0}), {kind: 'disconnected'}, welcome(s, '0'), checkpoint(s, 1, null), reading(s, {ms: 2500}), configured, s.event(r.started())]);
+    expect(result.causes).toEqual(['opened-at-load', 'short-reconnect']);
+    expect(result.view.current?.recordingCompleteness).toBe('unknown');
+  });
   it('still finds a jump inside a short loss, and counts a refuel in it once', () => {
     const jump = driving(s => [s.event(r.paused(), paused)], {ms: 10_000, odometer: 1000, minutes: 12_945, position: {x: 9000, y: 0, z: 0}});
     expect(jump.causes).toEqual(['short-reconnect', 'game-time-jump', 'position-jump']);
@@ -298,7 +318,10 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
       expect(result.causes).toEqual(causes);
     });
   it('closes one trip and opens the next during the same loss without making either partial', () => {
-    const result = driving(s => [s.event(r.delivered()), s.event(r.jobCleared()), s.event(r.jobConfigured(otherJob()))], {ms: 8000});
+    const loss = driving(s => [s.event(r.delivered()), s.event(r.jobCleared()), s.event(r.jobConfigured(otherJob()))], {ms: 8000});
+    // The last retained event opens the trip, so its loss waits for the next input.
+    expect(loss.causes).toEqual(['short-reconnect']);
+    const result = {view: loss.view, causes: [...loss.causes, ...steps([loss.s.event(r.fined())], loss.state).causes]};
     expect([result.view.lastClosed?.recordingCompleteness, result.view.current?.recordingCompleteness, result.causes]).toEqual(['complete', 'unknown', ['short-reconnect', 'short-reconnect']]);
   });
   it('leaves a retained save load and a retained gap as losses', () => {
@@ -320,7 +343,7 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
   it('records an undecided loss as one when the game restarts', () => {
     const {s, trip, state} = lost(), second = new Script(ETS2_B);
     const result = steps([welcome(s), checkpoint(s), {kind: 'disconnected'}, sessionInput(second.welcome()), second.event(r.truckConfigured(), paused)], state);
-    expect(result.intervals).toEqual([{tripUuid: trip, kind: 'not-connected', startUtcMs: at(3), detail: {cause: 'disconnected', odometerDeltaM: null}}]);
+    expect(result.intervals).toEqual([{tripUuid: trip, kind: 'not-connected', startUtcMs: at(3), detail: {cause: 'disconnected', odometerDeltaM: null, undecided: true}}]);
   });
   it('drops an unsent annotation\'s source-clock bounds when a new plugin session starts', () => {
     const {s, trip, state} = lost(), second = new Script(ETS2_B);

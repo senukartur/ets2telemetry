@@ -109,6 +109,10 @@ describe('REG-008/009 engine 1 distance and fuel corpus', () => {
     const added = (id: string) => fold(scenario(id).readings).advances[3].added;
     expect([added('Q2-unlinked'), added('Q2-unlinked-jump')]).toEqual([F.distanceHole | F.fuelHole, F.distanceJump | F.distanceHole | F.fuelHole]);
   });
+  it('counts movement between two stops unless the readings are adjacent', () => {
+    const drive = (seconds: number) => fold([s(0, {odometerM: 1000, fuelL: 400, x: 0, speedMps: 0}), s(seconds, {odometerM: 1040, fuelL: 400, x: 40, speedMps: 0})]).advances[1];
+    expect([drive(4.9).added, drive(5).added, drive(5).point!.distanceM]).toEqual([F.distanceJump, 0, 40]);
+  });
   it('Q9 is unproven at the load and stays unavailable after a later load to a retained point', () => {
     // After Q9: on to 1100 m, then a load back to 1020 m, inside the first retained run; its k1 is the same save point.
     const readings = [...QUANTITY_SCENARIOS.find(scenario => scenario.id === 'Q9')!.readings, s(6, {odometerM: 1100, fuelL: 399.48, x: 100, gameClock: CLOCK_B}),

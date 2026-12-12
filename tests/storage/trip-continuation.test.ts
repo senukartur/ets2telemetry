@@ -1167,7 +1167,7 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       }
       expect(await client.close()).toEqual({clean: true});
     });
-  it.each(['none', 'as the job starts', 'before the first start', 'while driving', 'a minute while driving'] as const)(
+  it.each(['none', 'as the job starts', 'before the first start', 'while driving', 'a minute while driving', 'undecided at the restart'] as const)(
     'keeps a trip with one connection loss and a later game restart complete only below a minute of driving (REG-003): %s', async lost => {
       const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
       ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
@@ -1207,6 +1207,12 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       await observe(s.snapshot(state(before, 'running', '12346')));
       await commit(s.event(r.paused(), {...paused, advanceMs: 100}));
       await observe(s.snapshot(state(before, 'paused', '12346'), 100));
+      if (lost === 'undecided at the restart') {
+        // The game ends before the event retained from the loss arrives.
+        void s.event(r.fined(), paused);
+        succeeded(await recorder.openSession(s.welcome()));
+        await observe(s.checkpoint(job(), 1, state(before, 'paused', '12346'), revision));
+      }
       s = new Script(ETS2_B);
       succeeded(await recorder.openSession(s.welcome()));
       await observe(s.checkpoint(null, 0, paused, '1'));
@@ -1218,12 +1224,30 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       await commit(s.event(r.delivered()));
       const detail = ok(await client.journalTrip(uuid)), causes = ok(await client.journalIntervals(uuid, {limit: 100})).intervals.map(interval => [interval.kind, interval.cause]);
       expect([ok(await client.listTrips()).trips.length, ok(await client.journalTrips()).trips.length]).toEqual([2, 1]);
-      expect(detail.trip).toMatchObject({outcome: 'delivered', recordingCompleteness: lost === 'a minute while driving' ? 'partial' : 'complete'});
+      const real = lost === 'a minute while driving' || lost === 'undecided at the restart';
+      expect(detail.trip).toMatchObject({outcome: 'delivered', recordingCompleteness: real ? 'partial' : 'complete'});
       if (lost !== 'a minute while driving') expect(detail.trip.observedDistanceM).toEqual({available: true, value: 140});
       expect(causes.filter(([, cause]) => cause !== 'opened-at-load' && cause !== 'restart' && cause !== 'accounting-chain-break')).toEqual(
-        lost === 'none' ? [] : [lost === 'a minute while driving' ? ['not-connected', 'disconnected'] : ['discontinuity', 'short-reconnect']]);
+        lost === 'none' ? [] : [real ? ['not-connected', 'disconnected'] : ['discontinuity', 'short-reconnect']]);
       expect(await client.close()).toEqual({clean: true});
     });
+  it('stores the long loss of a trip that the last retained event opened (REG-003)', async () => {
+    const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
+    ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
+    const s = new Script(ETS2_A), recorder = new TripRecorderSink(client);
+    succeeded(await recorder.openSession(s.welcome()));
+    succeeded(recorder.observe(s.checkpoint(null), context));
+    succeeded(await recorder.commit(s.event(r.started()), context));
+    const configured = s.event(r.jobConfigured()), uuid = tripUuidFor(s.session, configured.data.eventSeq);
+    // More than a minute of driving follows the configuration before the connection returns.
+    void s.snapshot({}, 61_000);
+    succeeded(await recorder.openSession(s.welcome()));
+    succeeded(recorder.observe(s.checkpoint(job(), 1), context));
+    for (const event of [configured, s.event(r.fined()), s.event(r.delivered())]) succeeded(await recorder.commit(event, context));
+    expect(ok(await client.journalTrip(uuid)).trip).toMatchObject({outcome: 'delivered', recordingCompleteness: 'partial'});
+    expect(ok(await client.journalIntervals(uuid, {limit: 100})).intervals.map(interval => interval.cause)).toContain('opened-before-attach');
+    expect(await client.close()).toEqual({clean: true});
+  });
   it.each([31, 32])('preserves delivered recording coverage only for the supported roadside time advance (%i min)', async minutes => {
     const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS});
     const s = new Script(ETS2_A), context = {receivedUtcMs: 1000};
