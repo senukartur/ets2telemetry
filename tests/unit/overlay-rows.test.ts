@@ -5,7 +5,7 @@ import {DEFAULT_OVERLAY_SECTIONS, OVERLAY_PRESETS, OVERLAY_SECTION_IDS} from '..
 import {
   CARD_BORDER_CSS, CARD_HEADER_GAP_CSS, CARD_HEADER_HEIGHT_CSS, CARD_PADDING_X_CSS, CARD_PADDING_Y_CSS, CARD_ROW_HEIGHT_CSS, CARD_SIGN_SLOT_CSS, cardHeroHeightCss, CLUSTER_GAUGE_SIZE_CSS,
   CLUSTER_PANEL_BORDER_CSS, CLUSTER_PANEL_PADDING_X_CSS, CLUSTER_PANEL_PADDING_Y_CSS, CLUSTER_ROW_GAP_CSS, CLUSTER_ROW_HEIGHT_CSS,
-  CLUSTER_TAG_ROW_HEIGHT_CSS, HARD_MODE_ROWS, HUD_LINE_GAP_CSS, HUD_LINE_HEIGHT_CSS, HUD_TAG_ROW_HEIGHT_CSS, LAYOUT_BORDER_CSS, layoutContentCss, layoutReservedCss,
+  CLUSTER_TAG_ROW_HEIGHT_CSS, OVERLAY_STATUS_ROWS, HUD_LINE_GAP_CSS, HUD_LINE_HEIGHT_CSS, HUD_TAG_ROW_HEIGHT_CSS, LAYOUT_BORDER_CSS, layoutContentCss, layoutReservedCss,
   layoutRowCount, ROW_LAYOUTS
 } from '../../apps/desktop/src/overlay-rows';
 
@@ -41,28 +41,28 @@ it('fixes the hand-written row constants of each layout', () => {
   expect({tags: HUD_TAG_ROW_HEIGHT_CSS, gap: HUD_LINE_GAP_CSS, line: HUD_LINE_HEIGHT_CSS}).toEqual({tags: 20, gap: 2, line: 22});
   expect(LAYOUT_BORDER_CSS).toEqual({card: 1, cluster: 1, hud: 0});
   expect(ROW_LAYOUTS).toEqual(['card', 'cluster', 'hud']);
-  expect(HARD_MODE_ROWS).toBe(1);
+  expect(OVERLAY_STATUS_ROWS).toBe(2);
   expect(CARD_SIGN_SLOT_CSS).toBe(74);
 });
 
 it.each([
-  {name: 'every section', sections: ALL, n: 19, m: 15, card: 528, cluster: 374, hud: 500},
-  {name: 'every section but cargo damage', sections: WITHOUT_CARGO_DAMAGE, n: 18, m: 14, card: 504, cluster: 353, hud: 476},
-  {name: 'every section but the speed limit', sections: WITHOUT_LIMIT, n: 16, m: 13, card: 456, cluster: 332, hud: 428},
-  {name: 'every section but the speed limit and cruise control', sections: WITHOUT_CRUISE, n: 15, m: 12, card: 432, cluster: 311, hud: 404},
-  {name: 'every section but the speed limit, cruise control and the break', sections: WITHOUT_BREAK, n: 14, m: 11, card: 408, cluster: 290, hud: 380},
-  {name: 'the break alone', sections: only('mandatory-break'), n: 1, m: 1, card: 96, cluster: 80, hud: 68},
-  {name: 'cruise control alone', sections: only('cruise-control'), n: 1, m: 1, card: 96, cluster: 80, hud: 68},
-  {name: 'the speed limit alone', sections: only('speed-limit'), n: 1, m: 0, card: 146, cluster: 59, hud: 68},
-  {name: 'every section without distance driven', sections: WITHOUT_DRIVEN, n: 13, m: 10, card: 384, cluster: 269, hud: 356},
-  {name: 'every section without range and distance driven', sections: WITHOUT_RANGE_AND_DRIVEN, n: 12, m: 9, card: 360, cluster: 248, hud: 332},
-  {name: 'also without game time', sections: ALSO_WITHOUT_GAME_TIME, n: 11, m: 8, card: 336, cluster: 227, hud: 308},
-  {name: 'job-focus', sections: OVERLAY_PRESETS['job-focus'], n: 7, m: 5, card: 240, cluster: 164, hud: 212},
-  {name: 'driving-only', sections: OVERLAY_PRESETS['driving-only'], n: 7, m: 3, card: 240, cluster: 122, hud: 212},
-  {name: 'speed only', sections: only('speed'), n: 1, m: 0, card: 96, cluster: 59, hud: 68}
+  {name: 'every section', sections: ALL, n: 19, m: 15, card: 552, cluster: 395, hud: 524},
+  {name: 'every section but cargo damage', sections: WITHOUT_CARGO_DAMAGE, n: 18, m: 14, card: 528, cluster: 374, hud: 500},
+  {name: 'every section but the speed limit', sections: WITHOUT_LIMIT, n: 16, m: 13, card: 480, cluster: 353, hud: 452},
+  {name: 'every section but the speed limit and cruise control', sections: WITHOUT_CRUISE, n: 15, m: 12, card: 456, cluster: 332, hud: 428},
+  {name: 'every section but the speed limit, cruise control and the break', sections: WITHOUT_BREAK, n: 14, m: 11, card: 432, cluster: 311, hud: 404},
+  {name: 'the break alone', sections: only('mandatory-break'), n: 1, m: 1, card: 120, cluster: 101, hud: 92},
+  {name: 'cruise control alone', sections: only('cruise-control'), n: 1, m: 1, card: 120, cluster: 101, hud: 92},
+  {name: 'the speed limit alone', sections: only('speed-limit'), n: 1, m: 0, card: 170, cluster: 80, hud: 92},
+  {name: 'every section without distance driven', sections: WITHOUT_DRIVEN, n: 13, m: 10, card: 408, cluster: 290, hud: 380},
+  {name: 'every section without range and distance driven', sections: WITHOUT_RANGE_AND_DRIVEN, n: 12, m: 9, card: 384, cluster: 269, hud: 356},
+  {name: 'also without game time', sections: ALSO_WITHOUT_GAME_TIME, n: 11, m: 8, card: 360, cluster: 248, hud: 332},
+  {name: 'job-focus', sections: OVERLAY_PRESETS['job-focus'], n: 7, m: 5, card: 264, cluster: 185, hud: 236},
+  {name: 'driving-only', sections: OVERLAY_PRESETS['driving-only'], n: 7, m: 3, card: 264, cluster: 143, hud: 236},
+  {name: 'speed only', sections: only('speed'), n: 1, m: 0, card: 120, cluster: 80, hud: 92}
 ])('reserves $card / $cluster / $hud CSS px for $name', ({sections, n, m, card, cluster, hud}) => {
   expect({card: layoutRowCount('card', sections), cluster: layoutRowCount('cluster', sections), hud: layoutRowCount('hud', sections)})
-    .toEqual({card: n + 1, cluster: m + 1, hud: n + 1});
+    .toEqual({card: n + 2, cluster: m + 2, hud: n + 2});
   expect({card: layoutReservedCss('card', sections), cluster: layoutReservedCss('cluster', sections), hud: layoutReservedCss('hud', sections)})
     .toEqual({card, cluster, hud});
   // The content height leaves out the outer border on both sides: 2 px for the card and the cluster's panel, none for the HUD.
@@ -72,30 +72,29 @@ it.each([
 
 it('counts every enabled section in the cluster panel when no gauge section is enabled', () => {
   const panelOnly = {...ALL, speed: false, gear: false, rpm: false};
-  expect(layoutRowCount('cluster', panelOnly)).toBe(16);
-  expect(layoutReservedCss('cluster', panelOnly)).toBe(374);
-  expect(layoutReservedCss('cluster', only('gear'))).toBe(59);
-  expect(layoutReservedCss('cluster', only('fuel'))).toBe(80);
+  expect(layoutRowCount('cluster', panelOnly)).toBe(17);
+  expect(layoutReservedCss('cluster', panelOnly)).toBe(395);
+  expect(layoutReservedCss('cluster', only('gear'))).toBe(80);
+  expect(layoutReservedCss('cluster', only('fuel'))).toBe(101);
 });
 
 // ET-084: the card's hero height for each of the eight subsets of speed (S), gear (G) and RPM (R) with the sign (L): one
 // 24 px row per part plus one for the sign, at least the 74 px slot. Hand-derived: three parts + L is 96, surplus 0; two parts +
-// L is 74, surplus 74 − 72 = 2; one part + L is 74, surplus 74 − 48 = 26; L alone is 74, surplus 74 − 24 = 50. The content is
-// 46 + 24 × (parts + the sign + the Hard Mode row) + the surplus, so 46 + 120 = 166 for all four and 144 for every other subset
-// (46 + 96 + 2, 46 + 72 + 26, 46 + 48 + 50), and the reserve 2 px more.
+// L is 74, surplus 74 − 72 = 2; one part + L is 74, surplus 74 − 48 = 26; L alone is 74, surplus 74 − 24 = 50.
+// The content is the 46 px shell, the hero and two 24 px status rows. The reserve adds 2 px for borders.
 it.each([
-  {parts: ['speed', 'gear', 'rpm'], hero: 96, content: 166}, {parts: ['speed', 'gear'], hero: 74, content: 144}, {parts: ['speed', 'rpm'], hero: 74, content: 144},
-  {parts: ['gear', 'rpm'], hero: 74, content: 144}, {parts: ['speed'], hero: 74, content: 144}, {parts: ['gear'], hero: 74, content: 144}, {parts: ['rpm'], hero: 74, content: 144},
-  {parts: [], hero: 74, content: 144}
+  {parts: ['speed', 'gear', 'rpm'], hero: 96, content: 190}, {parts: ['speed', 'gear'], hero: 74, content: 168}, {parts: ['speed', 'rpm'], hero: 74, content: 168},
+  {parts: ['gear', 'rpm'], hero: 74, content: 168}, {parts: ['speed'], hero: 74, content: 168}, {parts: ['gear'], hero: 74, content: 168}, {parts: ['rpm'], hero: 74, content: 168},
+  {parts: [], hero: 74, content: 168}
 ] as {parts: OverlaySectionId[]; hero: number; content: number}[])('sizes the card hero $hero px for $parts with the speed limit sign', ({parts, hero, content}) => {
   expect(cardHeroHeightCss(parts.length, true)).toBe(hero);
   const sections = only(...parts, 'speed-limit');
   expect(layoutContentCss('card', sections)).toBe(content);
   expect(layoutReservedCss('card', sections)).toBe(content + 2);
-  expect(layoutRowCount('card', sections)).toBe(parts.length + 2);
+  expect(layoutRowCount('card', sections)).toBe(parts.length + 3);
   // The sign never changes the other layouts' rows beyond its own HUD line.
-  expect(layoutRowCount('cluster', sections)).toBe(1);
-  expect(layoutRowCount('hud', sections)).toBe(parts.length + 2);
+  expect(layoutRowCount('cluster', sections)).toBe(2);
+  expect(layoutRowCount('hud', sections)).toBe(parts.length + 3);
 });
 it.each([[3, 72], [2, 48], [1, 24], [0, 0]])('keeps the hero at one 24 px row per part without the sign: %d parts are %d px', (parts, hero) => {
   expect(cardHeroHeightCss(parts, false)).toBe(hero);

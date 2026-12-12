@@ -9,7 +9,7 @@ import {STRIP_BORDER_CSS, STRIP_ROW_HEIGHT_CSS, stripCssHeight, stripRowCount} f
 // ET-045e decisions Z2-Z4). Pure: the input is the game's client area already converted from physical pixels to
 // Electron DIP by `screen.screenToDipRect`; the output is the overlay window's DIP bounds inside that area, or undefined
 // when the layout does not fit and the overlay must hide. Every layout's size depends on its enabled sections, never on
-// their values; the fixed Hard Mode indicator (ET-070) adds the same reserve whatever its state.
+// their values. Hard Mode and qualification have a fixed reserve across states.
 //
 // Two numbers describe the size (ET-045e decision Z2). `scale` is the user's setting from the placement (1 is 100%);
 // the exported functions below take it. `zoom` = overlayZoom(scale) = scale × 0.7 is the overlay document's zoom factor
@@ -107,8 +107,8 @@ export function overlaySize(layout: OverlayLayout, client: DipRect, scale: numbe
 
 /**
  * The size the overlay window is created with at this scale setting, before any client area is known. The card,
- * cluster and HUD have the size `overlaySize` gives them: with every section and the Hard Mode row at the setting 1
- * (zoom 0.7) the card is 210 × 337, the cluster 308 × 232 and the HUD 224 × 315. The strip is round(1280 × max(1, scale))
+ * cluster and HUD have the size `overlaySize` gives them: with every section at the setting 1 (zoom 0.7), the card
+ * is 210 × 387, the cluster 308 × 278 and the HUD 224 × 367. The strip is round(1280 × max(1, scale))
  * wide and as high as its enabled sections need at that width's CSS width floor(width / zoom), 1280 × 82 at the setting 1
  * with every section.
  */
@@ -128,9 +128,9 @@ export function overlayWindowSize(layout: OverlayLayout, scale: number, sections
  * strip: full available client width (client width − 32), 8 below the top edge; the height follows the enabled sections
  * and the width (56 high with every section in a 1920 DIP client), and the strip needs width ≥ 336 + 32 and height ≥ its
  * own height + 16.
- * card: top right with 16 margins; 210 × 337 with every section (never below 210 × 252), so it needs 242 × 369.
- * cluster: bottom left with 16 margins; 308 × 232 with every section (never below 308 × 154), so it needs 340 × 264.
- * hud: top left with 16 margins; 224 × 315 with every section (never below 224 × 224), so it needs 256 × 347.
+ * card: top right with 16 margins; 210 × 387 with every section (never below 210 × 252), so it needs 242 × 419.
+ * cluster: bottom left with 16 margins; 308 × 278 with every section (never below 308 × 154), so it needs 340 × 310.
+ * hud: top left with 16 margins; 224 × 367 with every section (never below 224 × 224), so it needs 256 × 399.
  * The card, cluster and HUD heights follow their enabled sections and include the Hard Mode row (ET-012d, ET-070).
  */
 export function overlayBounds(layout: OverlayLayout, client: DipRect, placement: OverlayPlacement = DEFAULT_OVERLAY_PLACEMENTS[layout],

@@ -9,11 +9,26 @@ import {qualificationCurrentHardMode,qualificationGuideCue,sanitizeOverlayQualif
 import type {OverlayPresentation} from '../../packages/contracts/src';
 import type {QualificationPreview} from '../../packages/contracts/src/qualification';
 const base:OverlayPresentation={source:'ETS2',origin:'game',status:'connected',speed:'0',fuel:'0',speedUnit:'km/h',fuelUnit:'L',freshness:'current',layout:'strip',paused:false,sections:[],editing:false,hardMode:{state:'active'}};
-it.each(['strip','card','cluster','hud'] as const)('REG-009/016 renders independent icon-only Medal cues in %s without controls',layout=>{
-  for(const language of ['en','ru'] as const)for(const qualification of ['pass','fail','neutral'] as const){
-    const html=renderToStaticMarkup(React.createElement(OverlayContent,{view:overlayView({...base,layout,language,qualification})}));
-    expect(html).toContain('lucide-medal');expect(html).toContain(`data-state="${qualification}" role="img"`);expect(html).toContain(language==='ru'?'Предварительная квалификация':'Provisional qualification');expect(html).not.toMatch(/<(?:button|input)|tabindex=/);expect(html).toContain('overlay-hard-mode');
+it.each(['strip', 'card', 'cluster', 'hud'] as const)('REG-009/016 renders the qualification label and verdict in %s without controls', layout => {
+  const label = layout === 'strip' ? 'QL' : 'Qualification';
+  for (const language of ['en', 'ru'] as const) for (const [qualification, cue, icon] of [
+    ['pass', 'check', 'lucide-check'], ['fail', 'cross', 'lucide-x'], ['neutral', 'none', null]
+  ] as const) {
+    const html = renderToStaticMarkup(React.createElement(OverlayContent, {view: overlayView({...base, layout, language, qualification})}));
+    const indicator = html.slice(html.indexOf('data-testid="overlay-qualification"'));
+    expect(html.indexOf('data-testid="overlay-qualification"')).toBeGreaterThan(html.indexOf('data-testid="overlay-hard-mode"'));
+    expect(indicator).toContain(`data-state="${qualification}"`);
+    expect(indicator).toContain('role="img"');
+    expect(indicator).toMatch(new RegExp(`>${label}<`));
+    expect(indicator).toContain('lucide-medal');
+    expect(indicator).toContain(`data-cue="${cue}"`);
+    expect(indicator).toContain(language === 'ru' ? 'Предварительная квалификация' : 'Provisional qualification');
+    if (icon) expect(indicator).toContain(icon);
+    else expect(indicator).not.toMatch(/lucide-(?:check|x)\b/);
+    expect(html).not.toMatch(/<(?:button|input)|tabindex=/);
   }
+  const withoutCompanion = renderToStaticMarkup(React.createElement(OverlayContent, {view: overlayView({...base, layout})}));
+  expect(withoutCompanion).not.toContain('overlay-qualification');
 });
 it('REG-010/016 retires quiet positive cues and rejects malformed indicators',()=>{
   expect(staleOverlay({...base,qualification:'pass'}).qualification).toBe('neutral');expect(overlayView(base).qualification).toBeUndefined();

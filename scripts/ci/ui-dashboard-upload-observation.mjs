@@ -347,7 +347,13 @@ export async function runDashboardUploadUiFixture(config, progress) {
       for(const layout of ['strip','card','cluster','hud']){
         await page.getByTestId(`fixture.layout.${layout}`).click();
         for(const cue of ['pass','fail','neutral']){
-          await page.getByTestId(`fixture.cue.${cue}`).click();await expect(page.locator('.overlay .qualification-medal')).toHaveAttribute('data-state',cue);
+          await page.getByTestId(`fixture.cue.${cue}`).click();
+          const indicator = page.getByTestId('overlay-qualification');
+          await expect(indicator).toHaveAttribute('data-state', cue);
+          await expect(indicator).toHaveText(layout === 'strip' ? 'QL' : 'Qualification');
+          const mark = indicator.locator('.overlay-status-cue');
+          await expect(mark).toHaveAttribute('data-cue', cue === 'pass' ? 'check' : cue === 'fail' ? 'cross' : 'none');
+          await expect(mark.locator('svg')).toHaveCount(cue === 'neutral' ? 0 : 1);
           const file=`qualification-overlay-${language}-${layout}-${cue}.png`;await page.screenshot({path:path.join(config.output,file)});record.qualificationShots.push(file);
         }
       }

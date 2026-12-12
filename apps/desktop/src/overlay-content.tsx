@@ -1,7 +1,7 @@
 import React, {Fragment} from 'react';
-import {QualificationMedal} from './qualification/medal';
-import {HardModeCue, HardModeIcon, SectionIcon, TagIcon} from './overlay-icons';
-import {STRIP_FIXED_WIDTH_SECTIONS, STRIP_HARD_MODE_MAX_WIDTH_CSS, STRIP_ITEM_MAX_WIDTH_CSS, STRIP_TAG_MAX_WIDTH_CSS} from './overlay-strip';
+import {Medal} from 'lucide-react';
+import {StatusCue, HardModeIcon, SectionIcon, TagIcon} from './overlay-icons';
+import {STRIP_FIXED_WIDTH_SECTIONS, STRIP_STATUS_MAX_WIDTH_CSS, STRIP_ITEM_MAX_WIDTH_CSS, STRIP_TAG_MAX_WIDTH_CSS} from './overlay-strip';
 import {overlayCardParts, type OverlayHardModeItem, type OverlayItem, type OverlayTag, type OverlayView} from './overlay-view';
 
 /** Ring geometry of the cluster's RPM gauge in SVG user units. */
@@ -18,8 +18,27 @@ function Value({item}: {item: OverlayItem}) {
   </span>;
 }
 /** The card and cluster row value of the Hard Mode indicator ("13/13", "N/13", empty or "lost") and its cue slot (ET-070). */
-function HardModeValue({item,qualification}: {item: OverlayHardModeItem;qualification?:OverlayView['qualification']}) {
-  return <span className="overlay-value-group"><strong className="overlay-value">{item.rowValue}</strong><HardModeCue cue={item.cue} />{qualification?<QualificationMedal cue={qualification.cue} label={qualification.name}/>:null}</span>;
+function HardModeValue({item}: {item: OverlayHardModeItem}) {
+  return <span className="overlay-value-group"><strong className="overlay-value">{item.rowValue}</strong><StatusCue cue={item.cue} /></span>;
+}
+
+function QualificationIndicator({item, layout}: {item: OverlayView['qualification']; layout: OverlayView['layout']}) {
+  if (!item) return null;
+  const marks = {'data-testid': 'overlay-qualification', 'data-state': item.cue, 'aria-label': item.name, role: 'img'} as const;
+  const cue = <StatusCue cue={item.cue === 'pass' ? 'check' : item.cue === 'fail' ? 'cross' : 'none'} />;
+  const medal = <Medal className="overlay-icon" size={layout === 'strip' ? 16 : 14} aria-hidden="true" focusable="false" />;
+  if (layout === 'strip') return <span className="overlay-item overlay-group-start overlay-qualification" {...marks}>
+    {medal}<span className="overlay-value">QL</span>{cue}
+  </span>;
+  if (layout === 'card') return <div className="overlay-row overlay-qualification" {...marks}>
+    <dt>{medal}Qualification</dt><dd><span className="overlay-value-group">{cue}</span></dd>
+  </div>;
+  if (layout === 'cluster') return <div className="overlay-panel-row overlay-qualification" {...marks}>
+    <span className="overlay-label">{medal}Qualification</span><span className="overlay-value-group">{cue}</span>
+  </div>;
+  return <div className="overlay-hud-line overlay-qualification" {...marks}>
+    {medal}<span className="overlay-label">Qualification</span>{cue}
+  </div>;
 }
 /**
  * The next mandatory break's urgency marks (ET-052 MB10): `data-urgency` (the stylesheet colours soon orange and due red
@@ -83,12 +102,12 @@ function Strip({view}: {view: OverlayView}) {
         </span>;
       })}
     </Fragment>)}
-    {/* ET-070: the fixed Hard Mode indicator after every section, with its own divider and the width main reserved for it. */}
-    <span className={view.groups.length ? 'overlay-item overlay-group-start overlay-hard-mode' : 'overlay-item overlay-hard-mode'} {...hardModeMarks(view.hardMode)}
-      style={{maxWidth: STRIP_HARD_MODE_MAX_WIDTH_CSS}}>
-      <HardModeIcon /><HardModeShort item={view.hardMode} className="overlay-value" /><HardModeCue cue={view.hardMode.cue} />
-      {view.qualification?<QualificationMedal cue={view.qualification.cue} label={view.qualification.name}/>:null}
-    </span>
+    <div className="overlay-strip-status" style={{maxWidth: STRIP_STATUS_MAX_WIDTH_CSS}}>
+      <span className={view.groups.length ? 'overlay-item overlay-group-start overlay-hard-mode' : 'overlay-item overlay-hard-mode'} {...hardModeMarks(view.hardMode)}>
+        <HardModeIcon /><HardModeShort item={view.hardMode} className="overlay-value" /><StatusCue cue={view.hardMode.cue} />
+      </span>
+      <QualificationIndicator item={view.qualification} layout="strip" />
+    </div>
   </div>;
 }
 
@@ -110,8 +129,9 @@ function CardLayout({view}: {view: OverlayView}) {
         <dt><SectionIcon id={item.id} size={14} />{item.label}</dt><dd><Value item={item} /></dd>
       </div>)}
       <div className="overlay-row overlay-hard-mode" {...hardModeMarks(view.hardMode)}>
-        <dt><HardModeIcon size={14} />{view.hardMode.label}</dt><dd><HardModeValue item={view.hardMode} qualification={view.qualification}/></dd>
+        <dt><HardModeIcon size={14} />{view.hardMode.label}</dt><dd><HardModeValue item={view.hardMode} /></dd>
       </div>
+      <QualificationIndicator item={view.qualification} layout="card" />
     </dl>
   </div>;
 }
@@ -155,8 +175,9 @@ function Cluster({view}: {view: OverlayView}) {
         <span className="overlay-label"><SectionIcon id={item.id} size={14} />{item.short}</span><Value item={item} />
       </div>)}
       <div className="overlay-panel-row overlay-hard-mode" {...hardModeMarks(view.hardMode)}>
-        <span className="overlay-label"><HardModeIcon size={14} />{view.hardMode.label}</span><HardModeValue item={view.hardMode} qualification={view.qualification}/>
+        <span className="overlay-label"><HardModeIcon size={14} />{view.hardMode.label}</span><HardModeValue item={view.hardMode} />
       </div>
+      <QualificationIndicator item={view.qualification} layout="cluster" />
     </div>
   </div>;
 }
@@ -175,9 +196,9 @@ function Hud({view}: {view: OverlayView}) {
     <div className="overlay-hud-line overlay-hard-mode" {...hardModeMarks(view.hardMode)}>
       <HardModeIcon size={14} /><HardModeShort item={view.hardMode} className="overlay-label" />
       {view.hardMode.hudValue ? <span className="overlay-value-group"><strong className="overlay-value">{view.hardMode.hudValue}</strong></span> : null}
-      <HardModeCue cue={view.hardMode.cue} />
-      {view.qualification?<QualificationMedal cue={view.qualification.cue} label={view.qualification.name}/>:null}
+      <StatusCue cue={view.hardMode.cue} />
     </div>
+    <QualificationIndicator item={view.qualification} layout="hud" />
   </div>;
 }
 

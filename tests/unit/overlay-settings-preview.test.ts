@@ -28,8 +28,8 @@ it.each(['en', 'ru'] as const)('shares enabled order, localized values, Hard Mod
     for (const id of driving) expect(html.match(new RegExp(`data-testid="overlay-section-${id}"`, 'g')), id).toHaveLength(1);
     expect(html).not.toContain('data-testid="overlay-section-cargo"');
     expect(html.match(/data-testid="overlay-hard-mode"/g)).toHaveLength(1);
-    expect(html.match(/class="qualification-medal /g)).toHaveLength(1);
-    expect(html).toContain('data-state="pass" role="img"');
+    expect(html.match(/data-testid="overlay-qualification"/g)).toHaveLength(1);
+    expect(html).toContain('data-testid="overlay-qualification" data-state="pass"');
     expect(html).toContain(escaped(language === 'ru' ? 'Предварительная квалификация: соответствует' : 'Provisional qualification: pass'));
     expect(html.indexOf('data-testid="overlay-hard-mode"')).toBeGreaterThan(html.indexOf('data-testid="overlay-section-range"'));
     expect(html).toContain(escaped(language === 'ru' ? 'Пример данных · не текущая телеметрия' : 'Example data · not live telemetry'));
@@ -111,9 +111,9 @@ it.each([0.5, 1, 3])('contains all enabled rows at scale %s using the production
 it('fits the fixed status footer in a narrow 300% preview even when only gear is enabled', () => {
   const sections = Object.fromEntries(Object.keys(DEFAULT_OVERLAY_SETTINGS.sections).map(id => [id, id === 'gear'])) as typeof DEFAULT_OVERLAY_SETTINGS.sections;
   const size = overlayPreviewSize({...DEFAULT_OVERLAY_SETTINGS, layout: 'strip', sections}, 3, 220);
-  // The 160 px footer needs 188 CSS px with the padding/border allowance. Two 112 px tags, gear and the footer each
-  // take a separate row in the 162 px inner width: 4 x 38 + 2 = 154, rather than the clipped one-row fallback.
-  expect(size.cssWidth).toBe(188);
+  // The 190 px footer needs 218 CSS px with the padding/border allowance. Two 112 px tags, gear and the footer each
+  // take a separate row in the 192 px inner width: 4 x 38 + 2 = 154, rather than the clipped one-row fallback.
+  expect(size.cssWidth).toBe(218);
   expect(size.cssHeight).toBe(154);
   expect(size.width).toBe(220);
 });

@@ -198,10 +198,11 @@ describe('TripTable (ET-076)', () => {
     expect(html.match(/<th[^>]*yu-journal-status/g)).toHaveLength(3);
   });
 
-  it('places the qualification medal right after the Hard Mode badge in the cargo cell, not in the site cell', () => {
+  it('places the icon-only qualification badge after Hard Mode in the cargo cell', () => {
     const qualified: JournalTripSync = {...sync, rows: [{...sentRow, qualification: {current: {availability: 'retained', outcome: 'pass'}, awaiting: false}}]};
     const html = render([{...ITEM, isHardMode: true}], 'en', qualified), cargo = cell(html, 2);
-    expect(cargo).toMatch(/data-testid="hard-mode-badge"[^>]*>.*?<span>HM<\/span><\/span><span data-testid="journal-qualification"><span class="qualification-medal[^"]*" data-state="pass" role="img" aria-label="My qualification: [^"]+"/);
+    expect(cargo).toMatch(/data-testid="hard-mode-badge"[^>]*>.*?<span>HM<\/span><\/span><span[^>]*data-testid="journal-qualification"/);
+    expect(cargo).toMatch(/data-testid="journal-qualification" data-state="pass" role="img" aria-label="My qualification: Pass" title="My qualification: Pass"><svg[^>]*lucide-medal[^>]*>.*?<\/svg><\/span>/);
     expect(cell(html, 9)).toContain('data-testid="journal-row-sync"');
     expect(cell(html, 9)).not.toContain('qualification');
     // Without a retained result the row has no medal, and without Hard Mode the medal still follows the cargo marks.

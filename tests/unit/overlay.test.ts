@@ -290,13 +290,13 @@ it('keeps metric without a game and the fixture game profile for synthetic sourc
 });
 // Each layout has its own anchor inside the client (-960, 0, 960 x 540 DIP). At setting 1 (zoom 0.7),
 // the strip's CSS inner width is 1298 and reserves four rows / 109 DIP.
-// Card is 210 x 371, cluster 308 x 263 and HUD 224 x 350.
-// Card x is -226; the bottom-anchored cluster y is 540 - 16 - 263 = 261.
+// Card is 210 x 387, Cluster 308 x 278 and HUD 224 x 367.
+// Card x is -226; the bottom-anchored cluster y is 540 - 16 - 278 = 246.
 it.each([
   {layout: 'strip' as const, bounds: {x: -944, y: 8, width: 928, height: 109}},
-  {layout: 'card' as const, bounds: {x: -226, y: 16, width: 210, height: 371}},
-  {layout: 'cluster' as const, bounds: {x: -944, y: 261, width: 308, height: 263}},
-  {layout: 'hud' as const, bounds: {x: -944, y: 16, width: 224, height: 350}}
+  {layout: 'card' as const, bounds: {x: -226, y: 16, width: 210, height: 387}},
+  {layout: 'cluster' as const, bounds: {x: -944, y: 246, width: 308, height: 278}},
+  {layout: 'hud' as const, bounds: {x: -944, y: 16, width: 224, height: 367}}
 ])('places the $layout layout at its own anchor and shows it without focus', ({layout, bounds}) => {
   const {window, overlay} = controller(layout); overlay.loaded(true); overlay.update(live());
   expect(window.setBounds.mock.calls).toEqual([[bounds]]); raisedAfterShow(window); noActivation(window);
@@ -305,7 +305,7 @@ it('re-places a visible overlay for a new layout and re-asserts topmost without 
   const {window, screen, overlay} = controller(); overlay.loaded(true); overlay.update(live());
   window.setAlwaysOnTop.mockClear(); window.moveTop.mockClear();
   overlay.setLayout('card');
-  expect(window.setBounds.mock.calls).toEqual([[{x: -944, y: 8, width: 928, height: 109}], [{x: -226, y: 16, width: 210, height: 371}]]);
+  expect(window.setBounds.mock.calls).toEqual([[{x: -944, y: 8, width: 928, height: 109}], [{x: -226, y: 16, width: 210, height: 387}]]);
   expect(window.setAlwaysOnTop.mock.calls).toEqual([[true, 'screen-saver']]); expect(window.moveTop).toHaveBeenCalledOnce();
   expect(window.setBounds.mock.invocationCallOrder[1]).toBeLessThan(window.setAlwaysOnTop.mock.invocationCallOrder[0]);
   expect(window.showInactive).toHaveBeenCalledOnce(); expect(screen.screenToDipRect).toHaveBeenCalledTimes(2); noActivation(window);
@@ -323,17 +323,17 @@ it('never shows or raises a hidden overlay when the layout changes', () => {
   expect(window.setBounds).not.toHaveBeenCalled(); expect(window.hide).not.toHaveBeenCalled();
 });
 it('hides when the chosen layout does not fit the client area and shows again when one fits', () => {
-  // A 960 x 295 DIP client fits the strip and the 263 DIP cluster plus its margins. The taller card and HUD do not fit.
+  // A 960 x 310 DIP client fits the strip and the 278 DIP cluster plus its margins. The taller card and HUD do not fit.
   const {window, overlay} = controller(), current = live();
   const metadata = current.observation!.state.window;
   if (!metadata.available) throw new Error('Expected metadata');
-  metadata.value.height = 590; overlay.loaded(true); overlay.update(current);
+  metadata.value.height = 620; overlay.loaded(true); overlay.update(current);
   expect(window.showInactive).toHaveBeenCalledOnce();
   window.hide.mockClear(); overlay.setLayout('card'); expect(window.hide).toHaveBeenCalledOnce();
   overlay.update(current); expect(window.showInactive).toHaveBeenCalledOnce();
   overlay.setLayout('hud'); expect(window.showInactive).toHaveBeenCalledOnce();
   overlay.setLayout('cluster');
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 16, width: 308, height: 263});
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 16, width: 308, height: 278});
   expect(window.showInactive).toHaveBeenCalledTimes(2); raisedAfterShow(window); noActivation(window);
 });
 
@@ -423,7 +423,7 @@ it('makes the edit overlay interactive before an inactive show and raises it aft
     'setAlwaysOnTop', 'moveTop']);
   expect(sequence.every(index => index >= 0)).toBe(true);
   expect([...sequence].sort((left, right) => left - right)).toEqual(sequence);
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 291, width: 308, height: 233});
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 276, width: 308, height: 248});
   expect(window.show).not.toHaveBeenCalled(); expect(window.focus).not.toHaveBeenCalled();
   assertInvariant(tracked, true);
 });
@@ -505,33 +505,32 @@ it('does not move the window while it is dragged and snaps a drop past the edges
   const tracked = trackedController('cluster', {x: 0.5, y: 0.5, scale: 1}), {overlay, window} = tracked;
   editing(tracked);
   // x = −960 + 16 + 310 = −634, y = 16 + 138 = 154 (ET-071: free height 540 − 32 − 232 = 276).
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -634, y: 154, width: 308, height: 233});
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -634, y: 146, width: 308, height: 248});
   overlay.moveStarted(); window.setBounds.mockClear();
   // The game window moves while the user drags: nothing is placed until the drag ends.
   tracked.metadata.x += 200; overlay.update(tracked.current); tracked.metadata.x -= 200; overlay.update(tracked.current);
   expect(window.setBounds).not.toHaveBeenCalled();
-  overlay.moved({x: -2000, y: 9999, width: 308, height: 233});
-  expect(window.setBounds.mock.calls).toEqual([[{x: -944, y: 291, width: 308, height: 233}]]);
+  overlay.moved({x: -2000, y: 9999, width: 308, height: 248});
+  expect(window.setBounds.mock.calls).toEqual([[{x: -944, y: 276, width: 308, height: 248}]]);
   expect(overlay.endEdit()).toEqual({x: 0, y: 1, scale: 1});
 });
 it('keeps a drop inside the client area where it was dropped', () => {
   const tracked = trackedController('cluster', {x: 0.5, y: 0.5, scale: 1}), {overlay, window} = tracked;
   editing(tracked); overlay.moveStarted(); window.setBounds.mockClear();
   // The native drag moved the window itself (ET-045c: the controller verifies against its actual bounds).
-  window.bounds = {x: -600, y: 200, width: 308, height: 233}; overlay.moved({x: -600, y: 200, width: 308, height: 233});
-  // (-600 + 944) / 620 = 0.55484 and (ET-071) (200 - 16) / 275 = 0.66909, rounded to four decimals; the window stays where it was dropped.
+  window.bounds = {x: -600, y: 200, width: 308, height: 248}; overlay.moved({x: -600, y: 200, width: 308, height: 248});
+  // (-600 + 944) / 620 and (200 - 16) / 260 round to 0.5548 and 0.7077.
   expect(window.setBounds).not.toHaveBeenCalled();
-  expect(overlay.endEdit()).toEqual({x: 0.5548, y: 0.6691, scale: 1});
+  expect(overlay.endEdit()).toEqual({x: 0.5548, y: 0.7077, scale: 1});
 });
 it('applies the edited scale as zoom factor and size, and reports a scale that does not fit as too large', () => {
   const tracked = trackedController('cluster', {x: 0.5, y: 0.5, scale: 1}), {overlay, window} = tracked;
   editing(tracked); tracked.calls.length = 0;
   expect(overlay.setEditScale(1.5)).toEqual({active: true, layout: 'cluster', scale: 1.5, placement: 'visible'});
-  // ET-045e: the setting 1.5 is zoom 1.05. With the saved sections 462 x 347 (ET-071: ceil(328 × 1.05 + 2.1) = ceil(346.5); 325
-  // with ET-070's fifteen sections) leaves 466 x 161 DIP of free space: x = −960 + 16 + 233 = −711, y = round(16 + 80.5) = 97.
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -711, y: 96, width: 462, height: 349});
+  // At zoom 1.05 the 353 CSS px reserve is 371 DIP high. The free 466 x 137 DIP places the centre at (-711, 85).
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -711, y: 85, width: 462, height: 371});
   expect(tracked.calls.indexOf('zoom(1.05)')).toBeLessThan(tracked.calls.indexOf('setBounds'));
-  // A 300 DIP high client area has no room for 347 + 32.
+  // A 300 DIP high client area has no room for 371 + 32.
   tracked.metadata.height = 600; overlay.update(tracked.current);
   expect(overlay.editState()).toEqual({active: true, layout: 'cluster', scale: 1.5, placement: 'too-large'});
   expect(tracked.state.visible).toBe(false); assertInvariant(tracked, true);
@@ -545,16 +544,15 @@ it('applies the edited scale as zoom factor and size, and reports a scale that d
 });
 it('applies the zoom of the 50% and 300% settings while editing', () => {
   const tracked = trackedController('card', {x: 0, y: 0, scale: 1}), {overlay, window} = tracked;
-  // A 2560 x 2100 physical client is 1280 x 1050 DIP at (-960, 0): the card at 3 (ET-084: 630 × 1008; 2000 physical no longer
-  // fits it) leaves 618 x 10 free.
-  tracked.metadata.width = 2560; tracked.metadata.height = 2100; editing(tracked);
+  // A 2560 x 2202 physical client fits the 630 x 1059 DIP card with its margins at setting 3.
+  tracked.metadata.width = 2560; tracked.metadata.height = 2202; editing(tracked);
   expect(overlay.setEditScale(3)).toEqual({active: true, layout: 'card', scale: 3, placement: 'visible'});
   expect(window.webContents.setZoomFactor.mock.lastCall).toEqual([2.1]);
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 16, width: 630, height: 1008});
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 16, width: 630, height: 1059});
   expect(overlay.setEditScale(0.5)).toEqual({active: true, layout: 'card', scale: 0.5, placement: 'visible'});
   expect(window.webContents.setZoomFactor.mock.lastCall).toEqual([0.35]);
-  // ET-084: at 0.5 the card is ceil(478 × 0.35 + 2) = ceil(169.3) = 170 high.
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 16, width: 105, height: 170});
+  // At 0.5 the card is ceil(502 × 0.35 + 2) = 178 DIP high.
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 16, width: 105, height: 178});
   expect(overlay.endEdit()).toEqual({x: 0, y: 0, scale: 0.5});
   expect(window.webContents.setZoomFactor.mock.lastCall).toEqual([0.7]);
 });
@@ -571,7 +569,7 @@ it('re-places a visible driving overlay for a new saved placement and scale of t
   overlay.loaded(true); overlay.update(tracked.current); tracked.calls.length = 0;
   overlay.setLayout('cluster', {x: 0.5, y: 0.5, scale: 1.5});
   expect(tracked.calls).toEqual(['zoom(1.05)', 'setBounds', 'setAlwaysOnTop', 'moveTop']);
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -711, y: 96, width: 462, height: 349});
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -711, y: 85, width: 462, height: 371});
   overlay.setLayout('cluster', {x: 0.5, y: 0.5, scale: 1.5}); expect(tracked.calls).toHaveLength(4);
   expect(window.showInactive).toHaveBeenCalledOnce(); assertInvariant(tracked, false);
   for (const method of [window.setFocusable, window.setIgnoreMouseEvents, window.setSkipTaskbar, window.setMovable]) expect(method).not.toHaveBeenCalled();
@@ -585,20 +583,17 @@ it('keeps the draft while a saved placement arrives during editing, and cancels 
   expect(overlay.editState()).toEqual({active: false}); expect(tracked.state.visible).toBe(false); assertInvariant(tracked, true);
 });
 it('places a restarted overlay at its saved non-default placement in driving mode without changing the zoom it was created with', () => {
-  // As after a restart: the window was created at the saved setting 1.5, whose zoom is 1.05 (ET-045e). The cluster with
-  // the saved sections is then 462 x 347 DIP (ET-071; 325 with ET-070's fifteen sections); the 960 x 540 client leaves
-  // 960 - 32 - 462 = 466 by 540 - 32 - 347 = 161 DIP free, and half of each is 233 and 80.5: x = -960 + 16 + 233 = -711 and
-  // y = round(16 + 80.5) = 97.
+  // The saved zoom is 1.05. In the 960 x 540 client the 462 x 371 window leaves 466 x 137 DIP free.
   const tracked = trackedController('cluster', {x: 0.5, y: 0.5, scale: 1.5}), {overlay, window} = tracked;
   overlay.loaded(true); overlay.update(tracked.current);
-  expect(window.setBounds.mock.calls).toEqual([[{x: -711, y: 96, width: 462, height: 349}]]);
+  expect(window.setBounds.mock.calls).toEqual([[{x: -711, y: 85, width: 462, height: 371}]]);
   expect(window.showInactive).toHaveBeenCalledOnce(); assertInvariant(tracked, false);
   expect(window.webContents.setZoomFactor).not.toHaveBeenCalled();
   // A reloaded document gets the saved zoom again; the default placement returns the zoom to 0.7.
   overlay.restoreZoom(); expect(window.webContents.setZoomFactor.mock.calls).toEqual([[1.05]]);
   overlay.setLayout('cluster');
   expect(window.webContents.setZoomFactor.mock.calls).toEqual([[1.05], [0.7]]);
-  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 291, width: 308, height: 233});
+  expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 276, width: 308, height: 248});
 });
 
 // The strip reserves rows for the saved sections. At setting 1 (zoom 0.7), the 960 x 540 DIP client
@@ -693,14 +688,14 @@ it('reports an edit strip that no longer fits its saved sections as too large an
 
 // ET-012d (decisions K4 and K9): the card, cluster and HUD reserve rows for the saved sections, so a sections save can
 // change their height through the unchanged controller path. Hand-computed in the 960 x 540 DIP client at (-960, 0) at
-// At scale 1 the card is 210 × 371 and the cluster is 308 × 263 with all sections enabled. The cluster bottom anchor
-// puts the top at 261, or at 370 when the driving-only preset reduces its height to 154.
+// At scale 1 the card is 210 × 387 and the cluster is 308 × 278 with all sections enabled. The cluster bottom anchor
+// puts the top at 246, or at 370 when the driving-only preset reduces its height to 154.
 it('re-places a visible card for saved sections once, raising it without showing or focusing it again', () => {
   const {window, overlay} = controller('card'); overlay.loaded(true); overlay.update(live());
-  expect(window.setBounds.mock.calls).toEqual([[{x: -226, y: 16, width: 210, height: 371}]]);
+  expect(window.setBounds.mock.calls).toEqual([[{x: -226, y: 16, width: 210, height: 387}]]);
   window.setAlwaysOnTop.mockClear(); window.moveTop.mockClear();
   overlay.setLayout('card', DEFAULT_OVERLAY_PLACEMENTS.card, OVERLAY_PRESETS['driving-only']);
-  expect(window.setBounds.mock.calls).toEqual([[{x: -226, y: 16, width: 210, height: 371}], [{x: -226, y: 16, width: 210, height: 252}]]);
+  expect(window.setBounds.mock.calls).toEqual([[{x: -226, y: 16, width: 210, height: 387}], [{x: -226, y: 16, width: 210, height: 252}]]);
   expect(window.setAlwaysOnTop.mock.calls).toEqual([[true, 'screen-saver']]); expect(window.moveTop).toHaveBeenCalledOnce();
   expect(window.setBounds.mock.invocationCallOrder[1]).toBeLessThan(window.setAlwaysOnTop.mock.invocationCallOrder[0]);
   expect(window.setAlwaysOnTop.mock.invocationCallOrder[0]).toBeLessThan(window.moveTop.mock.invocationCallOrder[0]);
@@ -722,7 +717,7 @@ it('never shows, raises or moves a hidden card when the saved sections change', 
 });
 it('moves the top edge of a bottom-anchored cluster when saved sections change its height', () => {
   const {window, overlay} = controller('cluster'); overlay.loaded(true); overlay.update(live());
-  expect(window.setBounds.mock.calls).toEqual([[{x: -944, y: 261, width: 308, height: 263}]]);
+  expect(window.setBounds.mock.calls).toEqual([[{x: -944, y: 246, width: 308, height: 278}]]);
   window.setAlwaysOnTop.mockClear(); window.moveTop.mockClear();
   overlay.setLayout('cluster', DEFAULT_OVERLAY_PLACEMENTS.cluster, OVERLAY_PRESETS['driving-only']);
   expect(window.setBounds).toHaveBeenLastCalledWith({x: -944, y: 370, width: 308, height: 154});

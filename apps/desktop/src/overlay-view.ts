@@ -70,13 +70,13 @@ export interface OverlayItem {
  * "N/13", empty without a count, or the localized "lost"); `hudValue` is "N/13" only when not active with a count, since the
  * strip never shows a count (D2). `name` is the accessible name with the state in words.
  */
-export type OverlayHardModeCue = 'check' | 'cross' | 'none';
+export type OverlayStatusCue = 'check' | 'cross' | 'none';
 export interface OverlayHardModeItem {
   testId: 'overlay-hard-mode';
   state: OverlayHardModeState;
   label: string;
   short: string;
-  cue: OverlayHardModeCue;
+  cue: OverlayStatusCue;
   struck: boolean;
   rowValue: string;
   hudValue: string;
