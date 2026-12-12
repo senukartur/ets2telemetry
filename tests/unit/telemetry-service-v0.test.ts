@@ -443,6 +443,20 @@ it('runs the ordered shutdown once and reports exactly one clean stopped message
     expect(vi.getTimerCount()).toBe(0);
   } finally {f.restore();}
 });
+it('logs a stall of its own event loop until the stop (REG-011)', async () => {
+  const stopped = vi.fn(), monitors: {report: (facts: {gapMs: number; lateMs: number}) => void; options: unknown}[] = [];
+  vi.doMock('../../apps/desktop/src/event-loop-lag', () => ({monitorEventLoopLag: (report: typeof monitors[number]['report'], options: unknown) => {monitors.push({report, options}); return stopped;}}));
+  const f = await stoppedService(report => {report({type: 'stopped'}); return Promise.resolve();});
+  try {
+    // The plugin's write deadline is 1 s: the interval plus the threshold stays clearly below it.
+    expect(monitors.map(monitor => monitor.options)).toEqual([{intervalMs: 100, thresholdMs: 500}]);
+    monitors[0].report({gapMs: 1_800, lateMs: 1_700});
+    expect(f.log).toHaveBeenCalledWith('SERVICE_EVENT_LOOP_LAG', undefined, {gapMs: 1_800, lateMs: 1_700});
+    expect(stopped).not.toHaveBeenCalled();
+    f.stop(); expect(stopped).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(0);
+  } finally {f.restore(); vi.doUnmock('../../apps/desktop/src/event-loop-lag');}
+});
 // Without LOCALAPPDATA the service once logged under TEMP while main logged under userData; it now uses main's root.
 it('writes its log in the service subdirectory of the root main passed, also without LOCALAPPDATA', async () => {
   const root = 'C:\\isolated\\user-data\\ETS2Telemetry\\logs';

@@ -275,7 +275,7 @@ describe('pause-only reconnection (REG-002, REG-003, REG-005, REG-008)', () => {
       if (!result.ok) throw new Error(result.code);
       expect(state).toEqual(frozen);
       expect(JSON.stringify(result.state)).not.toContain('reconnectRefused');
-      state = result.state; found.push(result.reconnectRefused);
+      state = result.state; found.push(result.reconnectRefused?.reason);
     }
     return found.filter(reason => reason !== undefined);
   }
@@ -286,6 +286,11 @@ describe('pause-only reconnection (REG-002, REG-003, REG-005, REG-008)', () => {
   it.each([
     ['not-paused', s => [welcome(s)], {simulation: 'running'}],
     ['no-earlier-reading', s => [welcome(s)], null],
+    ['source-clock-changed', s => { const other = s.welcome(); return [sessionInput({...other, capture: {...other.capture, clockId: GAME_CLOCK_2}}, '3')]; }],
+    ['event-before-checkpoint', s => [welcome(s), s.event(r.started())]],
+    ['checkpoint-coverage', s => { const stale = s.checkpoint(job(), 0, {simulation: 'paused'}), {status} = stale.data;
+      return [welcome(s), {kind: 'checkpoint', message: {...stale, data: {...stale.data, status: {...status, delivery: {...status.delivery, nextEventSeq: '3'}}}}}]; }],
+    ['reading-source', s => [welcome(s), checkpoint(s), after(s, {ms: 2000})]],
     ['checkpoint-job', s => [welcome(s), checkpoint(s, null), after(s)]],
     ['checkpoint-not-paused', s => [welcome(s), checkpoint(s, job(), 0, 'running'), after(s)]],
     ['reading-not-paused', s => [welcome(s), checkpoint(s), after(s, {simulation: 'running'})]],

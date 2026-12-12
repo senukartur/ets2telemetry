@@ -24,7 +24,7 @@ import {MAX_EVENT_PAGE} from '../../../packages/storage/src/api';
 import type {AttachInput, CapturedEndpoint, CapturedRunning, CommitResult, CompletenessKind, FillCargoClassification, SampleAppendResult, SampleInput, TripEffect} from '../../../packages/storage/src/api';
 import type {StorageClient} from '../../../packages/storage/src/client';
 import {
-  dueAttach, endsStaleCheckpointJob, initialSamplerState, initialTripState, normalizeV1State, sampleReading, stepTrip, tripView, type ReconnectRefusal, type SamplerState, type TripErrorCode, type TripGame, type TripInput,
+  dueAttach, endsStaleCheckpointJob, initialSamplerState, initialTripState, normalizeV1State, sampleReading, stepTrip, tripView, type RefusedReconnect, type SamplerState, type TripErrorCode, type TripGame, type TripInput,
   type TripState, type TripView
 } from '../../../packages/telemetry-core/src/index';
 import type {AttachSink, AttachStatus, CommitContext, CoverageMessage, HardModeCapture, HardModeCheckTarget, DurableSink, ReadingMessage, RecorderErrorCode, RecorderSavepoint, SampleSink, SinkError, SinkResult, WelcomeMessage} from './durable-sink';
@@ -55,8 +55,26 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** ET-015c: `onChange` is called after every change the recording status may show: trip state, losses or dropped samples. */
 export interface TripRecorderOptions {onChange?: () => void;
   /** Diagnostics: a reconnection left the open trip with a `not-connected` interval, and why its pause was not verified. */
-  onReconnectRefused?: (game: TripGame, reason: ReconnectRefusal) => void;
+  onReconnectRefused?: (game: TripGame, refused: RefusedReconnect) => void;
   profileEvidence?: () => ProfileObservation | undefined; profileStatus?: () => ProfileObserverStatus; hardModeEvidence?: () => HardModeObservation; onHardModeTrip?: (details: HardModeDetails | null) => void; cargoLookup?: (source: SourceIdentity, cargoId: string) => CargoLookup | undefined}
+/**
+ * Rows for `onReconnectRefused`, kept across the recorders of one service. The emergency journal replays an entry through
+ * a new recorder after a storage failure, so a connection that was already reported is skipped. A run of the same game
+ * and reason is recorded at occurrences 1 to 8 and then 16, 32, ..., so a reconnection loop cannot fill the bounded log.
+ */
+export function reconnectRefusalLog(record: (facts: {game: TripGame; reason: string; repeats: number}) => void): NonNullable<TripRecorderOptions['onReconnectRefused']> {
+  const reported: string[] = [];
+  let run: string | undefined, repeats = 0;
+  return (game, {reason, connection}) => {
+    if (reported.includes(connection)) return;
+    reported.push(connection);
+    // One replayed entry reports at most the connection it opens and the one before it.
+    if (reported.length > 8) reported.shift();
+    const key = `${game}|${reason}`;
+    repeats = key === run ? repeats + 1 : 1; run = key;
+    if (repeats <= 8 || (repeats & (repeats - 1)) === 0) record({game, reason, repeats});
+  };
+}
 const newerCheck = (previous: string | undefined, check: NonNullable<HardModeObservation['check']>) => {
   const [producer, sequence] = previous?.split(':') ?? [];
   return producer !== check.producer || Number(sequence) < check.sequence;
@@ -405,7 +423,7 @@ export class TripRecorderSink implements DurableSink {
     }
     let next = this.state;
     const ended = next.connection === null ? undefined : next.sessions[next.connection]?.game;
-    let endedRefusal: ReconnectRefusal | undefined;
+    let endedRefusal: RefusedReconnect | undefined;
     // R6: the previous connection ends here. Its interval comes from the session's last item and reading, not from when
     // this input is stepped, and its queued work preceded this welcome in the FIFO.
     if (next.connection !== null) {
@@ -431,9 +449,9 @@ export class TripRecorderSink implements DurableSink {
     this.options.onChange?.();
     return {ok: true, value: {committedThroughEventSeq: coveredThrough}};
   }
-  /** Called only once the step that decided the refusal is adopted, so a retried commit reports it once. */
-  private reportReconnect(game: TripGame, reason: ReconnectRefusal | undefined): void {
-    if (reason !== undefined) this.options.onReconnectRefused?.(game, reason);
+  /** Called only once the step that decided the refusal is adopted, so a failed commit reports nothing. */
+  private reportReconnect(game: TripGame, refused: RefusedReconnect | undefined): void {
+    if (refused !== undefined) this.options.onReconnectRefused?.(game, refused);
   }
   /** The open trip's Hard Mode checks continue in a new batch, after an observation that marks the interruption. */
   private resumeChecks(game: TripGame, pluginSessionId: string): void {
@@ -594,7 +612,7 @@ export class TripRecorderSink implements DurableSink {
     return this.client.recordTrailerBaseline({message});
   }
   observe(message: ReadingMessage, context: CommitContext): SinkResult<undefined> {
-    let next = this.state, hydratedRefusal: ReconnectRefusal | undefined;
+    let next = this.state, hydratedRefusal: RefusedReconnect | undefined;
     const previousReading=this.state.sessions[message.source.pluginSessionId]?.lastReading,previousGameClock=previousReading?.gameTime.clockId;
     if(message.kind==='snapshot'){
       const current={pluginSessionId:message.source.pluginSessionId,processInstanceId:message.source.processInstanceId,sourceClockId:message.capture.clockId,...message.data.continuity};

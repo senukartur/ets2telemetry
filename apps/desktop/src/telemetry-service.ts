@@ -65,8 +65,8 @@ function stopHeartbeat(): void {
 const logLocation = serviceLogLocation(process.env, tmpdir());
 const log = createDiagnostics(logLocation.directory, logLocation.detailed);
 log('SERVICE_BOOT');
-// The plugin ends a connection whose client stops reading for 1 s, so the service also records shorter stalls than main.
-const stopLagMonitor = monitorEventLoopLag(facts => log('SERVICE_EVENT_LOOP_LAG', undefined, facts), {thresholdMs: 500});
+// The plugin ends a connection whose client stops reading for 1 s, so the service records every stall longer than 600 ms.
+const stopLagMonitor = monitorEventLoopLag(facts => log('SERVICE_EVENT_LOOP_LAG', undefined, facts), {intervalMs: 100, thresholdMs: 500});
 /**
  * An uncaught exception ends the service at once, so the records still queued behind the asynchronous log write would be
  * lost. Log one fixed row, write the queue synchronously (at most the 256 KiB the log bounds counted) and exit 1, as an

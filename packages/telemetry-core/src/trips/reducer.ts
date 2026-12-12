@@ -609,7 +609,7 @@ function finishReconnect(session: SessionState, slot: GameSlot, refusal: Reconne
     queueAnnotations(slot, [{kind: 'completeness.add', interval: {tripUuid: trip.tripUuid, kind: 'discontinuity', ...pending.interval,
       detail: {cause: 'paused-reconnect', annotation: true, odometerDeltaM: 0, recoveredThroughEventSeq: pending.through}}}]);
   } else {
-    session.reconnectRefused = refusal;
+    session.reconnectRefused = {reason: refusal, connection: `${session.pluginSessionId}:${pending.interval.endMonotonicNs ?? ''}`};
     queueNotConnected(slot, trip, {...pending.interval, detail: {cause: 'disconnected',
       odometerDeltaM: session.lastReading === null ? null : odometerDeltaM(pending.before, session.lastReading)}});
   }
@@ -644,7 +644,8 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
       if (session.simulation === 'paused' && gone.reading !== null && sameClock) {
         session.reconnect = {tripUuid: slot.trip.tripUuid, before: gone.reading, interval, through: null, read: false};
       } else {
-        session.reconnectRefused = session.simulation !== 'paused' ? 'not-paused' : gone.reading === null ? 'no-earlier-reading' : 'source-clock-changed';
+        session.reconnectRefused = {reason: session.simulation !== 'paused' ? 'not-paused' : gone.reading === null ? 'no-earlier-reading' : 'source-clock-changed',
+          connection: `${id}:${end}`};
         queueNotConnected(slot, slot.trip, interval);
       }
       // Nothing is bridged across the hole (T16); the first reading of this connection records the odometer change.

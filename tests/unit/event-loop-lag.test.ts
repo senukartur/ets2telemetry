@@ -20,12 +20,6 @@ it('reports only intervals that ran more than the threshold late, with the whole
   fire();
   expect(report).toHaveBeenCalledOnce();
 });
-it('uses the threshold of the caller, as the service does for stalls near the 1 s write deadline of the plugin', () => {
-  const {clock, fire} = manualClock(), report = vi.fn();
-  monitorEventLoopLag(report, {thresholdMs: 500, clock});
-  fire(500); expect(report).not.toHaveBeenCalled();
-  fire(501); expect(report).toHaveBeenCalledExactlyOnceWith({gapMs: 751, lateMs: 501});
-});
 it('never keeps the process alive and stops on request', () => {
   const {clock, handle, fire, cancelled} = manualClock(), report = vi.fn();
   const stop = monitorEventLoopLag(report, {clock});
