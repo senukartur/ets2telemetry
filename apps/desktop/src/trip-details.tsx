@@ -33,7 +33,7 @@ export function TripHeading({game, isHardMode, title, text, language}: {game: Jo
     <div className="yu-trip-chips">
       <Badge variant={game}>{game.toUpperCase()}</Badge>
       <ModeBadge mode={text.mode} testId="journal-detail-mode" />
-      <JobTypeBadge job={text.jobType} language={language} testId="journal-detail-job-type" />
+      <JobTypeBadge job={text.jobType} language={language} compact={text.jobType.kind === 'world-of-trucks'} testId="journal-detail-job-type" />
       {text.specialTransport ? <SpecialTransportBadge text={text.specialTransport} testId="journal-detail-special" /> : null}
       <CompletenessBadge badge={text.completeness} testId="journal-detail-completeness" />
       {isHardMode ? <HardModeBadge language={language} /> : null}
