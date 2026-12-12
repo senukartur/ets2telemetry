@@ -46,6 +46,7 @@ import {ConsumptionHold} from '../../../packages/telemetry-core/src/consumption-
 import type {LiveTelemetry, LiveTelemetryV1, SourceSelection} from '../../../packages/contracts/src';
 import {liveV1Projection, withV1} from './live-v1';
 import {HEARTBEAT_INTERVAL_MS} from './service-heartbeat';
+import {monitorEventLoopLag} from './event-loop-lag';
 import {latencyEnabled, latencyReply} from './overlay-latency';
 const port = process.parentPort;
 if (!port) throw new Error('Missing Electron parent port');
@@ -64,6 +65,8 @@ function stopHeartbeat(): void {
 const logLocation = serviceLogLocation(process.env, tmpdir());
 const log = createDiagnostics(logLocation.directory, logLocation.detailed);
 log('SERVICE_BOOT');
+// The plugin ends a connection whose client stops reading for 1 s, so the service also records shorter stalls than main.
+const stopLagMonitor = monitorEventLoopLag(facts => log('SERVICE_EVENT_LOOP_LAG', undefined, facts), {thresholdMs: 500});
 /**
  * An uncaught exception ends the service at once, so the records still queued behind the asynchronous log write would be
  * lost. Log one fixed row, write the queue synchronously (at most the 256 KiB the log bounds counted) and exit 1, as an
@@ -312,7 +315,7 @@ function exitAfterLog(code: number): Promise<void> {
  */
 function exitAfterHistory(code: number): void {
   if (exiting) return;
-  stopHeartbeat();
+  stopHeartbeat(); stopLagMonitor();
   exiting = true; cargoSource.retire(); processProbe.retire(); void dashboardUpload?.stop(); hardModeLifetime.abort(); hardMode.close(); profileObserver.close(); runtime.stopStatus();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const bound = new Promise<void>(resolve => {timer = setTimeout(resolve, HISTORY_CLOSE_BUDGET_MS);});
@@ -331,7 +334,7 @@ shutdown.register('storage', {name: 'storage-probe', budgetMs: 1000, run: async 
 runtime.register(shutdown);
 function stop(): void {
   if (stopping) return;
-  stopHeartbeat();
+  stopHeartbeat(); stopLagMonitor();
   stopping = true; cargoSource.retire(); processProbe.retire(); void dashboardUpload?.stop(); stopReceivedAt = performance.now(); subscriptions.close(); hardModeLifetime.abort(); hardMode.close(); profileObserver.close(); runtime.stopStatus();
   void shutdown.run().then(({clean}) => {
     const message = {type: 'stopped', clean};

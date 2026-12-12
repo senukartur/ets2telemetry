@@ -306,6 +306,27 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
     expect([latest().acks, recorder.view('ets2').current?.recordingCompleteness, storage.violations]).toEqual([['3'], 'partial', []]);
   });
 
+  it('reports why a reconnection was not verified only once its step is adopted (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), refusals: [string, string][] = [];
+    start(storage, new TripRecorderSink(storage, {onReconnectRefused: (game, reason) => refusals.push([game, reason])})); connectLatest();
+    const s = new Script(ETS2_A);
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    latest().emit('end'); await advance(250); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(job(), 0)); await settle();
+    expect(refusals).toEqual([['ets2', 'not-paused']]);
+    // A paused reconnection that its retained start refuses: the failed commit keeps the state and reports nothing.
+    latest().feed(s.event(r.paused(), {simulation: 'paused'}), s.snapshot({simulation: 'paused'}, 5_000)); await settle();
+    latest().emit('end'); await advance(250); connectLatest();
+    storage.failures.set('4', ['DISK_FULL']);
+    const resumed = s.event(r.started());
+    latest().feed(s.welcome(), s.checkpoint(job(), 1, {simulation: 'paused'}), s.redeliver(resumed)); await settle();
+    expect([latest().destroyed, refusals]).toEqual([true, [['ets2', 'not-paused']]]);
+    await advance(1_000); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(job(), 1, {simulation: 'paused'}), s.redeliver(resumed)); await settle();
+    expect([latest().destroyed, refusals]).toEqual([false, [['ets2', 'not-paused'], ['ets2', 'disconnected-again'], ['ets2', 'event-not-allowed']]]);
+  });
+
   it('U5: resumes a stored open trip at a cold start, awaiting its outcome after a clear (R4, R15, REG-006, REG-004)', async () => {
     const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2');
     start(storage); connectLatest();

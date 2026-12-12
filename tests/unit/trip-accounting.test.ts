@@ -14,7 +14,7 @@ import {
   GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, MAX_PLAUSIBLE_SPEED_MPS, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, ADJACENT_READING_SECONDS, initialTripState,
   dueAttach, jobKey, normalizeV1State, stepTrip, tripView, type NormalizedLiveState, type TripEffect, type TripInput, type TripSeed, type TripState
 } from '../../packages/telemetry-core/src/index';
-import {BASE_UTC, ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, Script, job, otherJob, r, run, sessionInput, type Step} from '../shared/trip-messages';
+import {BASE_UTC, ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, Script, carrier, job, otherJob, r, run, sessionInput, type Step} from '../shared/trip-messages';
 
 const uuid = (session: string, eventSeq: string) => {
   const h = createHash('sha256').update(`ets2telemetry-trip-v1:${session}:${eventSeq}`, 'utf8').digest('hex');
@@ -264,6 +264,45 @@ describe('pause-only reconnection (REG-002, REG-003, REG-005, REG-008)', () => {
     {replay: 'running' as const}, {replay: 'gap' as const}
   ])('keeps an unproved pause or real discontinuity partial: %j', options => {
     expect(reconnect(options).view.lastClosed?.recordingCompleteness).toBe('partial');
+  });
+  /** The refusals of a reconnection whose steps follow a pause with one reading at 3 s and event 3 processed. */
+  function refusals(steps: (s: Script) => Step[], before: Partial<At> | null = {}) {
+    const {s, rows} = opened(), found: (string | undefined)[] = [];
+    let state = run(initialTripState(), [...rows.map(([step]) => step), s.event(r.paused(), paused),
+      ...(before === null ? [] : [reading(s, {ms: 3000, ...stationary, ...before})]), {kind: 'disconnected'}]).state;
+    for (const step of steps(s)) {
+      const input = 'version' in step ? carrier(state, step) : step, frozen = structuredClone(state), result = stepTrip(state, input);
+      if (!result.ok) throw new Error(result.code);
+      expect(state).toEqual(frozen);
+      expect(JSON.stringify(result.state)).not.toContain('reconnectRefused');
+      state = result.state; found.push(result.reconnectRefused);
+    }
+    return found.filter(reason => reason !== undefined);
+  }
+  const welcome = (s: Script): TripInput => sessionInput(s.welcome(), '3');
+  const checkpoint = (s: Script, value: ReturnType<typeof job> | null = job(), replayed = 0, simulation: 'paused' | 'running' = 'paused'): TripInput =>
+    ({kind: 'checkpoint', message: s.checkpoint(value, replayed, {simulation})});
+  const after = (s: Script, change: Partial<At> = {}) => reading(s, {ms: 6000, ...stationary, ...change});
+  it.each([
+    ['not-paused', s => [welcome(s)], {simulation: 'running'}],
+    ['no-earlier-reading', s => [welcome(s)], null],
+    ['checkpoint-job', s => [welcome(s), checkpoint(s, null), after(s)]],
+    ['checkpoint-not-paused', s => [welcome(s), checkpoint(s, job(), 0, 'running'), after(s)]],
+    ['reading-not-paused', s => [welcome(s), checkpoint(s), after(s, {simulation: 'running'})]],
+    ['reading-truck', s => [welcome(s), checkpoint(s), after(s, {noTruck: true})]],
+    ['reading-odometer', s => [welcome(s), checkpoint(s), after(s, {odometer: 10_001})]],
+    ['reading-fuel', s => [welcome(s), checkpoint(s), after(s, {fuel: 99})]],
+    ['reading-game-time', s => [welcome(s), checkpoint(s), after(s, {minutes: 12346})]],
+    ['reading-position', s => [welcome(s), checkpoint(s), after(s, {position: {x: 100, y: 2, z: 3}})]],
+    ['event-before-reading', s => [welcome(s), checkpoint(s), s.event(r.started())]],
+    ['disconnected-again', s => [welcome(s), checkpoint(s), {kind: 'disconnected'}]]
+  ] as [string, (s: Script) => Step[], (Partial<At> | null)?][])('names the first condition that refuses the pause, once: %s', (reason, steps, before) => {
+    expect(refusals(steps, before)).toEqual([reason]);
+  });
+  it('names a retained event or gap that refuses the pause, and nothing for a verified one', () => {
+    expect(refusals(s => { const resumed = s.event(r.started()); return [welcome(s), checkpoint(s, job(), 1), after(s), resumed]; })).toEqual(['event-not-allowed']);
+    expect(refusals(s => { const lost = s.gap(1); return [welcome(s), checkpoint(s, job(), 1), after(s), lost]; })).toEqual(['event-gap']);
+    expect(refusals(s => [welcome(s), checkpoint(s), after(s), s.event(r.started())])).toEqual([]);
   });
 });
 

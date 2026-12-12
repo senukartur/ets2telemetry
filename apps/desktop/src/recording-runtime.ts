@@ -101,7 +101,8 @@ export function createRecordingRuntime(options: RecordingRuntimeOptions): Record
     // Once bound, work from this recorder can only reach its own worker generation.
     let bound = client;
     return new TripRecorderSink(recorderClient({get client() {return bound ??= history.client;}}), {
-      onChange: changed, profileEvidence: options.profileEvidence, profileStatus: options.profileStatus,
+      onChange: changed, onReconnectRefused: (game, reason) => log('V1_RECONNECT_UNVERIFIED', undefined, {game, reason}),
+      profileEvidence: options.profileEvidence, profileStatus: options.profileStatus,
       hardModeEvidence: options.hardModeEvidence, onHardModeTrip: options.onHardModeTrip, cargoLookup: options.cargoLookup
     });
   };

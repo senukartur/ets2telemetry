@@ -68,7 +68,16 @@ export type TripInput =
  * current connection's session. All three fail closed: the state is unchanged.
  */
 export type TripErrorCode = 'ORDER_VIOLATION' | 'COVERAGE_MISMATCH' | 'UNKNOWN_SESSION';
-export type TripStepResult = {ok: true; state: TripState; effects: TripEffect[]} | {ok: false; code: TripErrorCode};
+/**
+ * Why a reconnection within a plugin session was recorded as `not-connected` instead of a verified pause
+ * (docs/trips.md, verified paused reconnection). Diagnostics only: no effect, interval or completeness depends on it.
+ */
+export type ReconnectRefusal = 'not-paused' | 'no-earlier-reading' | 'source-clock-changed'
+  | 'checkpoint-job' | 'checkpoint-not-paused' | 'checkpoint-coverage'
+  | 'reading-not-paused' | 'reading-source' | 'reading-truck' | 'reading-odometer' | 'reading-fuel' | 'reading-game-time' | 'reading-position'
+  | 'event-before-checkpoint' | 'event-before-reading' | 'event-not-allowed' | 'event-gap' | 'disconnected-again';
+/** `reconnectRefused` is present only on the step that decided a refusal for the open trip. */
+export type TripStepResult = {ok: true; state: TripState; effects: TripEffect[]; reconnectRefused?: ReconnectRefusal} | {ok: false; code: TripErrorCode};
 
 /** Phases of an open trip. With no open trip the game slot is idle. */
 export type TripPhase = 'active' | 'awaiting-outcome' | 'reload-check';
@@ -182,7 +191,9 @@ export interface SessionState {
   bridge: {tripUuid: string; before: ReadingPoint | null} | null;
   /** A pause-only reconnection is decided after its checkpoint reading and retained events have drained. */
   reconnect: {tripUuid: string; before: ReadingPoint; interval: Omit<CompletenessInterval, 'tripUuid' | 'kind'>;
-    through: Uint64 | null; matches: boolean; read: boolean} | null;
+    through: Uint64 | null; read: boolean} | null;
+  /** Set only inside a step: stepTrip moves it to the step's result, so no returned state carries it. */
+  reconnectRefused?: ReconnectRefusal;
   simulation: 'running' | 'paused' | 'unavailable';
 }
 /** The last trip closed without an outcome, so an identical job opened next is marked as a continuation, never merged. */
