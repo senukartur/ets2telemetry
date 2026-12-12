@@ -444,13 +444,15 @@ it('runs the ordered shutdown once and reports exactly one clean stopped message
   } finally {f.restore();}
 });
 it('logs a stall of its own event loop until the stop (REG-011)', async () => {
-  const stopped = vi.fn(), monitors: {report: (facts: {gapMs: number; lateMs: number}) => void; options: {intervalMs: number; thresholdMs: number}}[] = [];
+  const stopped = vi.fn(), monitors: {report: (facts: {gapMs: number; lateMs: number}) => void; options: {intervalMs: number; thresholdMs: number; maxPerMinute: number}}[] = [];
   vi.doMock('../../apps/desktop/src/event-loop-lag', () => ({monitorEventLoopLag: (report: typeof monitors[number]['report'], options: typeof monitors[number]['options']) => {monitors.push({report, options}); return stopped;}}));
   const f = await stoppedService(report => {report({type: 'stopped'}); return Promise.resolve();});
   try {
     // A stall that can end the plugin's connection is always long enough to be recorded.
     expect(monitors).toHaveLength(1);
     expect(monitors[0].options.intervalMs + monitors[0].options.thresholdMs).toBeLessThan(V1_LIMITS.writeDeadlineMs);
+    // A service that stalls all the time must not push the other rows out of the bounded log.
+    expect(monitors[0].options.maxPerMinute).toBeLessThanOrEqual(10);
     monitors[0].report({gapMs: 1_800, lateMs: 1_700});
     expect(f.log).toHaveBeenCalledWith('SERVICE_EVENT_LOOP_LAG', undefined, {gapMs: 1_800, lateMs: 1_700});
     expect(stopped).not.toHaveBeenCalled();
