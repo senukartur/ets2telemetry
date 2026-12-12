@@ -14,7 +14,8 @@ export interface GameDistancePoint {
 /**
  * Callers establish source, truck, game-clock and uninterrupted running ownership before comparing these points.
  * `unobserved` is the running simulation time in seconds that passed between them without a connection: a truck that
- * stands at both points can have driven in that time. Inside one connection it is 0, and such movement is a jump.
+ * stands at both points can have driven in that time. With 0 such movement is a jump: the reducer passes 0 inside one
+ * connection, and the engine-1 ledger for every step with the recorder link, which a pause also ends.
  */
 export function gameDistanceStep(a: GameDistancePoint, b: GameDistancePoint, elapsed: number, unobserved = 0): OdometerStep {
   if (a.odometerM === null || b.odometerM === null || !Number.isFinite(elapsed) || elapsed < 0) return {kind: 'unavailable'};
