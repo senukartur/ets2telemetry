@@ -336,6 +336,7 @@ export type I18nKey =
   | "copy.loaded-job-unverified"
   | "copy.loaded-job-coverage-confirmed"
   | "copy.paused-reconnect"
+  | "copy.short-reconnect"
   | "copy.telemetry-service-restarted"
   | "copy.readings-missing"
   | "copy.truck-changed"

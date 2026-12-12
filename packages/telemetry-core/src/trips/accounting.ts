@@ -162,10 +162,15 @@ export function switchRunClock(clock: RunClock, clockId: string, atNs: string, s
 }
 /** T17: whether at least READING_HOLE_SECONDS of running simulation lie between the clock's reading and `next`. */
 export function isReadingHole(clock: RunClock, next: ReadingPoint): boolean {
-  if (clock.clockId !== next.capture.clockId) return false;
-  const end = BigInt(next.capture.monotonicNs), mark = BigInt(clock.markNs);
-  return BigInt(clock.runningNs) + (clock.running && end > mark ? end - mark : 0n) >= READING_HOLE_NS;
+  return clock.clockId === next.capture.clockId && isLongRun(runningNsAt(clock, next.capture.monotonicNs));
 }
+/** The running simulation time of the clock up to a source time of its capture clock. */
+export function runningNsAt(clock: RunClock, atNs: string): bigint {
+  const end = BigInt(atNs), mark = BigInt(clock.markNs);
+  return BigInt(clock.runningNs) + (clock.running && end > mark ? end - mark : 0n);
+}
+/** T17: whether a stretch without readings holds too much running time to be an ordinary step. */
+export const isLongRun = (runningNs: bigint): boolean => runningNs >= READING_HOLE_NS;
 
 /** Recent game-time readings of one game clock and capture clock, at most one per real second, for the jump rate. */
 export interface GameTimeWindow {gameClockId: string; captureClockId: string; points: {ns: string; minutes: string}[]}

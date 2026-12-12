@@ -52,17 +52,18 @@ describe('soak expectation', () => {
 
   it('writes three minutes by hand: the reconnect in cycle 1 and the cancellation in cycle 2', () => {
     const e = soakExpectation(3);
-    expect(e.counts).toEqual({events: 21, trips: 3, cancelled: 1, partial: 1, attributions: 6, intervals: 1, cycleSamples: 151});
+    expect(e.counts).toEqual({events: 21, trips: 3, cancelled: 1, partial: 0, attributions: 6, intervals: 1, cycleSamples: 151});
     expect(e.events.slice(9).map(row => [row.eventSeq, row.type, row.utcMs - UTC])).toEqual([
       ['10', 'job.configured', 60_025], ['11', 'player.tollgate.paid', 65_025], ['12', 'simulation.paused', 80_025], ['13', 'simulation.started', 90_025],
       ['14', 'job.delivered', 105_025], ['15', 'job.cleared', 105_525], ['16', 'job.configured', 120_025], ['17', 'player.tollgate.paid', 125_025],
       ['18', 'simulation.paused', 140_025], ['19', 'simulation.started', 150_025], ['20', 'job.cancelled', 165_025], ['21', 'job.cleared', 165_525]]);
-    // Cycle 1 counts 699 steps before the disconnection and 140 after the checkpoint at 98,000: 839.
+    // Cycle 1 counts 699 steps before the disconnection, the 60 frames across it as one step and 140 after the checkpoint at 98,000.
     expect(e.trips.map(t => [t.trip, t.outcome, t.outcomeEventSeq, t.recordingCompleteness, t.startedUtcMs - UTC, t.endedUtcMs - UTC, t.observedDistanceM.value, t.fuelUsedL.value]))
-      .toEqual([['trip@4', 'delivered', '8', 'complete', 25, 45_025, 877.9296875, 0.219482421875], ['trip@10', 'delivered', '14', 'partial', 60_025, 105_025, 819.3359375, 0.204833984375],
+      .toEqual([['trip@4', 'delivered', '8', 'complete', 25, 45_025, 877.9296875, 0.219482421875], ['trip@10', 'delivered', '14', 'complete', 60_025, 105_025, 877.9296875, 0.219482421875],
         ['trip@16', 'cancelled', '20', 'complete', 120_025, 165_025, 877.9296875, 0.219482421875]]);
-    // 60 frames from 95,000 to 98,000.
-    expect(e.intervals).toEqual([{trip: 'trip@10', kind: 'not-connected', detail: {cause: 'disconnected', odometerDeltaM: 58.59375}}]);
+    // 60 frames from 95,000 to 98,000, whose checkpoint leaves at 98,025; event 13 is the last one before it.
+    expect(e.intervals).toEqual([{trip: 'trip@10', kind: 'discontinuity',
+      detail: {cause: 'short-reconnect', annotation: true, runningMs: 3_025, odometerDeltaM: 58.59375, recoveredThroughEventSeq: '13'}}]);
     expect(e.attributions.map(a => [a.eventSeq, a.trip])).toEqual([['5', 'trip@4'], ['8', 'trip@4'], ['11', 'trip@10'], ['14', 'trip@10'], ['17', 'trip@16'], ['20', 'trip@16']]);
     // Cycle 1: second 60 precedes the job at 60,025; 81..89 paused; 96 and 97 offline; 98 from the reconnection's checkpoint
     // (frame 98,000, sent at 98,025), and every later sample 25 ms after its frame.
@@ -75,19 +76,20 @@ describe('soak expectation', () => {
     expect(e.cycleSamples[121]).toEqual(sample(1150, 'trip@16', 150_050, 25));
     expect(e.cycleSamples.at(-1)).toEqual(sample(1179, null, 179_000, 25));
     expect({tailFromSecond: e.tailFromSecond, connections: e.connections, closes: e.closes, notConnected: e.losses.notConnected})
-      .toEqual({tailFromSecond: 1180, connections: 2, closes: ['disconnect', 'end'], notConnected: 1});
+      .toEqual({tailFromSecond: 1180, connections: 2, closes: ['disconnect', 'end'], notConnected: 0});
   });
 
   it('keeps the closed forms for thirty minutes and the bounds of the length', () => {
     const e = soakExpectation(30);
     // Reconnects in cycles 1, 11 and 21; cancellations in 2, 6, 10, 14, 18, 22 and 26.
-    expect(e.counts).toEqual({events: 183, trips: 30, cancelled: 7, partial: 3, attributions: 60, intervals: 3, cycleSamples: 1_524});
+    expect(e.counts).toEqual({events: 183, trips: 30, cancelled: 7, partial: 0, attributions: 60, intervals: 3, cycleSamples: 1_524});
     expect(e.trips.filter(t => t.outcome === 'cancelled').map(t => t.trip)).toEqual(['trip@16', 'trip@40', 'trip@64', 'trip@88', 'trip@112', 'trip@136', 'trip@160']);
-    expect(e.trips.filter(t => t.recordingCompleteness === 'partial').map(t => t.trip)).toEqual(['trip@10', 'trip@70', 'trip@130']);
+    // From the first reconnection on, snapshots leave 25 ms after their frame.
+    expect(e.intervals.map(i => [i.trip, i.detail.runningMs])).toEqual([['trip@10', 3_025], ['trip@70', 3_000], ['trip@130', 3_000]]);
     expect({coverage: e.coverage, tailFromSecond: e.tailFromSecond, connections: e.connections, closes: e.closes})
       .toEqual({coverage: '183', tailFromSecond: 2800, connections: 4, closes: ['disconnect', 'disconnect', 'disconnect', 'end']});
     expect([1, 2, 10, 11, 12, 90].map(reconnectCycles)).toEqual([0, 1, 1, 1, 2, 9]);
-    expect(soakExpectation(90).counts).toEqual({events: 543, trips: 90, cancelled: 22, partial: 9, attributions: 180, intervals: 9, cycleSamples: 4_572});
+    expect(soakExpectation(90).counts).toEqual({events: 543, trips: 90, cancelled: 22, partial: 0, attributions: 180, intervals: 9, cycleSamples: 4_572});
     for (const minutes of [0, 91, 1.5]) expect(() => soakExpectation(minutes)).toThrow('Soak minutes must be an integer 1..90');
   });
 

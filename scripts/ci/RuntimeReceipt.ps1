@@ -597,8 +597,8 @@ function Test-RefusalReceipt {
 
 # ET-019 PR-12b packaged application soak (scenario `soak`, docs/ci.md#et-019-recording-soak-workflow-dispatch-only): the
 # driver's flags and the key facts again, from the closed forms of the soak schedule for M minutes (docs/simulator-v1.md):
-# 3 + 6M events and ACKs, M trips of which floor((M + 1) / 4) cancelled and r = floor((M + 8) / 10) partial, one
-# not-connected interval per reconnection, 51M - 2r cycle samples, 1 + r connections closed by r disconnects and one end,
+# 3 + 6M events and ACKs, M trips of which floor((M + 1) / 4) cancelled and none partial, one
+# short-reconnect annotation for each of the r = floor((M + 8) / 10) reconnections, 51M - 2r cycle samples, 1 + r connections closed by r disconnects and one end,
 # a contiguous tail of at least 10 samples, no invariant violation, and both logs inside their budget. Memory, database
 # growth and the log projection are evidence only (ET-019 plan decision D3): only their presence and units are checked.
 function Test-SoakLogBudget {
@@ -627,12 +627,11 @@ function Test-SoakReceipt {
         !(Test-ReceiptInteger -Value $source.events -Minimum $events -Maximum $events) -or !(Test-ReceiptInteger -Value $source.gaps -Minimum 0 -Maximum 0) -or
         !(Test-ReceiptInteger -Value $source.ends -Minimum 1 -Maximum 1) -or !(Test-ReceiptInteger -Value $source.connections -Minimum (1 + $r) -Maximum (1 + $r)) -or
         (@($source.closes) -join ',') -cne ($closes -join ',') -or !(Test-ReceiptInteger -Value $source.scenarioMs -Minimum ($m * 60000 + 10000) -Maximum ($m * 60000 + 300000))) { return $false }
-    # The recording status in the tail: recording, idle, one not-connected interval per reconnection and no other loss.
+    # The recording status in the tail: recording, idle and no loss: a short reconnection is an annotation.
     $status = $soak.recordingAtTail
     if ($null -eq $status -or $status.state -cne 'recording' -or $status.target -cne 'synthetic' -or $null -ne $status.code -or $status.trip.phase -cne 'idle' -or
         $null -ne $status.trip.completeness -or $status.trip.untrackedJob -isnot [bool] -or $status.trip.untrackedJob) { return $false }
-    foreach ($loss in @('lostEvents','eventLoss','sampleLoss','restoreLoss','droppedSamples')) { if (!(Test-ReceiptInteger -Value $status.losses.$loss -Minimum 0 -Maximum 0)) { return $false } }
-    if (!(Test-ReceiptInteger -Value $status.losses.notConnected -Minimum $r -Maximum $r)) { return $false }
+    foreach ($loss in @('lostEvents','eventLoss','notConnected','sampleLoss','restoreLoss','droppedSamples')) { if (!(Test-ReceiptInteger -Value $status.losses.$loss -Minimum 0 -Maximum 0)) { return $false } }
     # The journal pages, from the synthetic database. A trip page carries a next cursor exactly when it is full
     # (packages/contracts/src/journal.ts), so M trips give floor(M / 50) full pages and a last page of M % 50, empty when
     # M is a multiple of 50.
@@ -643,7 +642,7 @@ function Test-SoakReceipt {
     if ((@($pages | ForEach-Object { [string]$_ }) -join ',') -cne ($expectedPages -join ',')) { return $false } # rule: journal pages
     # The stored rows: the closed forms, the tail and the invariants.
     $database = $soak.database; $counts = $database.counts
-    $expected = [ordered]@{events=$events; trips=$m; cancelled=[math]::Floor(($m + 1) / 4); partial=$r; attributions=2 * $m; intervals=$r; cycleSamples=51 * $m - 2 * $r; gaps=0}
+    $expected = [ordered]@{events=$events; trips=$m; cancelled=[math]::Floor(($m + 1) / 4); partial=0; attributions=2 * $m; intervals=$r; cycleSamples=51 * $m - 2 * $r; gaps=0}
     if ($null -eq $database -or $null -eq $counts -or $database.integrity -cne 'ok' -or $database.purpose -cne 'synthetic' -or $database.acceptedOrigin -cne 'synthetic' -or
         !(Test-ReceiptInteger -Value $database.foreignKeyViolations -Minimum 0 -Maximum 0) -or !(Test-ReceiptInteger -Value $database.violations -Minimum 0 -Maximum 0) -or
         @($database.differences).Count -ne 0) { return $false }

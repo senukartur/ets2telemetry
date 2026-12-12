@@ -189,6 +189,7 @@ export const APP_COPY_KEYS: Readonly<Record<string, I18nKey>> = Object.freeze(ch
   "the beginning of the loaded job could not be verified": "copy.loaded-job-unverified",
   "the full job was observed": "copy.loaded-job-coverage-confirmed",
   "reconnected during a verified pause": "copy.paused-reconnect",
+  "short connection loss, all events received": "copy.short-reconnect",
   "telemetry service restarted": "copy.telemetry-service-restarted",
   "readings missing": "copy.readings-missing",
   "truck changed": "copy.truck-changed",

@@ -166,7 +166,7 @@ export async function runSoakSmoke({application, dashboard, source, config, reco
   record.tailReached = await runUntil(plannedMs, true, 'SOAK_TAIL_NOT_REACHED');
   record.tailReachedMs = elapsed();
   phase('soak-tail-reached');
-  // G6: one not-connected interval per reconnection and nothing else lost. G2: `trip` describes the game of the latest v1
+  // G6: nothing lost, reconnections included. G2: `trip` describes the game of the latest v1
   // observation, which is idle in the trip-free tail: no open trip and no untracked job.
   // Each read is bounded like a probe's, so one hung evaluation cannot hold the run until the Job's deadline.
   const health = await until(async () => (await bounded(lifecycleState(application), 'SOAK_STATE_PROBE_TIMEOUT')).health.recording, value => value.state === 'recording',
