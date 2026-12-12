@@ -5,7 +5,7 @@ import type {JobConfiguration} from '../../../contracts/src/protocol-v1';
 // caller contract are in docs/trips.md; readings accounting (T16, T17, PR-2) builds on accounting.ts.
 import type {Available, EventRecord, Money, Uint64} from '../../../contracts/src/protocol-v1';
 import type {CompletenessInterval} from '../../../storage/src/api';
-import type {StepSample} from '../derived';
+import {truckKey, type StepSample} from '../derived';
 import {liveTruckPowertrain} from '../truck-powertrain';
 import {
   accumulate, advanceGameTime, classifyStep, accountingUpdate, isFastAdvance, isReadingHole, jumpLabel, newAccounting, odometerDeltaM, readingPoint, REFUEL_READING_LIMIT,
@@ -15,7 +15,7 @@ import {
 import {attachTripUuidFor, canonicalJson, jobKey, tripUuidFor} from './identity';
 import {
   MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, type AttachRequest, type ClosedTrip, type ContinuationCandidate, type EventMessage, type GameModeEvidence, type GameSlot, type GapMessage,
-  type MoneyTotals, type OpenTrip, type RecordingCompleteness, type SessionState, type TripEffect, type TripGame, type TripInput, type TripSeed, type TripState,
+  type MoneyTotals, type OpenTrip, type ReconnectRefusal, type RecordingCompleteness, type SessionState, type TripEffect, type TripGame, type TripInput, type TripSeed, type TripState,
   type TripStepResult, type WelcomeMessage, type CheckpointMessage
 } from './types';
 
@@ -36,6 +36,18 @@ export function initialTripState(): TripState {
  * point) returns the same state object and no effects.
  */
 export function stepTrip(state: TripState, input: TripInput): TripStepResult {
+  const result = stepInput(state, input);
+  if (!result.ok) return result;
+  for (const session of Object.values(result.state.sessions)) {
+    if (session.reconnectRefused === undefined) continue;
+    // Only this step's own draft can carry the mark, so removing it never changes the caller's state.
+    const reconnectRefused = session.reconnectRefused;
+    delete session.reconnectRefused;
+    return {...result, reconnectRefused};
+  }
+  return result;
+}
+function stepInput(state: TripState, input: TripInput): TripStepResult {
   switch (input.kind) {
     case 'session': return stepSession(state, input.welcome, input.coveredThrough, input.openTrips);
     case 'checkpoint': return stepCheckpoint(state, input.message, input.receivedUtcMs, input.staleJob);
@@ -421,7 +433,10 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
       BigInt(occurred.monotonicNs.value) >= BigInt(pending.before.capture.monotonicNs) &&
       (record.type === 'simulation.paused' || record.type === 'player.fined' || record.type === 'player.tollgate.paid') &&
       c.gameTime !== null && c.gameTime.clockId === pending.before.gameTime.clockId && c.gameTime.minutes === pending.before.gameTime.minutes;
-    if (!safeEvent) finishReconnect(session, c.slot, false);
+    if (!safeEvent) {
+      finishReconnect(session, c.slot, pending.through === null ? 'event-before-checkpoint'
+        : seq > BigInt(pending.through) && !pending.read ? 'event-before-reading' : 'event-not-allowed');
+    }
   }
   // The next non-mode-metadata event after the first start may still be the load's regression (O10).
   // Cached source evidence does not consume the load window; other events keep their existing decisive behavior.
@@ -518,7 +533,7 @@ function stepGap(state: TripState, message: GapMessage, coveredThrough: Uint64, 
   session.emptyJobObserved=false;
   if(first!==1n || last>2n)session.prestartBlocked=true;
   const c = carrierFor(draft, session, session.lastUtcMs ?? receivedUtcMs, null, null, null);
-  finishReconnect(session, c.slot, false);
+  finishReconnect(session, c.slot, 'event-gap');
   const d = message.data, whole = first === suffixFirst;
   // Monotonic bounds describe the whole record, so they are kept only when the suffix is the whole record.
   const bounds = whole ? {
@@ -566,28 +581,35 @@ function queueNotConnected(slot: GameSlot, trip: OpenTrip, interval: Omit<Comple
   queueDowngrade(slot, trip, {kind: 'not-connected', ...interval});
 }
 
-/** Equal, available stationary state is evidence only together with a gap-free paused event history. */
-function samePausedState(before: ReadingPoint, after: ReadingPoint): boolean {
-  return before.simulation === 'paused' && after.simulation === 'paused' && before.capture.clockId === after.capture.clockId &&
-    canonicalJson(before.source) === canonicalJson(after.source) &&
-    before.truck.state === 'value' && before.truck.value.brand.id.state === 'value' && before.truck.value.model.id.state === 'value' && before.truck.value.licensePlate.state === 'value' &&
-    BigInt(after.capture.monotonicNs) >= BigInt(before.capture.monotonicNs) && odometerDeltaM(before, after) === 0 &&
-    before.fuel.state === 'value' && after.fuel.state === 'value' && before.fuel.value === after.fuel.value &&
-    before.gameTime.minutes !== null && after.gameTime.minutes === before.gameTime.minutes && after.gameTime.clockId === before.gameTime.clockId &&
-    before.position !== null && after.position !== null && canonicalJson(before.position) === canonicalJson(after.position);
+/**
+ * Equal, available stationary state is evidence only together with a gap-free paused event history. Returns the first
+ * condition that does not hold, or null for the same paused state.
+ */
+function pausedStateMismatch(before: ReadingPoint, after: ReadingPoint): ReconnectRefusal | null {
+  if (before.simulation !== 'paused' || after.simulation !== 'paused') return 'reading-not-paused';
+  if (before.capture.clockId !== after.capture.clockId || canonicalJson(before.source) !== canonicalJson(after.source) ||
+    BigInt(after.capture.monotonicNs) < BigInt(before.capture.monotonicNs)) return 'reading-source';
+  if (before.truck.state !== 'value' || before.truck.value.brand.id.state !== 'value' || before.truck.value.model.id.state !== 'value' ||
+    before.truck.value.licensePlate.state !== 'value' || after.truck.state !== 'value' || truckKey(before) !== truckKey(after)) return 'reading-truck';
+  if (odometerDeltaM(before, after) !== 0) return 'reading-odometer';
+  if (before.fuel.state !== 'value' || after.fuel.state !== 'value' || before.fuel.value !== after.fuel.value) return 'reading-fuel';
+  if (before.gameTime.minutes === null || after.gameTime.minutes !== before.gameTime.minutes || after.gameTime.clockId !== before.gameTime.clockId) return 'reading-game-time';
+  if (before.position === null || after.position === null || canonicalJson(before.position) !== canonicalJson(after.position)) return 'reading-position';
+  return null;
 }
 
-/** Materialize the deferred connection decision before any terminal event or another disconnect. */
-function finishReconnect(session: SessionState, slot: GameSlot, safe: boolean) {
+/** Materialize the deferred connection decision before any terminal event or another disconnect; `refusal` is null for a verified pause. */
+function finishReconnect(session: SessionState, slot: GameSlot, refusal: ReconnectRefusal | null) {
   const pending = session.reconnect;
   if (pending === null) return;
   session.reconnect = null;
   const trip = slot.trip;
   if (trip === null || trip.tripUuid !== pending.tripUuid) return;
-  if (safe) {
+  if (refusal === null) {
     queueAnnotations(slot, [{kind: 'completeness.add', interval: {tripUuid: trip.tripUuid, kind: 'discontinuity', ...pending.interval,
       detail: {cause: 'paused-reconnect', annotation: true, odometerDeltaM: 0, recoveredThroughEventSeq: pending.through}}}]);
   } else {
+    session.reconnectRefused = {reason: refusal, connection: `${session.pluginSessionId}:${pending.interval.endMonotonicNs ?? ''}`};
     queueNotConnected(slot, trip, {...pending.interval, detail: {cause: 'disconnected',
       odometerDeltaM: session.lastReading === null ? null : odometerDeltaM(pending.before, session.lastReading)}});
   }
@@ -595,8 +617,9 @@ function finishReconnect(session: SessionState, slot: GameSlot, safe: boolean) {
 
 function settleReconnect(session: SessionState, slot: GameSlot) {
   const pending = session.reconnect;
+  // A first reading that does not match decides the refusal at once, so a pending one that was read matches.
   if (pending !== null && pending.through !== null && pending.read && BigInt(session.processedThrough) >= BigInt(pending.through)) {
-    finishReconnect(session, slot, pending.matches);
+    finishReconnect(session, slot, null);
   }
 }
 
@@ -619,8 +642,12 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
         detail: {cause: 'disconnected', odometerDeltaM: null}
       };
       if (session.simulation === 'paused' && gone.reading !== null && sameClock) {
-        session.reconnect = {tripUuid: slot.trip.tripUuid, before: gone.reading, interval, through: null, matches: false, read: false};
-      } else queueNotConnected(slot, slot.trip, interval);
+        session.reconnect = {tripUuid: slot.trip.tripUuid, before: gone.reading, interval, through: null, read: false};
+      } else {
+        session.reconnectRefused = {reason: session.simulation !== 'paused' ? 'not-paused' : gone.reading === null ? 'no-earlier-reading' : 'source-clock-changed',
+          connection: `${id}:${end}`};
+        queueNotConnected(slot, slot.trip, interval);
+      }
       // Nothing is bridged across the hole (T16); the first reading of this connection records the odometer change.
       session.bridge = {tripUuid: slot.trip.tripUuid, before: gone.reading};
     }
@@ -678,8 +705,9 @@ function stepCheckpoint(state: TripState, message: CheckpointMessage, receivedUt
   const next = message.data.status.delivery.nextEventSeq;
   if (session.reconnect !== null) {
     session.reconnect.through = (BigInt(next) - 1n).toString();
-    if (staleJob || !job.available || jobKey(job.value) !== slot.trip?.jobKey || canonicalJson(plain(job.value.cargoLoaded)) !== canonicalJson(slot.trip.cargoLoaded) || message.data.state.simulation !== 'paused' ||
-      BigInt(next) <= BigInt(session.processedThrough)) finishReconnect(session, slot, false);
+    if (staleJob || !job.available || jobKey(job.value) !== slot.trip?.jobKey || canonicalJson(plain(job.value.cargoLoaded)) !== canonicalJson(slot.trip.cargoLoaded)) finishReconnect(session, slot, 'checkpoint-job');
+    else if (message.data.state.simulation !== 'paused') finishReconnect(session, slot, 'checkpoint-not-paused');
+    else if (BigInt(next) <= BigInt(session.processedThrough)) finishReconnect(session, slot, 'checkpoint-coverage');
   }
   session.attachedFromEventSeq = next;
   session.pendingAttach = null;
@@ -808,7 +836,7 @@ function stepDisconnected(state: TripState): TripStepResult {
   if (session !== undefined) {
     session.emptyJobObserved=false;
     session.prestartBlocked=true;
-    finishReconnect(session, draft.games[session.game], false);
+    finishReconnect(session, draft.games[session.game], 'disconnected-again');
     // A pending late-attach trip belongs to this connection's checkpoint; the next connection's checkpoint decides again.
     // The checkpoint's untracked job is kept: the job is still likely active, and the next checkpoint replaces or clears it.
     session.pendingAttach = null; session.checkpointJob = null;
@@ -852,9 +880,9 @@ function stepReading(state: TripState, sample: StepSample & {utcMs?: number}, cu
     }
   }
   if (session.reconnect !== null) {
-    session.reconnect.matches = samePausedState(session.reconnect.before, next);
+    const mismatch = pausedStateMismatch(session.reconnect.before, next);
     session.reconnect.read = true;
-    if (!session.reconnect.matches) finishReconnect(session, slot, false);
+    if (mismatch !== null) finishReconnect(session, slot, mismatch);
   }
   if (session.bridge !== null) { recordBridge(slot, session.bridge, next); session.bridge = null; }
   session.connectionSinceNs ??= next.capture.monotonicNs;

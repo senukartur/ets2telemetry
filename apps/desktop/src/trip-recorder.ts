@@ -24,7 +24,7 @@ import {MAX_EVENT_PAGE} from '../../../packages/storage/src/api';
 import type {AttachInput, CapturedEndpoint, CapturedRunning, CommitResult, CompletenessKind, FillCargoClassification, SampleAppendResult, SampleInput, TripEffect} from '../../../packages/storage/src/api';
 import type {StorageClient} from '../../../packages/storage/src/client';
 import {
-  dueAttach, endsStaleCheckpointJob, initialSamplerState, initialTripState, normalizeV1State, sampleReading, stepTrip, tripView, type SamplerState, type TripErrorCode, type TripGame, type TripInput,
+  dueAttach, endsStaleCheckpointJob, initialSamplerState, initialTripState, normalizeV1State, sampleReading, stepTrip, tripView, type RefusedReconnect, type SamplerState, type TripErrorCode, type TripGame, type TripInput,
   type TripState, type TripView
 } from '../../../packages/telemetry-core/src/index';
 import type {AttachSink, AttachStatus, CommitContext, CoverageMessage, HardModeCapture, HardModeCheckTarget, DurableSink, ReadingMessage, RecorderErrorCode, RecorderSavepoint, SampleSink, SinkError, SinkResult, WelcomeMessage} from './durable-sink';
@@ -53,7 +53,28 @@ const COUNTED: Partial<Record<CompletenessKind, 'eventLoss' | 'notConnected' | '
 };
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** ET-015c: `onChange` is called after every change the recording status may show: trip state, losses or dropped samples. */
-export interface TripRecorderOptions {onChange?: () => void; profileEvidence?: () => ProfileObservation | undefined; profileStatus?: () => ProfileObserverStatus; hardModeEvidence?: () => HardModeObservation; onHardModeTrip?: (details: HardModeDetails | null) => void; cargoLookup?: (source: SourceIdentity, cargoId: string) => CargoLookup | undefined}
+export interface TripRecorderOptions {onChange?: () => void;
+  /** Diagnostics: a reconnection left the open trip with a `not-connected` interval, and why its pause was not verified. */
+  onReconnectRefused?: (game: TripGame, refused: RefusedReconnect) => void;
+  profileEvidence?: () => ProfileObservation | undefined; profileStatus?: () => ProfileObserverStatus; hardModeEvidence?: () => HardModeObservation; onHardModeTrip?: (details: HardModeDetails | null) => void; cargoLookup?: (source: SourceIdentity, cargoId: string) => CargoLookup | undefined}
+/**
+ * Rows for `onReconnectRefused`, kept across the recorders of one service. The emergency journal replays an entry through
+ * a new recorder after a storage failure, so a connection that was already reported is skipped. A run of the same game
+ * and reason is recorded at occurrences 1 to 8 and then 16, 32, ..., so a reconnection loop cannot fill the bounded log.
+ */
+export function reconnectRefusalLog(record: (facts: {game: TripGame; reason: string; repeats: number}) => void): NonNullable<TripRecorderOptions['onReconnectRefused']> {
+  const reported: string[] = [];
+  let run: string | undefined, repeats = 0;
+  return (game, {reason, connection}) => {
+    if (reported.includes(connection)) return;
+    reported.push(connection);
+    // One replayed entry reports at most the connection it opens and the one before it.
+    if (reported.length > 8) reported.shift();
+    const key = `${game}|${reason}`;
+    repeats = key === run ? repeats + 1 : 1; run = key;
+    if (repeats <= 8 || (repeats & (repeats - 1)) === 0) record({game, reason, repeats});
+  };
+}
 const newerCheck = (previous: string | undefined, check: NonNullable<HardModeObservation['check']>) => {
   const [producer, sequence] = previous?.split(':') ?? [];
   return producer !== check.producer || Number(sequence) < check.sequence;
@@ -401,16 +422,20 @@ export class TripRecorderSink implements DurableSink {
       openTrips = seeds.value;
     }
     let next = this.state;
+    const ended = next.connection === null ? undefined : next.sessions[next.connection]?.game;
+    let endedRefusal: RefusedReconnect | undefined;
     // R6: the previous connection ends here. Its interval comes from the session's last item and reading, not from when
     // this input is stepped, and its queued work preceded this welcome in the FIFO.
     if (next.connection !== null) {
       const disconnected = stepTrip(next, {kind: 'disconnected'});
       if (!disconnected.ok) return refused(RECORDER_CODE[disconnected.code]);
-      next = disconnected.state;
+      next = disconnected.state; endedRefusal = disconnected.reconnectRefused;
     }
     const session = stepTrip(next, {kind: 'session', welcome, coveredThrough, openTrips});
     if (!session.ok) return refused(RECORDER_CODE[session.code]);
     this.state = session.state;
+    if (ended) this.reportReconnect(ended, endedRefusal);
+    this.reportReconnect(game, session.reconnectRefused);
     // A retained failed head may retry in this session, but cannot own checks after another session supersedes it.
     // A newer boundary already accepted at intake remains the owner, including while its welcome was pending.
     const owner = this.checkOwner;
@@ -423,6 +448,10 @@ export class TripRecorderSink implements DurableSink {
     this.resumeChecks(game, welcome.source.pluginSessionId);
     this.options.onChange?.();
     return {ok: true, value: {committedThroughEventSeq: coveredThrough}};
+  }
+  /** Called only once the step that decided the refusal is adopted, so a failed commit reports nothing. */
+  private reportReconnect(game: TripGame, refused: RefusedReconnect | undefined): void {
+    if (refused !== undefined) this.options.onReconnectRefused?.(game, refused);
   }
   /** The open trip's Hard Mode checks continue in a new batch, after an observation that marks the interruption. */
   private resumeChecks(game: TripGame, pluginSessionId: string): void {
@@ -514,6 +543,7 @@ export class TripRecorderSink implements DurableSink {
     // R7: the gap's effects describe only (coveredThrough, lastEventSeq]; another starting point means they were wrong.
     if (message.kind === 'gap' && result.value.previouslyCoveredThrough !== coveredThrough) return refused('TRIP_COVERAGE_MISMATCH');
     this.state = stepped.state;
+    this.reportReconnect(message.source.game, stepped.reconnectRefused);
     const recovered = this.storedWithoutReply === key;
     if (recovered) { this.storedWithoutReply = undefined; this.resumeChecks(message.source.game, message.source.pluginSessionId); }
     const game = message.source.game, active = this.state.games[game].trip, prior = this.cargoDamageConfiguration[game];
@@ -582,7 +612,7 @@ export class TripRecorderSink implements DurableSink {
     return this.client.recordTrailerBaseline({message});
   }
   observe(message: ReadingMessage, context: CommitContext): SinkResult<undefined> {
-    let next = this.state;
+    let next = this.state, hydratedRefusal: RefusedReconnect | undefined;
     const previousReading=this.state.sessions[message.source.pluginSessionId]?.lastReading,previousGameClock=previousReading?.gameTime.clockId;
     if(message.kind==='snapshot'){
       const current={pluginSessionId:message.source.pluginSessionId,processInstanceId:message.source.processInstanceId,sourceClockId:message.capture.clockId,...message.data.continuity};
@@ -602,12 +632,13 @@ export class TripRecorderSink implements DurableSink {
       const hydrated = stepTrip(next, {kind: 'checkpoint', message, receivedUtcMs: context.receivedUtcMs, staleJob: this.staleCheckpoint === message});
       this.staleCheckpoint = undefined;
       if (!hydrated.ok) return refused(RECORDER_CODE[hydrated.code]);
-      next = hydrated.state;
+      next = hydrated.state; hydratedRefusal = hydrated.reconnectRefused;
     }
     const profile=context.historyReplay?undefined:this.options.profileEvidence?.();
     const read = stepTrip(next, reading(message,profile));
     if (!read.ok) return refused(RECORDER_CODE[read.code]);
     this.state = read.state;
+    this.reportReconnect(message.source.game, hydratedRefusal ?? read.reconnectRefused);
     this.lastReadingProfile=profile && profile.pluginSessionId===message.source.pluginSessionId && profile.processInstanceId===message.source.processInstanceId && profile.sourceClockId===message.capture.clockId && BigInt(message.capture.monotonicNs)>=BigInt(profile.afterMonotonicNs)?structuredClone(profile):undefined;
     const current=message.data.state.configuration.job,session=this.state.sessions[message.source.pluginSessionId];
     const pendingCargo = session.pendingAttach;

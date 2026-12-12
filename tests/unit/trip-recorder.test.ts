@@ -19,7 +19,7 @@ import {newHardModeDetails, unknownHardMode} from '../../packages/telemetry-core
 import type {JournalTripDetail} from '../../packages/contracts/src/journal';
 import type {CoverageMessage, DurableSink, WelcomeMessage} from '../../apps/desktop/src/durable-sink';
 import type {TelemetrySocket} from '../../apps/desktop/src/native-pipe-client';
-import {RECORDER_FAILURE_CLASS, TripRecorderSink, type TripRecorderClient} from '../../apps/desktop/src/trip-recorder';
+import {RECORDER_FAILURE_CLASS, TripRecorderSink, reconnectRefusalLog, type TripRecorderClient} from '../../apps/desktop/src/trip-recorder';
 import {V1Ingestion, type V1IngestionOptions, type V1SourceState} from '../../apps/desktop/src/v1-ingestion';
 import {failureClass} from '../../apps/desktop/src/durable-sink';
 import {BASE_UTC, ETS2_A, ETS2_B, RECEIVED_UTC, Script, job, r} from '../shared/trip-messages';
@@ -304,6 +304,56 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
       {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', startUtcMs: BASE_UTC + 2_000, startMonotonicNs: '1001999000000',
         endMonotonicNs: reconnect.capture.monotonicNs, sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: 0}}}]});
     expect([latest().acks, recorder.view('ets2').current?.recordingCompleteness, storage.violations]).toEqual([['3'], 'partial', []]);
+  });
+
+  it('reports why a reconnection was not verified only once its step is adopted (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), refusals: [string, string][] = [];
+    start(storage, new TripRecorderSink(storage, {onReconnectRefused: (game, {reason}) => refusals.push([game, reason])})); connectLatest();
+    const s = new Script(ETS2_A);
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    latest().emit('end'); await advance(250); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(job(), 0)); await settle();
+    expect(refusals).toEqual([['ets2', 'not-paused']]);
+    // A paused reconnection that its retained start refuses: the failed commit keeps the state and reports nothing.
+    latest().feed(s.event(r.paused(), {simulation: 'paused'}), s.snapshot({simulation: 'paused'}, 5_000)); await settle();
+    latest().emit('end'); await advance(250); connectLatest();
+    storage.failures.set('4', ['DISK_FULL']);
+    const resumed = s.event(r.started());
+    latest().feed(s.welcome(), s.checkpoint(job(), 1, {simulation: 'paused'}), s.redeliver(resumed)); await settle();
+    expect([latest().destroyed, refusals]).toEqual([true, [['ets2', 'not-paused']]]);
+    await advance(1_000); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(job(), 1, {simulation: 'paused'}), s.redeliver(resumed)); await settle();
+    expect([latest().destroyed, refusals]).toEqual([false, [['ets2', 'not-paused'], ['ets2', 'disconnected-again'], ['ets2', 'event-not-allowed']]]);
+  });
+
+  it.each(['checkpoint-not-paused', 'reading-fuel'] as const)('reports a paused reconnection that its checkpoint message refuses: %s (REG-003)', async reason => {
+    const storage = new ModelStorage(), refusals: [string, string][] = [];
+    start(storage, new TripRecorderSink(storage, {onReconnectRefused: (game, refused) => refusals.push([game, refused.reason])})); connectLatest();
+    const s = new Script(ETS2_A);
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()), s.event(r.paused(), {simulation: 'paused'}), s.snapshot({simulation: 'paused'}, 5_000));
+    await settle();
+    latest().emit('end'); await advance(250); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(job(), 0, reason === 'reading-fuel' ? {simulation: 'paused', fuel: {available: true, value: 1, unit: 'L'}} : {simulation: 'running'}));
+    await settle();
+    expect(refusals).toEqual([['ets2', reason]]);
+  });
+
+  it('logs a refused connection once when a new recorder replays it, and thins out a run of one reason (REG-006)', async () => {
+    const storage = new ModelStorage(), rows: unknown[] = [], report = reconnectRefusalLog(facts => rows.push(facts));
+    const first = new TripRecorderSink(storage, {onReconnectRefused: report}), s = new Script(ETS2_A), context = {receivedUtcMs: RECEIVED_UTC};
+    expect((await first.openSession(s.welcome())).ok).toBe(true);
+    expect(first.observe(s.checkpoint(null), context).ok).toBe(true);
+    for (const event of [s.event(r.started()), s.event(r.jobConfigured())]) expect((await first.commit(event, context)).ok).toBe(true);
+    const savepoint = first.savepoint()!, reconnect = s.welcome();
+    expect((await first.openSession(reconnect)).ok).toBe(true);
+    const replacement = new TripRecorderSink(storage, {onReconnectRefused: report});
+    expect(await replacement.resume(savepoint)).toEqual({ok: true, value: true});
+    expect((await replacement.openSession(reconnect)).ok).toBe(true);
+    expect(rows).toEqual([{game: 'ets2', reason: 'not-paused', repeats: 1}]);
+    for (let n = 2; n <= 40; n++) report('ets2', {reason: 'not-paused', connection: String(n)});
+    report('ets2', {reason: 'reading-fuel', connection: 'other'});
+    expect(rows.slice(1)).toEqual([...[2, 3, 4, 5, 6, 7, 8, 16, 32].map(repeats => ({game: 'ets2', reason: 'not-paused', repeats})), {game: 'ets2', reason: 'reading-fuel', repeats: 1}]);
   });
 
   it('U5: resumes a stored open trip at a cold start, awaiting its outcome after a clear (R4, R15, REG-006, REG-004)', async () => {

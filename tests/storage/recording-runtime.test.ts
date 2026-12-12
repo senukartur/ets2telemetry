@@ -278,6 +278,8 @@ describe('ET-015c recording runtime with the real storage worker and the real sh
       expect(rows.trips).toMatchObject([{trip: 'trip@4', outcome: 'delivered', outcomeEventSeq: '8', recordingCompleteness: reconnect === 'running' ? 'partial' : 'complete'}]);
       expect(rows.intervals.map(interval => (interval as {detail: {cause: string}}).detail.cause))
         .toEqual(reconnect === 'running' ? ['disconnected'] : reconnect === 'paused' ? ['paused-reconnect'] : []);
+      expect(logs.filter(([event]) => event === 'V1_RECONNECT_UNVERIFIED').map(([, facts]) => facts))
+        .toEqual(reconnect === 'running' ? [{game: 'ets2', reason: 'not-paused', repeats: 1}] : []);
       const samples = await storedSamples(reader(name), input.seed, sessionOf(replay));
       const seconds = (samples as {monotonicNs: string}[]).map(sample => BigInt(sample.monotonicNs) / 1_000_000_000n);
       expect(samples).toContainEqual(expect.objectContaining({trip: 'trip@4', cargoDamage: 0.125}));
