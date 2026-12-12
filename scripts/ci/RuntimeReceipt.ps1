@@ -960,7 +960,7 @@ function Test-UiReceipt {
                 if ($observation.width -gt $observation.viewportWidth) { return $false }
                 if ($layout -ceq 'card') {
                     $rows = $observation.cardRows
-                    if ($null -eq $rows -or !(Test-ReceiptInteger -Value $rows.count -Minimum 16 -Maximum 16) -or
+                    if ($null -eq $rows -or !(Test-ReceiptInteger -Value $rows.count -Minimum 17 -Maximum 17) -or
                         (@($rows.display) -join ',') -cne 'inline' -or (@($rows.verticalAlign) -join ',') -cne '-2px' -or
                         $rows.sameLine -isnot [bool] -or !$rows.sameLine -or $rows.matchesActual -isnot [bool] -or !$rows.matchesActual) { return $false }
                 }
