@@ -1325,14 +1325,20 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         assert.match(await dashboard.getByTestId('journal-list-page').innerText(), /2/);
         await dashboard.getByTestId('journal-list-previous').click(); await until(() => dashboard.getByTestId('journal-row').first().getAttribute('data-trip'), id => id === '7b000000-0000-4000-8000-000000000001', 'UI_JOURNAL_PAGE_ONE');
         await dashboard.getByTestId('journal-row-open').first().click(); await dashboard.getByTestId('journal-detail-title').waitFor({state: 'visible'});
-        // The four cards share the grid at both window sizes, and the content never scrolls sideways.
+        // Cards stretch to their row's height at both window sizes, and the content never scrolls sideways.
         const columns = await dashboard.evaluate(() => {
           const content = globalThis.document.querySelector('[data-testid="shell.content"]');
-          const cards = [...globalThis.document.querySelectorAll('.yu-trip-grid > .yu-trip-info')].map(node => Math.round(node.getBoundingClientRect().width));
+          const cards = [...globalThis.document.querySelectorAll('.yu-trip-grid > .yu-trip-info')].map(node => {
+            const {width, top, height} = node.getBoundingClientRect();
+            return {width: Math.round(width), top, height};
+          });
           return {cards, overflow: content.scrollWidth > content.clientWidth};
         });
         assert.equal(columns.cards.length, 4, `UI_TRIP_CARDS_${size.width}: ${JSON.stringify(columns)}`);
-        assert.ok(columns.cards.every(width => width >= 300), `UI_TRIP_CARD_WIDTH_${size.width}: ${JSON.stringify(columns)}`);
+        assert.ok(columns.cards.every(card => card.width >= 300), `UI_TRIP_CARD_WIDTH_${size.width}: ${JSON.stringify(columns)}`);
+        if (size === sizes[0]) assert.ok(new Set(columns.cards.map(card => card.top)).size < 4, 'UI_TRIP_CARDS_SHARE_ROW');
+        assert.ok(columns.cards.every(card => columns.cards.every(peer => peer.top !== card.top || peer.height === card.height)),
+          `UI_TRIP_CARD_HEIGHT_${size.width}: ${JSON.stringify(columns)}`);
         assert.equal(columns.overflow, false, `UI_TRIP_CONTENT_OVERFLOW_${size.width}`);
         if (size === sizes[0]) await observeFullWidth({application, dashboard, label: `trip_${language}`, pages: [{node: '[data-testid="journal-detail"]'}]});
         await dashboard.getByTestId('trip.technical.toggle').click();

@@ -303,8 +303,8 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-trip-kpi strong { font-size: 18px; font-weight: 500; line-height: 1.3; color: var(--yu-text-strong); overflow-wrap: anywhere; }
 .yu-trip-kpi strong[data-tone="ok"] { color: var(--yu-ok-fg); }
 .yu-trip-kpi small { font-size: 11px; color: var(--yu-warn-fg); }
-.yu-trip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; align-items: start; }
-.yu-trip-info { display: grid; gap: 6px; padding: 12px 14px; }
+.yu-trip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+.yu-trip-info { display: grid; align-content: start; gap: 6px; padding: 12px 14px; }
 .yu-trip-info h2 { margin: 0 0 2px; font-size: 13px; font-weight: 700; color: var(--yu-text-strong); }
 .yu-trip-info .yu-trip-row dd .yu-cargo-badges { justify-content: flex-end; }
 .yu-trip-info .yu-trip-row dd { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 6px; }

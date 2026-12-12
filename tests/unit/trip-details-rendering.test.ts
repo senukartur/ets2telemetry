@@ -83,6 +83,22 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     expect(page({...OPEN, job}, 'en').title).toBe('Synthetic Cargo');
   });
 
+  it.each([
+    ['en', 'external_contracts', 'External contracts'],
+    ['ru', 'external_contracts', 'Внешние контракты'],
+    ['en', 'external_market', 'External market'],
+    ['ru', 'external_market', 'Внешний рынок']
+  ] as const)('shows a single-line World of Trucks heading for %s / %s', (language, value, marketLabel) => {
+    const market = {available: true as const, value};
+    const detail = {...OPEN, job: {...OPEN.job, values: {...OPEN.job.values, market}}};
+    const values = page(detail, language);
+    const html = render(React.createElement(TripHeading, {game: 'ats', isHardMode: false, title: values.title, text: journalDetailText(detail, {language}), language}));
+    expect(html).toMatch(/data-testid="journal-detail-job-type"[^>]*><svg.*?<span>World of Trucks<\/span>/);
+    expect(html).not.toContain(`class="yu-badge-note">${marketLabel}`);
+    expect(html).toContain(`class="sr-only">${marketLabel}</span>`);
+    expect(values.conditions.find(row => row.id === 'jobType')?.value).toBe(`World of Trucks · ${marketLabel}`);
+  });
+
   it.each([['en', 'Heavy', 'Fragile', 'Valuable', 'Corrosive substances', 'unknown', 'none'],
     ['ru', 'Тяжёлый', 'Хрупкий', 'Ценный', 'Едкие вещества', 'неизвестно', 'нет']] as const)(
     'shows the full ADR class name inside the cargo card badge in %s', (language, heavy, fragile, valuable, adrName, unknown, none) => {
