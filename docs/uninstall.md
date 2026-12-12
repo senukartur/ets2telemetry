@@ -177,7 +177,7 @@ The script takes no argument in production. Its four test parameters work in a t
 
 ## In-app uninstall
 
-ET-018 PR-4 (plan U8, O8). The dashboard's Live tab ends with an **Uninstall Yukon Union Telemetry** card: a warning that the local trip history, which is not synchronized anywhere, is deleted for good with its backups, that settings, logs, captures and synthetic recordings are deleted as well, that trip exports saved elsewhere stay, and that the game plugin is removed from the game folders while the games are closed; then the button **Uninstall Yukon Union Telemetry…**. One bridge method, `uninstallApplication()`, reaches main ([application lifecycle](app-lifecycle.md#in-app-uninstall-et-018-pr-4) for the channel and the exit). `apps/desktop/src/uninstall/app-uninstall.ts` runs the steps:
+ET-018 PR-4 (plan U8, O8). The **Uninstall Yukon Union Telemetry** card in Settings > About lists the local data that uninstalling deletes and explains when the game plugin is removed. Trip exports saved elsewhere stay on disk. The application cannot import them. The **Uninstall Yukon Union Telemetry…** button calls `uninstallApplication()` in main ([application lifecycle](app-lifecycle.md#in-app-uninstall-et-018-pr-4)). The uninstall flow is implemented in `apps/desktop/src/uninstall/app-uninstall.ts`.
 
 1. **Roots** (above). A portable, unpackaged or development copy answers `not-installed` before any dialog, and the card says that uninstalling is available only in an installed copy. Another refusal answers `failed` with its code.
 2. **Confirmation.** A native warning dialog owned by the dashboard window repeats the warning, with **Cancel** as the default and the Escape answer. Declining answers `cancelled`; nothing changes.

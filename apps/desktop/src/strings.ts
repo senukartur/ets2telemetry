@@ -1104,7 +1104,7 @@ export const UNINSTALL_STRINGS = channelCopyTable(Object.freeze({
   warning: [
     'Your local trip history, which is not synchronized anywhere, is deleted for good, with its backups.',
     'Your settings, logs, captures and synthetic recordings are deleted as well.',
-    'Trip exports you saved elsewhere stay where they are.',
+    'Trip exports you saved elsewhere stay where they are. The app cannot import these files.',
     'The Yukon Union Telemetry game plugin is removed from your game folders while the games are closed.'
   ] as readonly string[],
   button: 'Uninstall Yukon Union Telemetry…',

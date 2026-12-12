@@ -336,7 +336,7 @@ How the journal reads and exports:
 - Six fixed bridge methods are added. The renderer receives bounded pages and never a path.
 - Main owns the save dialog and the export file writer. Cancelling the dialog writes nothing.
 
-`GAME_HISTORY_RECORDING` stays `false`. Once ET-016b merges, the enablement PR no longer waits for S-1/S-2, but it still needs the v0 retirement, real-game v1 evidence and real full-volume and ACL evidence. Next to Export the journal states that an uninstall removes local history and that the JSON export is a copy, which cannot be imported (J18; owner rule recorded on October 16, 2026). ET-017 and later phases are not authorized by this paragraph. No game, TruckersMP, display or performance claim follows.
+`GAME_HISTORY_RECORDING` stays `false`. Once ET-016b merges, the enablement PR no longer waits for S-1/S-2, but it still needs the v0 retirement, real-game v1 evidence and real full-volume and ACL evidence. [J18](DESIGN-DECISIONS.md#et-016-authorization--october-16-2026) specifies the uninstall warning and the limits of JSON export. ET-017 and later phases are not authorized by this paragraph. No game, TruckersMP, display or performance claim follows.
 
 ET-016 implementation update on October 17, 2026: ET-016a and ET-016b are implemented.
 
@@ -345,7 +345,7 @@ ET-016 implementation update on October 17, 2026: ET-016a and ET-016b are implem
 - Bounded journal reads in the storage worker: #96.
 - Journal queries from the trusted dashboard through main to the telemetry service: #97. A storage-side timeout is reported as an unavailable database, because it ends recording for that service.
 - The Journal tab with trip details: #98.
-- The versioned JSON trip export through a main-process save flow: #101. It refuses targets in the data folder by name, real path and file identity, and states the J18 uninstall note next to Export.
+- The versioned JSON trip export through a main-process save flow: #101. It refuses targets in the data folder by name, real path and file identity.
 
 **ET-016b**
 - Fuel-used persistence: #95.

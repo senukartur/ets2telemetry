@@ -375,7 +375,7 @@ export const APP_COPY_KEYS: Readonly<Record<string, I18nKey>> = Object.freeze(ch
   "Uninstalling deletes your local data": "copy.uninstalling-deletes-your-local-data",
   "Your local trip history, which is not synchronized anywhere, is deleted for good, with its backups.": "copy.your-local-trip-history-which-is-not-synchronized-anywhere-is-delete",
   "Your settings, logs, captures and synthetic recordings are deleted as well.": "copy.your-settings-logs-captures-and-synthetic-recordings-are-deleted-as",
-  "Trip exports you saved elsewhere stay where they are.": "copy.trip-exports-you-saved-elsewhere-stay-where-they-are",
+  "Trip exports you saved elsewhere stay where they are. The app cannot import these files.": "copy.trip-exports-you-saved-elsewhere-stay-where-they-are",
   "The Yukon Union Telemetry game plugin is removed from your game folders while the games are closed.": "copy.the-ets2telemetry-game-plugin-is-removed-from-your-game-folders-whil",
   "Uninstall Yukon Union Telemetry…": "copy.uninstall-ets2telemetry-2",
   "Checking your game folders…": "copy.checking-your-game-folders",

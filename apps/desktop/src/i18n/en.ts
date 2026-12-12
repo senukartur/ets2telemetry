@@ -521,7 +521,7 @@ export const EN_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   "copy.uninstalling-deletes-your-local-data": "Uninstalling deletes your local data",
   "copy.your-local-trip-history-which-is-not-synchronized-anywhere-is-delete": "Your local trip history, which is not synchronized anywhere, is deleted for good, with its backups.",
   "copy.your-settings-logs-captures-and-synthetic-recordings-are-deleted-as": "Your settings, logs, captures and synthetic recordings are deleted as well.",
-  "copy.trip-exports-you-saved-elsewhere-stay-where-they-are": "Trip exports you saved elsewhere stay where they are.",
+  "copy.trip-exports-you-saved-elsewhere-stay-where-they-are": "Trip exports you saved elsewhere stay where they are. The app cannot import these files.",
   "copy.the-ets2telemetry-game-plugin-is-removed-from-your-game-folders-whil": "The Yukon Union Telemetry game plugin is removed from your game folders while the games are closed.",
   "copy.uninstall-ets2telemetry-2": "Uninstall Yukon Union Telemetry…",
   "copy.checking-your-game-folders": "Checking your game folders…",

@@ -100,7 +100,7 @@ Uninstalling deletes your local data. That is the rule for this application, and
 
 - your local trip history is deleted for good, with its backups; uploaded records remain subject to Dashboard policies;
 - your settings, logs, captures and synthetic recordings are deleted as well;
-- trip exports you saved elsewhere stay where they are;
+- trip exports you saved elsewhere stay where they are. The app cannot import these files.
 - the Yukon Union Telemetry game plugin is removed from your game folders while the games are closed. Other plugins and game files are never touched, and a file with the plugin's name that Yukon Union Telemetry did not install is left as it is.
 
 Export any trip you want to keep before you uninstall.

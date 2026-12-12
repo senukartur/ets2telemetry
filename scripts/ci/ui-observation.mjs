@@ -1122,10 +1122,8 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
           return {top, bottom};
         }));
         assert.equal(cardBounds.length, 3);
-        if (size === sizes[0]) assert.equal(new Set(cardBounds.map(card => card.top)).size, 1, 'UI_LIVE_CARDS_SHARE_ROW');
-        for (const card of cardBounds) {
-          assert.ok(cardBounds.every(peer => peer.top !== card.top || Math.abs(peer.bottom - card.bottom) < 1), 'UI_LIVE_CARDS_SAME_ROW_HEIGHT');
-        }
+        assert.equal(new Set(cardBounds.map(card => card.top)).size, 1, 'UI_LIVE_CARDS_SHARE_ROW');
+        assert.ok(cardBounds.every(card => Math.abs(card.bottom - cardBounds[0].bottom) < 1), 'UI_LIVE_CARDS_SAME_ROW_HEIGHT');
         assert.ok(await dashboard.getByTestId('live.instrument.gauge').getByRole('img').getAttribute('aria-label'));
         const jobVisible = await dashboard.evaluate(() => {
           const content = globalThis.document.querySelector('[data-testid="shell.content"]'), outer = content.getBoundingClientRect();
@@ -1235,6 +1233,11 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
           ? ['Any job type', 'Quick job', 'Cargo market', 'Freight market', 'World of Trucks', 'Other']
           : ['Любой тип заказа', 'Быстрый заказ', 'Рынок грузов', 'Грузоперевозки', 'World of Trucks', 'Другой']);
         assert.equal(await dashboard.getByTestId('journal-list-footer').innerText(), language === 'en' ? '1–50 of 120' : '1–50 из 120');
+        const pagerText = await dashboard.getByTestId('journal-list-footer').evaluate(range => {
+          const pager = range.closest('nav'), page = pager.querySelector('[data-testid="journal-list-page"]');
+          return pager.textContent === page.textContent + range.textContent;
+        });
+        assert.equal(pagerText, true, 'UI_JOURNAL_PAGER_HAS_EXTRA_TEXT');
         const settled = () => until(() => dashboard.locator('.yu-journal-card').getAttribute('aria-busy'), value => value === 'false', 'UI_JOURNAL_SETTLED');
         await dashboard.getByTestId('journal-sort-started').click(); await settled();
         assert.equal(await dashboard.getByTestId('journal-sort-started').evaluate(node => node.closest('th').getAttribute('aria-sort')), 'ascending');
@@ -1307,6 +1310,9 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         await save('list', language, size);
         await modeRow.getByTestId('journal-row-open').click();
         await dashboard.getByTestId('journal-detail-title').waitFor({state: 'visible'});
+        const onlyExportActions = await dashboard.getByTestId('journal-export').evaluate(root =>
+          root.textContent === [...root.querySelectorAll('button')].map(button => button.textContent).join(''));
+        assert.equal(onlyExportActions, true, 'UI_JOURNAL_EXPORT_HAS_EXTRA_TEXT');
         assert.equal(await dashboard.getByTestId('journal-list-refresh').count(), 0, 'UI_JOURNAL_REFRESH_ONLY_ON_LIST');
         assert.equal(await dashboard.getByTestId('journal.count').count(), 0, 'UI_JOURNAL_TOTALS_ONLY_ON_LIST');
         assert.equal(await dashboard.getByTestId('journal-detail-mode').evaluate(node => (node.closest('.yu-badge-label') ?? node).textContent), modeLabel);
