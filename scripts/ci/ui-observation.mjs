@@ -683,11 +683,12 @@ async function capture({page, application, config, record, name, language, size,
         const style = globalThis.getComputedStyle(node), icon = node.querySelector(':scope > svg'), iconStyle = icon ? globalThis.getComputedStyle(icon) : null;
         const variant = node.getAttribute('data-variant'), tone = ['ok', 'warn', 'error', 'neutral', 'info', 'ets2', 'ats'].includes(variant) ? variant : variant === 'destructive' ? 'error' : variant === 'link' ? 'info' : 'neutral';
         const rgb = token => `rgb(${[1, 3, 5].map(index => Number.parseInt(style.getPropertyValue(token).trim().slice(index, index + 2), 16)).join(', ')})`;
-        // A Journal row badge without a visible label is an icon; in a status column it is a bare mark.
+        // A badge without a visible label is an icon; in a Journal status column it is a bare mark.
         const labelled = [...node.childNodes].some(child => child.nodeType === 3 ? child.textContent.trim() !== '' : child.tagName === 'SPAN' && !child.classList.contains('sr-only') && child.getBoundingClientRect().width > 2);
-        // The form a Journal row badge must have follows from its place and the card's width (shell.css, `@container journal`), not from what was measured.
+        // The expected form follows from its place and, in the Journal list, the card's width.
+        const tripConditionIcon = node.closest('[data-testid="trip.conditions.hardMode"], [data-testid="trip.conditions.qualification"]') !== null;
         const card = node.closest('.yu-journal-table') ? node.closest('.yu-journal-card').clientWidth : null;
-        const form = card === null ? 'label' : node.matches('[data-cargo-classification="adr"]') ? 'adr' : node.matches('.yu-badge-icon, .yu-cargo-badges[data-layout="compact"] [data-slot="badge"]') ? 'icon'
+        const form = tripConditionIcon ? 'icon' : card === null ? 'label' : node.matches('[data-cargo-classification="adr"]') ? 'adr' : node.matches('.yu-badge-icon, .yu-cargo-badges[data-layout="compact"] [data-slot="badge"]') ? 'icon'
           : node.closest('.yu-journal-status') ? card < 1600 ? 'mark' : 'label' : node.matches('.yu-hm-badge') || node.closest('.yu-journal-job') ? card < 1360 ? 'icon' : 'label' : 'label';
         return {id: node.getAttribute('data-testid') ?? node.className, form, labelled, height: node.getBoundingClientRect().height,
           geometry: [style.fontSize, style.fontWeight, style.lineHeight, style.borderRadius, style.paddingLeft, style.paddingRight, style.columnGap],
