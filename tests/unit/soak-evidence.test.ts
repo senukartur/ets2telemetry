@@ -64,6 +64,8 @@ describe('soak expectation', () => {
     // 60 frames from 95,000 to 98,000, whose checkpoint leaves at 98,025; event 13 is the last one before it.
     expect(e.intervals).toEqual([{trip: 'trip@10', kind: 'discontinuity',
       detail: {cause: 'short-reconnect', annotation: true, runningMs: 3_025, odometerDeltaM: 58.59375, recoveredThroughEventSeq: '13'}}]);
+    // The stored rows are compared as text, and storage sorts the keys of a detail.
+    for (const {detail} of e.intervals) expect(Object.keys(detail)).toEqual(Object.keys(detail).sort());
     expect(e.attributions.map(a => [a.eventSeq, a.trip])).toEqual([['5', 'trip@4'], ['8', 'trip@4'], ['11', 'trip@10'], ['14', 'trip@10'], ['17', 'trip@16'], ['20', 'trip@16']]);
     // Cycle 1: second 60 precedes the job at 60,025; 81..89 paused; 96 and 97 offline; 98 from the reconnection's checkpoint
     // (frame 98,000, sent at 98,025), and every later sample 25 ms after its frame.

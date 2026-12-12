@@ -91,8 +91,9 @@ export function soakExpectation(minutes) {
     attributions.push({eventSeq: String(e + 2), trip, attribution: 'trip'}, {eventSeq: String(e + 5), trip, attribution: 'trip'});
     // The reconnection's annotation, with the odometer change and the running time from the last reading before the
     // disconnection (frame b + 35,000) to the checkpoint of the new connection (frame b + 38,000, sent at b + 38,025): 60 frames.
-    if (reconnect) intervals.push({trip, kind: 'discontinuity', detail: {cause: 'short-reconnect', annotation: true, runningMs: 3_025 - messageDelayMs,
-      odometerDeltaM: 60 * METERS_PER_FRAME, recoveredThroughEventSeq: String(e + 4)}});
+    // Storage keeps the keys of a detail sorted, and the rows are compared as text.
+    if (reconnect) intervals.push({trip, kind: 'discontinuity', detail: {annotation: true, cause: 'short-reconnect', odometerDeltaM: 60 * METERS_PER_FRAME,
+      recoveredThroughEventSeq: String(e + 4), runningMs: 3_025 - messageDelayMs}});
     for (let s = 0; s < 60; s++) {
       // Seconds 21..29 have only paused frames; 36 and 37 of a reconnect cycle are offline.
       if ((s >= 21 && s <= 29) || (reconnect && (s === 36 || s === 37))) continue;
