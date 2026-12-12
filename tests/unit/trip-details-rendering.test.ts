@@ -31,6 +31,8 @@ const hardMode = (assessment = evaluateHardMode(parseHardModeConfig(HARD_MODE_CO
 const fixtures = JSON.parse(readFileSync('tests/fixtures/qualification/companion-v1.json', 'utf8')) as {schema: string; value: unknown}[];
 const RESULT = fixtures.filter(f => f.schema === 'ResultBatch').flatMap(f => (f.value as QualificationWire['ResultBatch']).items).find(item => item.assessmentBasis === 'current')!;
 const decision = (current: typeof RESULT | null): JournalQualificationDetailRow => ({...sentRow, qualification: {current, previous: null, awaiting: current === null}});
+const conditions = (detail: JournalTripDetail, language: AppLanguage, props: Partial<React.ComponentProps<typeof TripConditions>> = {}) =>
+  render(React.createElement(TripConditions, {conditions: page(detail, language).conditions, language, site: null, serverConfigured: false, qualification: undefined, ...props}));
 
 describe('trip page (ET-077, Dashboard layout)', () => {
   it.each([
@@ -96,7 +98,9 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     expect(html).toMatch(/data-testid="journal-detail-job-type"[^>]*><svg.*?<span>World of Trucks<\/span>/);
     expect(html).not.toContain(`class="yu-badge-note">${marketLabel}`);
     expect(html).toContain(`class="sr-only">${marketLabel}</span>`);
-    expect(values.conditions.find(row => row.id === 'jobType')?.value).toBe(`World of Trucks · ${marketLabel}`);
+    const card = conditions(detail, language);
+    expect(card).toMatch(/data-testid="trip.conditions.jobType"[^>]*><svg.*?<span>World of Trucks<\/span>/);
+    expect(card).toContain(`class="sr-only">${marketLabel}</span>`);
   });
 
   it.each([['en', 'Heavy', 'Fragile', 'Valuable', 'Corrosive substances', 'unknown', 'none'],
@@ -121,14 +125,50 @@ describe('trip page (ET-077, Dashboard layout)', () => {
   it.each([['en', 'Game mode', 'Job type', 'Hard Mode', 'Recording', 'Not evaluated'], ['ru', 'Режим игры', 'Тип заказа', 'Hard Mode', 'Запись', 'Не оценивался']] as const)(
     'lists the conditions and the site state only with a site row in %s', (language, ...labels) => {
       const [mode, job, hm, recording, none] = labels;
-      const html = render(React.createElement(TripConditions, {page: page(OPEN, language), site: null, language}));
+      const html = conditions(OPEN, language);
       for (const label of [mode, job, hm, recording]) expect(html).toContain(`<dt>${label}</dt>`);
-      expect(html).toContain(`data-testid="trip.conditions.hardMode">${none}</dd>`);
+      for (const id of ['gameMode', 'jobType', 'recording']) {
+        expect(html).toMatch(new RegExp(`<span data-slot="badge"[^>]*data-testid="trip.conditions.${id}"`));
+      }
+      expect(html).toContain(`role="img" aria-label="${none}"`);
+      expect(html).toContain('lucide-minus');
       expect(html).not.toContain('trip.site.state');
-      expect(render(React.createElement(TripConditions, {page: page(OPEN, language), site: sentRow, language}))).toContain('data-testid="trip.site.state"');
-      const qualified = page({...DELIVERED, trip: {...DELIVERED.trip, isHardMode: true, hardModeDetails: hardMode()}}, 'en').conditions.find(row => row.id === 'hardMode');
-      expect(qualified?.value).toBe('Qualifies');
+      expect(conditions(OPEN, language, {site: sentRow})).toContain('data-testid="trip.site.state"');
     });
+
+  it('uses only an accessible check or cross for a recorded Hard Mode verdict', () => {
+    const detail = {...DELIVERED, trip: {...DELIVERED.trip, isHardMode: true, hardModeDetails: hardMode()}};
+    expect(conditions(detail, 'en')).toMatch(/data-testid="trip.conditions.hardMode">.*?data-variant="ok".*?aria-label="Qualifies".*?lucide-check.*?<\/svg><\/span><\/dd>/);
+    expect(conditions({...detail, trip: {...detail.trip, isHardMode: false}}, 'en')).toMatch(
+      /data-testid="trip.conditions.hardMode">.*?data-variant="error".*?aria-label="Does not qualify".*?lucide-x.*?<\/svg><\/span><\/dd>/);
+  });
+
+  it('shows Qualification only with a configured connection and keeps absent and awaiting assessments neutral', () => {
+    const qualification = decision(RESULT).qualification;
+    expect(conditions(DELIVERED, 'en', {qualification})).not.toContain('trip.conditions.qualification');
+    const unavailable = conditions(DELIVERED, 'en', {serverConfigured: true});
+    expect(unavailable).toMatch(/data-testid="trip.conditions.qualification">.*?data-variant="neutral".*?aria-label="Unavailable"/);
+    expect(unavailable).not.toContain('trip.site.state');
+    const awaiting = conditions(DELIVERED, 'ru', {serverConfigured: true, qualification: decision(null).qualification});
+    expect(awaiting).toMatch(/data-testid="trip.conditions.qualification">.*?data-variant="neutral".*?aria-label="Ожидается оценка сервера"/);
+  });
+
+  it('uses the current server verdict and identifies passed, failed and unknown requirements in its hint', () => {
+    if (RESULT.assessment?.availability !== 'retained' || !RESULT.assessment.limits) throw new Error('Retained fixture unavailable');
+    const pass = conditions(DELIVERED, 'en', {serverConfigured: true, qualification: decision(RESULT).qualification});
+    expect(pass).toMatch(/data-testid="trip.conditions.qualification">.*?aria-label="Pass".*?lucide-check/);
+    expect(pass).toContain('Met 5 of 5 requirements');
+
+    const failed = {...RESULT, assessment: {...RESULT.assessment, outcome: 'fail' as const, rules: RESULT.assessment.rules.map(rule =>
+      rule.rule === 'cargo_mass' ? {...rule, result: 'fail' as const} : rule.rule === 'distance' ? {...rule, result: 'unknown' as const} : rule)}};
+    const html = conditions(DELIVERED, 'ru', {serverConfigured: true, site: sentRow, qualification: {...decision(failed).qualification!, previous: RESULT}});
+    expect(html).toMatch(/data-testid="trip.conditions.qualification">.*?aria-label="Не соответствует требованиям".*?lucide-x/);
+    expect(html).toMatch(/class="yu-info-hint" aria-label="Подробнее: Qualification".*?lucide-info/);
+    expect(html).toContain('Выполнено 3 из 5 условий');
+    expect(html).toMatch(/data-state="fail" role="listitem">.*?Масса груза/);
+    expect(html).toMatch(/data-state="unknown" role="listitem">.*?Фактическая дистанция/);
+    expect(html).toMatch(/data-state="pass" role="listitem">.*?Типы прицепов/);
+  });
 
   it.each([['en', 'Site', 'Saved by the site', '"Sent" means the site saved the trip. The company decides on the site.'], ['ru', 'Сайт', 'Сохранено сайтом', 'Решение компании принимается на сайте.']] as const)('keeps the site card free of company acceptance in %s', (language, title, saved, note) => {
     const html = render(React.createElement(TripSite, {row: sentRow, language}));

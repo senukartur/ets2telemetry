@@ -1,5 +1,5 @@
 import React from 'react';
-import {Banknote, Check, ChevronRight, CircleHelp, Route, ShieldCheck, Truck, Weight, X} from 'lucide-react';
+import {Banknote, Check, ChevronRight, CircleHelp, Minus, Route, ShieldCheck, Truck, Weight, X} from 'lucide-react';
 import type {AppLanguage, CargoClassification, JournalGame, JournalQualificationDetailRow} from '../../../packages/contracts/src';
 import type {JournalSyncRow} from '../../../packages/contracts/src/journal';
 import type {QualificationResult} from '../../../packages/contracts/src/qualification';
@@ -7,13 +7,13 @@ import type {QualificationResult} from '../../../packages/contracts/src/qualific
 import {Badge} from './components/ui/badge';
 import {JournalSyncBadge} from './dashboard-upload/journal-sync';
 import {JournalQualificationResult, qualificationResultLabel} from './qualification/journal-result';
-import {qualificationRuleRows} from './qualification/view';
+import {qualificationCopy, qualificationRuleRows} from './qualification/view';
 import {journalSyncView} from './dashboard-upload/view';
 import {HardModeBadge} from './hard-mode/card';
 import {t} from './i18n';
 import {InfoHint} from './info-hint';
 import {journalSiteSaved, localTime, type JournalCompletenessText, type JournalDetailText, type JournalSection, type JournalSideRow, type JournalTextOptions, type JournalTimelineItem} from './journal-view';
-import type {TripHistoryItem, TripKpiId, TripPageValues} from './screens/journal-tiles';
+import type {TripConditionState, TripHistoryItem, TripKpiId, TripPageValues} from './screens/journal-tiles';
 import {CargoBadges, hasCargoBadges, CompletenessBadge, JobTypeBadge, ModeBadge, OutcomeBadge, ProfileBadge, SpecialTransportBadge} from './trip-badges';
 
 /**
@@ -123,12 +123,63 @@ export function TripCargo({page, classification, language}: {page: TripPageValue
   </InfoCard>;
 }
 
-/** How the trip was played and recorded, and the site's upload state when the trip has one. */
-export function TripConditions({page, site, language}: {page: TripPageValues; site: JournalSyncRow | null; language: AppLanguage}) {
+const CONDITION_ICONS = {pass: Check, fail: X, unknown: Minus};
+const CONDITION_VARIANTS = {pass: 'ok', fail: 'error', unknown: 'neutral'} as const;
+
+function ConditionStatus({state, label}: {state: TripConditionState; label: string}) {
+  const Icon = CONDITION_ICONS[state];
+  return <Badge variant={CONDITION_VARIANTS[state]} className="yu-badge-icon" role="img" aria-label={label} title={label}>
+    <Icon aria-hidden="true" />
+  </Badge>;
+}
+
+function TripQualificationCondition({qualification, language}: {qualification: JournalQualificationDetailRow['qualification']; language: AppLanguage}) {
+  const result = qualification?.current ?? null, assessment = result?.assessment;
+  const state = assessment?.availability === 'retained' ? assessment.outcome ?? 'unknown' : 'unknown';
+  const copy = qualificationCopy[language], subject = t('tr.qualification', undefined, language);
+  const label = result || qualification?.awaiting ? qualificationResultLabel(result, language) : copy.unavailable;
+  const rules = assessment?.availability === 'retained' && assessment.limits && assessment.rules.length
+    ? qualificationRuleRows(assessment.limits, assessment.rules, assessment.trailerDisplay, language) : [];
+  const summary = rules.length > 0
+    ? t('tr.qualMet', {n: rules.filter(rule => rule.result === 'pass').length, total: rules.length}, language) : label;
+  return <div className="yu-trip-row">
+    <dt>{subject}</dt>
+    <dd className="yu-trip-qualification-value" data-testid="trip.conditions.qualification">
+      <ConditionStatus state={state} label={label} />
+      <InfoHint label={t('ui.moreAbout', {v: subject}, language)} testId="trip.conditions.qualification.hint" side="bottom" align="end">
+        <strong className="block">{summary}</strong>
+        {rules.length > 0 ? <span className="grid gap-1" role="list">
+          {rules.map(rule => {
+            const state = rule.result ?? 'unknown', Icon = CONDITION_ICONS[state];
+            return <span className="yu-trip-qualification-rule" data-state={state} role="listitem" key={rule.id}>
+              <Icon aria-hidden="true" />
+              <span>{rule.label}<span className="sr-only"> · {copy[state]}</span>
+                <span className="block text-xs text-muted-foreground">{rule.observed ? `${copy.observed} ${rule.observed} · ` : ''}{copy.limits} ${rule.limit}</span>
+              </span>
+            </span>;
+          })}
+        </span> : null}
+        {assessment?.availability === 'retained' && assessment.eventExempt ? <span className="block">{copy.exempt}</span> : null}
+      </InfoHint>
+    </dd>
+  </div>;
+}
+
+/** How the trip was played and recorded, with separate upload and qualification indicators for the site. */
+export function TripConditions({conditions, site, qualification, serverConfigured, language}: {
+  conditions: TripPageValues['conditions']; site: JournalSyncRow | null;
+  qualification: JournalQualificationDetailRow['qualification']; serverConfigured: boolean; language: AppLanguage;
+}) {
+  const {mode, jobType, hardMode, completeness} = conditions;
+  const hardModeLabel = t(hardMode === 'pass' ? 'tr.hmYes' : hardMode === 'fail' ? 'tr.hmNo' : 'tr.hmNone', undefined, language);
   return <InfoCard title={t('tr.conditions', undefined, language)} testId="trip.conditions">
     <dl>
-      <Rows rows={page.conditions} testId="trip.conditions" />
+      <div className="yu-trip-row"><dt>{t('tr.gameMode', undefined, language)}</dt><dd><ModeBadge mode={mode} testId="trip.conditions.gameMode" /></dd></div>
+      <div className="yu-trip-row"><dt>{t('tr.jobType', undefined, language)}</dt><dd><JobTypeBadge job={jobType} language={language} compact={jobType.kind === 'world-of-trucks'} testId="trip.conditions.jobType" /></dd></div>
+      <div className="yu-trip-row"><dt>{t('hm.title', undefined, language)}</dt><dd data-testid="trip.conditions.hardMode"><ConditionStatus state={hardMode} label={hardModeLabel} /></dd></div>
+      <div className="yu-trip-row"><dt>{t('tr.recording', undefined, language)}</dt><dd><CompletenessBadge badge={completeness} testId="trip.conditions.recording" /></dd></div>
       {site ? <div className="yu-trip-row"><dt>{t('tr.site', undefined, language)}</dt><dd><JournalSyncBadge row={site} language={language} testId="trip.site.state" /></dd></div> : null}
+      {serverConfigured ? <TripQualificationCondition qualification={qualification} language={language} /> : null}
     </dl>
   </InfoCard>;
 }

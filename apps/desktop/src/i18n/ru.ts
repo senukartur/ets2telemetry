@@ -910,6 +910,8 @@ export const RU_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   'tr.chargesDiscarded': 'В списке есть и списания на прогрессе, отброшенном после загрузки сохранения; итоги выше их не учитывают.',
   'tr.qualRules': 'Показать правила',
   'tr.qualFailed': 'Не выполнено: {v}',
+  'tr.qualification': 'Qualification',
+  'tr.qualMet': 'Выполнено {n} из {total} условий',
   'ev.accepted': 'Заказ принят',
   'ev.refuel': 'Заправка',
   'ev.fine': 'Штраф: превышение скорости',

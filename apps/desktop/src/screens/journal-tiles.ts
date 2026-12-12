@@ -1,5 +1,5 @@
 import type {JournalCallResult, JournalEvent, JournalEventPage, JournalGame, JournalTripDetail} from '../../../../packages/contracts/src';
-import {journalDamageText, journalDetailText, journalDurationText, journalEnergyPowertrain, journalEventText, journalPartialText, journalTripSideText, localTime, type JournalEventRow, type JournalSideRow, type JournalTextOptions} from '../journal-view';
+import {journalDamageText, journalDetailText, journalDurationText, journalEnergyPowertrain, journalEventText, journalPartialText, journalTripSideText, localTime, type JournalDetailText, type JournalEventRow, type JournalSideRow, type JournalTextOptions} from '../journal-view';
 import {t} from '../i18n';
 
 export type TripKpiId = 'distance' | 'money' | 'mass' | 'damage';
@@ -7,6 +7,8 @@ export interface TripKpi {id: TripKpiId; label: string; value: string; tone: 'ok
 export interface TripPlace {city: string; company: string; time: string}
 export type TripHistoryTone = 'info' | 'ok' | 'error' | 'neutral';
 export interface TripHistoryItem {id: string; tone: TripHistoryTone; text: string; time: string}
+export type TripConditionState = 'pass' | 'fail' | 'unknown';
+type TripConditionValues = Pick<JournalDetailText, 'mode' | 'jobType' | 'completeness'> & {hardMode: TripConditionState};
 export interface TripPageValues {
   /** The page heading: the cities of the job, or the cargo when neither city is known. */
   title: string;
@@ -17,7 +19,7 @@ export interface TripPageValues {
   status: string;
   kpis: TripKpi[];
   cargo: {name: string; rows: JournalSideRow[]};
-  conditions: JournalSideRow[];
+  conditions: TripConditionValues;
   /** `charges`: fines, tolls, ferries and trains attributed to the trip; null when there are too many to sum. */
   money: {rows: JournalSideRow[]; notes: string[]; charges: number | null};
   history: TripHistoryItem[];
@@ -68,12 +70,8 @@ export function journalTripPageValues(detail: JournalTripDetail, options: Journa
     status: t(`out.${text.outcomeKind}`, undefined, language),
     kpis,
     cargo: {name: cargo, rows: vehicle.length ? vehicle : [{id: 'truck', label: t('tr.truckLabel', undefined, language), value: notRecorded}]},
-    conditions: [
-      {id: 'gameMode', label: t('tr.gameMode', undefined, language), value: text.mode.text},
-      {id: 'jobType', label: t('tr.jobType', undefined, language), value: text.jobType.kind === 'unavailable' ? '—' : text.jobType.text},
-      {id: 'hardMode', label: t('hm.title', undefined, language), value: t(trip.isHardMode ? 'tr.hmYes' : trip.hardModeDetails ? 'tr.hmNo' : 'tr.hmNone', undefined, language)},
-      {id: 'recording', label: t('tr.recording', undefined, language), value: text.completeness.text}
-    ],
+    conditions: {mode: text.mode, jobType: text.jobType, completeness: text.completeness,
+      hardMode: trip.isHardMode ? 'pass' : trip.hardModeDetails ? 'fail' : 'unknown'},
     money: {
       rows: [{id: 'expectedIncome', label: t('tr.expectedIncome', undefined, language), value: field('money', 'expectedIncome')}, ...side.money.rows, fuelRow, ...(side.refuels?.rows ?? [])],
       notes: side.money.notes,
