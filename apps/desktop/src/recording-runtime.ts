@@ -96,8 +96,8 @@ export function createRecordingRuntime(options: RecordingRuntimeOptions): Record
   const plan = recordingPlan(options.env, {gameHistory: options.gameHistory, log: event => log(event)});
   // ET-015c (G5): every input of the recording status reports its changes here.
   const changed = () => status.changed();
-  // Before the database opens, the recorder's storage requests answer STORAGE_CLOSED.
   const onReconnectRefused = reconnectRefusalLog(facts => log('V1_RECONNECT_UNVERIFIED', undefined, facts));
+  // Before the database opens, the recorder's storage requests answer STORAGE_CLOSED.
   const createRecorder = (client?: StorageClient) => {
     // Once bound, work from this recorder can only reach its own worker generation.
     let bound = client;
