@@ -296,6 +296,19 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     expect(result.causes).toEqual(['opened-at-load', 'short-reconnect']);
     expect(result.view.current?.recordingCompleteness).toBe('unknown');
   });
+  it('takes the bounds of a loss from the last reading when no event of the trip is known', () => {
+    const s = new Script(ETS2_A), trip = uuid(ETS2_A, '2');
+    s.next = 3n;
+    const seed: TripSeed = {tripUuid: trip, pluginSessionId: ETS2_A, game: 'ets2', jobKey: jobKey(job()), startedUtcMs: at(2), recordingCompleteness: 'unknown'};
+    const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), reading(s, {ms: 1000}), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s), reading(s, {ms: 4000}), s.event(r.fined())]);
+    expect(result.intervals.at(-1)).toMatchObject({kind: 'discontinuity', startMonotonicNs: ns(1000), detail: {cause: 'short-reconnect', runningMs: 3000}});
+  });
+  it.each([[4000, ['odometer-jump'], 'missing'], [6000, [], 'value']] as const)('finds an odometer jump between two stops of one connection only when they are adjacent: %d ms', (gap, causes, state) => {
+    const {s, rows} = opened(), stop = {speed: 0, minutes: 12345};
+    const result = steps([...rows.map(([step]) => step), reading(s, {...stop, ms: 1000, odometer: 1000, position: {x: 0, y: 0, z: 0}}),
+      reading(s, {...stop, ms: 1000 + gap, odometer: 1040, position: {x: 40, y: 0, z: 0}}), s.event(r.fined())]);
+    expect([result.causes, result.view.current?.observedDistanceM.state]).toEqual([causes, state]);
+  });
   it('still finds a jump inside a short loss, and counts a refuel in it once', () => {
     const jump = driving(s => [s.event(r.paused(), paused)], {ms: 10_000, odometer: 1000, minutes: 12_945, position: {x: 9000, y: 0, z: 0}});
     expect(jump.causes).toEqual(['short-reconnect', 'game-time-jump', 'position-jump']);
@@ -343,7 +356,7 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
   it('records an undecided loss as one when the game restarts', () => {
     const {s, trip, state} = lost(), second = new Script(ETS2_B);
     const result = steps([welcome(s), checkpoint(s), {kind: 'disconnected'}, sessionInput(second.welcome()), second.event(r.truckConfigured(), paused)], state);
-    expect(result.intervals).toEqual([{tripUuid: trip, kind: 'not-connected', startUtcMs: at(3), detail: {cause: 'disconnected', odometerDeltaM: null, undecided: true}}]);
+    expect(result.intervals).toEqual([{tripUuid: trip, kind: 'not-connected', startUtcMs: at(3), detail: {cause: 'disconnected', odometerDeltaM: null}}]);
   });
   it('drops an unsent annotation\'s source-clock bounds when a new plugin session starts', () => {
     const {s, trip, state} = lost(), second = new Script(ETS2_B);

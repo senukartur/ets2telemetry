@@ -582,9 +582,9 @@ function queueNotConnected(slot: GameSlot, trip: OpenTrip, interval: Omit<Comple
 }
 
 /** The not-connected interval of a connection loss; `odometerDeltaM` is null while no reading after it is known. */
-function queueLoss(slot: GameSlot, trip: OpenTrip, loss: ConnectionLoss, endNs: Uint64 | null, delta: number | null, undecided: {undecided?: true} = {}) {
-  queueNotConnected(slot, trip, loss.openedEventSeq !== null ? {detail: {cause: 'opened-before-attach', atEventSeq: loss.openedEventSeq, ...undecided}}
-    : {...lossBounds(loss, endNs), detail: {cause: 'disconnected', odometerDeltaM: delta, ...undecided}});
+function queueLoss(slot: GameSlot, trip: OpenTrip, loss: ConnectionLoss, endNs: Uint64 | null, delta: number | null) {
+  queueNotConnected(slot, trip, loss.openedEventSeq !== null ? {detail: {cause: 'opened-before-attach', atEventSeq: loss.openedEventSeq}}
+    : {...lossBounds(loss, endNs), detail: {cause: 'disconnected', odometerDeltaM: delta}});
 }
 function lossBounds(loss: ConnectionLoss, endNs: Uint64 | null): Pick<CompletenessInterval, 'startUtcMs' | 'startMonotonicNs' | 'endMonotonicNs' | 'sourceClockId'> {
   return {...(loss.utcMs !== null ? {startUtcMs: loss.utcMs} : {}),
@@ -657,9 +657,9 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
   // An earlier plugin session of this game has ended: its open trip closes at the new session's first carrier (T11).
   const previous = slot.trip !== null && has(draft.sessions, slot.trip.pluginSessionId) ? draft.sessions[slot.trip.pluginSessionId] : null;
   if (slot.trip !== null) {
-    // A connection loss that the last connection left undecided is not known to be free of losses, whatever the new session shows.
+    // A connection loss that the last connection left undecided is not known to be free of losses.
     const lost = previous?.disconnected;
-    if (lost?.undecided && lost.tripUuid === slot.trip.tripUuid) queueLoss(slot, slot.trip, lost, null, null, {undecided: true});
+    if (lost?.undecided && lost.tripUuid === slot.trip.tripUuid) queueLoss(slot, slot.trip, lost, null, null);
     restartClose(slot, slot.trip, previous?.lastUtcMs ?? null); slot.trip = null;
   }
   for (const other of Object.keys(draft.sessions)) if (draft.sessions[other].game === game) delete draft.sessions[other];

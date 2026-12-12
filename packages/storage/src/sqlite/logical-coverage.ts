@@ -281,7 +281,8 @@ export function advanceCoverage(db: Database.Database, id: unknown, group: Row, 
     }
     if (interval.kind === 'not-connected' && coverage.phase === 'resumed' && cleanLoadWindow(db,row)
       && get(db,"SELECT t.id FROM trips t JOIN logical_memberships m ON m.trip_ref=t.id WHERE m.logical_ref=? AND t.id=? AND t.closed_by_session_ref=? AND t.close_reason='restart'",id,interval.trip_ref,row.plugin_session_ref)) continue;
-    if (interval.kind === 'not-connected' && detail.undecided !== true && row.close_reason === 'restart' && row.closed_by_session_ref !== null && row.closed_by_session_ref !== row.plugin_session_ref) {
+    // A loss inside the closed session can wait for the restart's commit; it is no part of the restart.
+    if (interval.kind === 'not-connected' && detail.cause !== 'disconnected' && detail.cause !== 'opened-before-attach' && row.close_reason === 'restart' && row.closed_by_session_ref !== null && row.closed_by_session_ref !== row.plugin_session_ref) {
       coverage.phase = 'pending';
       coverage.window = {session: (row.closed_by_session_ref as bigint).toString(), opened: null}; continue;
     }
