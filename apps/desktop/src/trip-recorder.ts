@@ -54,7 +54,7 @@ const COUNTED: Partial<Record<CompletenessKind, 'eventLoss' | 'notConnected' | '
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** ET-015c: `onChange` is called after every change the recording status may show: trip state, losses or dropped samples. */
 export interface TripRecorderOptions {onChange?: () => void;
-  /** Diagnostics: a reconnection left the open trip with a `not-connected` interval, and why its pause was not verified. */
+  /** Diagnostics: a reconnection left the open trip with a `not-connected` interval, and why the connection loss was not a short one. */
   onReconnectRefused?: (game: TripGame, refused: RefusedReconnect) => void;
   profileEvidence?: () => ProfileObservation | undefined; profileStatus?: () => ProfileObserverStatus; hardModeEvidence?: () => HardModeObservation; onHardModeTrip?: (details: HardModeDetails | null) => void; cargoLookup?: (source: SourceIdentity, cargoId: string) => CargoLookup | undefined}
 /**

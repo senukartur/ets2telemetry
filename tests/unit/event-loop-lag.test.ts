@@ -23,12 +23,20 @@ it('reports only intervals that ran more than the threshold late, with the whole
 it('reports a limited number of stalls a minute and counts the others in the next report', () => {
   const {clock, fire} = manualClock(), report = vi.fn();
   monitorEventLoopLag(report, {clock, maxPerMinute: 2});
-  // Four stalls of 2 s, then a minute without one and another stall.
-  for (let i = 0; i < 4; i++) fire(1750);
+  // A quiet time before the first stall gives no extra reports: the minute starts with it.
+  for (let i = 0; i < 200; i++) fire();
+  for (let i = 0; i < 15; i++) fire(1750);
+  const stall = {gapMs: 2000, lateMs: 1750};
+  expect(report.mock.calls).toEqual([[stall], [stall]]);
   for (let i = 0; i < 240; i++) fire();
   fire(1750); fire(1750);
-  const stall = {gapMs: 2000, lateMs: 1750};
-  expect(report.mock.calls).toEqual([[stall], [stall], [{...stall, skipped: 2}], [stall]]);
+  expect(report.mock.calls.slice(2)).toEqual([[{...stall, skipped: 13}], [stall]]);
+});
+it('always reports the longest stall of the minute', () => {
+  const {clock, fire} = manualClock(), report = vi.fn();
+  monitorEventLoopLag(report, {clock, maxPerMinute: 1});
+  fire(1750); fire(1750); fire(2750); fire(2750);
+  expect(report.mock.calls).toEqual([[{gapMs: 2000, lateMs: 1750}], [{gapMs: 3000, lateMs: 2750, skipped: 1}]]);
 });
 it('never keeps the process alive and stops on request', () => {
   const {clock, handle, fire, cancelled} = manualClock(), report = vi.fn();
