@@ -153,7 +153,8 @@ function TripList({filters, sort, onSort, onReset, options, recording, onDatabas
       {text?.empty ? <div className="yu-journal-empty" data-testid="journal-empty-block"><p data-testid="journal-empty">{text.empty}</p>
         {text.emptyNote ? <p className="text-muted-foreground" data-testid="journal-empty-note">{text.emptyNote}</p> : null}{filtered ? <Button size="sm" variant="outline" onClick={onReset}>{t('j.reset', undefined, language)}</Button> : null}</div> : null}
       {text?.rows.length || busy && !page ? <TripTable rows={text?.rows ?? []} sync={sync} language={language} onOpen={open} sort={sort} onSort={onSort} busy={busy} /> : null}
-      <nav className="yu-journal-footer" aria-label={t('j.pages', undefined, language)}><span className="yu-journal-sync-note">{sync ? t('j.syncNoteList', undefined, language) : null}</span><span className="sr-only" data-testid="journal-list-page">{t('j.page', {p: paged.number}, language)}</span><span data-testid="journal-list-footer">{range}</span>
+      <nav className="yu-journal-footer" aria-label={t('j.pages', undefined, language)}>
+        <span className="sr-only" data-testid="journal-list-page">{t('j.page', {p: paged.number}, language)}</span><span data-testid="journal-list-footer">{range}</span>
         <Button size="icon-sm" variant="outline" aria-label={t('j.previousPage', undefined, language)} disabled={busy || !paged.previous} onClick={paged.previous} data-testid="journal-list-previous"><ChevronLeft aria-hidden="true" /></Button>
         <Button size="icon-sm" variant="outline" aria-label={t('j.nextPage', undefined, language)} disabled={busy || !canNext} onClick={paged.next} data-testid="journal-list-next"><ChevronRight aria-hidden="true" /></Button></nav>
     </section>
@@ -235,7 +236,7 @@ function Samples({trip, options, onDatabase}: {trip: Selected; options: JournalT
 }
 
 /**
- * The trip export (ET-016 PR-5, J16, J18): one button, the fixed result text and the uninstall note. The export runs in
+ * The trip export (ET-016 PR-5, J16): one button and fixed result text. The export runs in
  * main, which answers with a code and row counts only; the button is disabled while it runs. An answer that arrives after
  * the detail closed is dropped.
  */
@@ -258,8 +259,6 @@ function ExportTrip({tripUuid, children}: {tripUuid: string; children?: React.Re
       {result ? <span role="status" className={result.failed ? 'text-destructive' : undefined} data-testid="journal-export-result" data-failed={result.failed ? 'true' : 'false'}>
         {result.text}</span> : null}
     </div>
-    {/* Data loss on uninstall stays visible next to the only export action (ET-057 keeps such warnings inline). */}
-    <p className="yu-trip-note yu-trip-export-note" data-testid="journal-export-note">{JOURNAL_EXPORT_STRINGS.note}</p>
   </div>;
 }
 

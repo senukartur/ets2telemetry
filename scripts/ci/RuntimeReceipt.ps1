@@ -480,7 +480,7 @@ function Test-JournalReceipt {
         (@($journal.pagingSamples.kinds) -join ',') -cne 'sample') { return $false }
     # ET-016 PR-5 trip export: the paging trip and the delivered anchor saved and checked, a cancelled dialog and a refused
     # data-folder target that wrote nothing, and exactly the expected export rows in run 2's main log.
-    foreach ($field in @('exportNoteShown','exportsSaved','exportCancelledWritesNothing','exportTargetRefused','dataFolderUnchanged')) {
+    foreach ($field in @('exportNoteAbsent','exportsSaved','exportCancelledWritesNothing','exportTargetRefused','dataFolderUnchanged')) {
         if ($journal.$field -isnot [bool] -or $journal.$field -ne $true) { return $false }
     }
     if ((@($journal.exportFolder) -join ',') -cne 'delivered.json,paging.json') { return $false }

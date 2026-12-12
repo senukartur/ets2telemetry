@@ -855,13 +855,11 @@ export const JOURNAL_ERROR_TEXT: Readonly<Record<JournalCallCode, string>> = Obj
   FAILED: 'The journal could not be read.'
 });
 /**
- * The trip export (ET-016 PR-5, J16, J18). The note next to Export states the owner's uninstall rule of October 16, 2026
- * and that the export is a copy that cannot be imported. Results never name a path.
+ * The trip export (ET-016 PR-5, J16). Results never name a path.
  */
 export const JOURNAL_EXPORT_STRINGS = channelCopyTable(Object.freeze({
   button: 'Export JSON',
   exporting: 'Exporting…',
-  note: 'Uninstalling Yukon Union Telemetry removes its local trip history and settings. The JSON export is a copy for your own records; it cannot be imported back.',
   saved: 'Saved the trip as JSON: {events} events, {intervals} completeness intervals and {samples} one-second samples.',
   cancelled: 'Export cancelled. Nothing was written.',
   refused: 'The export request was refused.'
@@ -1106,7 +1104,7 @@ export const UNINSTALL_STRINGS = channelCopyTable(Object.freeze({
   warning: [
     'Your local trip history, which is not synchronized anywhere, is deleted for good, with its backups.',
     'Your settings, logs, captures and synthetic recordings are deleted as well.',
-    'Trip exports you saved elsewhere stay where they are.',
+    'Trip exports you saved elsewhere stay where they are. The app cannot import these files.',
     'The Yukon Union Telemetry game plugin is removed from your game folders while the games are closed.'
   ] as readonly string[],
   button: 'Uninstall Yukon Union Telemetry…',

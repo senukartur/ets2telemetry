@@ -6,7 +6,7 @@ import {builtinModules, createRequire} from 'node:module';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {pathToFileURL} from 'node:url';
-import {smokeBuild, smokeDataRoot, smokeDisplayName} from './smoke-build.mjs';
+import {smokeBuild, smokeDataRoot} from './smoke-build.mjs';
 
 // ET-016 PR-4: the journal runtime journey (J12-J14). Run 1 opens the new, empty history database of the isolated
 // LOCALAPPDATA and shows the Journal tab's empty state. Between the runs, journal-seed.mjs writes the hand-written anchors,
@@ -408,7 +408,6 @@ export async function runJournalSeeded({dashboard, record}) {
 // evaluate (docs/TESTING.md §2); the product has no test seam. The replacement answers with a fixed target inside this
 // run's output folder, records only the default file name and the filters it was offered, and is set anew for each
 // case. ET-018 PR-4 extended the J18 note to settings.
-const exportNote = config => `Uninstalling ${smokeDisplayName(config)} removes its local trip history and settings. The JSON export is a copy for your own records; it cannot be imported back.`;
 /**
  * The refusal of an export target in the data folder, hand-written per channel (ET-055 UP12): a staging build refuses both
  * data roots and names both.
@@ -448,8 +447,9 @@ function exportState(expected) {
   const d = globalThis.document, root = d.querySelector(`[data-testid="journal-detail"][data-trip="${expected.trip}"] [data-testid="journal-export"]`);
   if (!root) return false;
   const button = root.querySelector('[data-testid="journal-export-button"]'), result = root.querySelector('[data-testid="journal-export-result"]');
+  const actionText = [...root.querySelectorAll('button, [role="status"]')].map(node => node.textContent).join('');
   const state = {button: button?.textContent ?? null, disabled: button?.disabled ?? null, result: result?.textContent ?? null, failed: result?.getAttribute('data-failed') ?? null,
-    note: root.querySelector('[data-testid="journal-export-note"]')?.textContent ?? null};
+    hasExtraText: root.textContent !== actionText};
   return state.result === expected.result ? state : false;
 }
 /** Replaces main's Save dialog for the next export: `answer` is what it resolves; each call records the offered name and filters. */
@@ -494,9 +494,9 @@ export async function runJournalExport({application, dashboard, config, record})
   await stubSaveDialog(application, {canceled: false, filePath: path.join(folder, 'paging.json')});
   await openDetail(dashboard, T.paging);
   const paging = await exportTrip(dashboard, T.paging, 'Saved the trip as JSON: 105 events, 104 completeness intervals and 3600 one-second samples.');
-  assert.deepEqual({button: paging.button, disabled: paging.disabled, failed: paging.failed, note: paging.note},
-    {button: 'Export JSON', disabled: false, failed: 'false', note: exportNote(config)});
-  record.exportNoteShown = true;
+  assert.deepEqual({button: paging.button, disabled: paging.disabled, failed: paging.failed, hasExtraText: paging.hasExtraText},
+    {button: 'Export JSON', disabled: false, failed: 'false', hasExtraText: false});
+  record.exportNoteAbsent = true;
   const pagingDialog = await dialogCalls(application);
   await back(dashboard);
   for (let page = 2; page <= 3; page++) {
