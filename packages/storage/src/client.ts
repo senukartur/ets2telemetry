@@ -1,4 +1,4 @@
-import type {TrailerBaselineInput} from './api';
+import type {ResumePoint, TrailerBaselineInput} from './api';
 import type {CargoOpening, FillCargoClassification, FillCargoResult} from './api';
 import {QUALIFICATION_COMMAND_NAMES,isQualificationCommand,type QualificationCommands} from './qualification';
 import {UPLOAD_SYNC_NAMES,isUploadSyncRequest,type UploadSyncCommands} from './upload-sync';
@@ -185,6 +185,7 @@ export class StorageClient {
   committedThrough(pluginSessionId: string): Promise<Result<Uint64>> { return this.#request({name: 'committedThrough', pluginSessionId}); }
   getSession(pluginSessionId: string): Promise<Result<SessionRecord>> { return this.#request({name: 'getSession', pluginSessionId}); }
   getEvent(pluginSessionId: string, eventSeq: Uint64): Promise<Result<EventRow | undefined>> { return this.#request({name: 'getEvent', pluginSessionId, eventSeq}); }
+  resumePoint(tripUuid: string): Promise<Result<ResumePoint | null>> { return this.#request({name: 'resumePoint', tripUuid}); }
   listEvents(pluginSessionId: string, page?: {afterEventSeq?: Uint64; limit?: number}): Promise<Result<EventRow[]>> { return this.#request({name: 'listEvents', pluginSessionId, page}); }
   getTrip(tripUuid: string): Promise<Result<TripRecord | undefined>> { return this.#request({name: 'getTrip', tripUuid}); }
   deleteTrip(tripUuid: string, options?: DeleteTripOptions): Promise<Result<void>> {

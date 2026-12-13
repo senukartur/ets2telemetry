@@ -4,7 +4,7 @@
 import {describe, expect, it} from 'vitest';
 import type {JobConfiguration} from '../../packages/contracts/src/protocol-v1';
 import {storageError} from '../../packages/storage/src/errors';
-import type {EventRow, Result, TripList, TripPage, TripRecord} from '../../packages/storage/src/api';
+import type {EventRow, Result, ResumePoint, TripList, TripPage, TripRecord} from '../../packages/storage/src/api';
 import {jobKey} from '../../packages/telemetry-core/src/index';
 import {readTripSeeds, seedFromStored, type TripSeedReader} from '../../apps/desktop/src/trip-seeds';
 import {job, otherJob} from '../shared/trip-messages';
@@ -73,6 +73,20 @@ describe('seedFromStored (R4)', () => {
     expect(seedFromStored(trip(), unlabelled[0], unlabelled)).not.toHaveProperty('lastObservedUtcMs');
   });
 
+  it('passes the resume point and adds the checks that only the stopped service held (REG-012)', () => {
+    const C1 = '30000000-0000-4000-8000-0000000000a1', clock = {clockId: C1, running: true, markNs: '1000', runningNs: '0'};
+    const point: ResumePoint = {utcMs: UTC, sourceClockId: C1, monotonicNs: '1000', runClock: clock, loadCheck: false, pendingLoss: false};
+    const as = (simulation: string, row: EventRow): EventRow => ({...row, occurred: {...row.occurred as object, simulation}});
+    const resume = (rows: EventRow[], stored: ResumePoint = point) => seedFromStored(trip(), rows[0], rows, stored).resume;
+    expect(seedFromStored(trip(), configured('2', null), [configured('2', null)])).not.toHaveProperty('resume');
+    expect(resume([as('running', configured('2', null))])).toEqual({utcMs: UTC, monotonicNs: '1000', clockId: C1, runClock: clock, loadCheck: false, pendingLoss: false});
+    expect(resume([as('running', configured('2', null))], {...point, loadCheck: true, pendingLoss: true})).toMatchObject({loadCheck: true, pendingLoss: true});
+    // Opened while paused, an outcome before the first start is ambiguous (T14); the first start ends that.
+    expect(resume([as('paused', configured('2', null))])?.loadCheck).toBe(true);
+    expect(resume([as('paused', configured('2', null)), as('running', event('3', 'simulation.started', null))])?.loadCheck).toBe(false);
+    // A clear and an identical re-send start a reload check (T8).
+    expect(resume([as('running', configured('2', null)), as('running', event('3', 'job.cleared', null)), as('running', configured('4', null))])?.loadCheck).toBe(true);
+  });
   it('marks a trip awaiting its outcome when the last job event after its opening is a clear', () => {
     const cleared = [configured('2', null), event('3', 'job.cleared', null), event('4', 'player.fined', null)];
     expect(seedFromStored(trip(), cleared[0], cleared).awaitingOutcome).toBe(true);

@@ -53,7 +53,8 @@ function readSoakDatabase(file, Database) {
         .map(r => {
           const detail = r.detail === null ? null : JSON.parse(String(r.detail));
           return {tripUuid: r.trip === null ? null : String(r.trip), pluginSessionId: String(r.session), kind: String(r.kind), firstEventSeq: key(r.first), lastEventSeq: key(r.last),
-            annotation: detail !== null && detail.annotation === true, detail};
+            annotation: detail !== null && detail.annotation === true,
+            recoveredThroughEventSeq: detail !== null && detail.cause === 'short-reconnect' && typeof detail.recoveredThroughEventSeq === 'string' ? detail.recoveredThroughEventSeq : null, detail};
         }),
       samples: all(`SELECT s.plugin_session_uuid AS session, k.clock_uuid AS clock, m.monotonic_ns AS ns, t.trip_uuid AS trip, m.utc_ms AS utcMs, m.speed_mps AS speed, m.odometer_m AS odometer
         FROM samples m JOIN plugin_sessions s ON s.id = m.plugin_session_ref JOIN clocks k ON k.id = m.source_clock_ref LEFT JOIN trips t ON t.id = m.trip_ref ORDER BY m.id`)

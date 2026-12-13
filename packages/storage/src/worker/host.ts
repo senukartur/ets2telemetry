@@ -117,6 +117,7 @@ export function serveStorage(port: HostPort, testOptions: HostTestOptions = {}, 
     case 'observeHardMode': return storage.observeHardMode(command.game, command.observation, command.fresh);
     case 'committedThrough': return storage.committedThrough(command.pluginSessionId);
     case 'getSession': return storage.getSession(command.pluginSessionId);
+    case 'resumePoint': return storage.resumePoint(command.tripUuid);
     case 'getEvent': return storage.getEvent(command.pluginSessionId, command.eventSeq);
     case 'listEvents': return storage.listEvents(command.pluginSessionId, command.page);
     case 'getTrip': return storage.getTrip(command.tripUuid);

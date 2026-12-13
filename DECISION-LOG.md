@@ -926,3 +926,7 @@ A delivered ATS trip became partial because the game stopped rendering frames fo
 ## Short connection losses — December 12, 2026
 
 The owner asked for fewer partial trips, even with weaker rules, after a delivered ATS trip that looked whole was recorded as partial because of a three-second connection loss in a pause. The approved first step: a connection loss within one plugin session is not a loss of coverage when no event is lost and less than 60 s of running simulation pass without a connection. This replaces the rule that required a proven unchanged pause. A lost event, a longer loss and an application restart still make the trip partial. Stored trips are not recalculated. See [short connection losses](docs/trips.md#what-complete-means-t13).
+
+## Short application restarts — December 13, 2026
+
+The owner approved the second step of the same request: an application restart within one plugin session follows the short connection loss rule. It is not a loss of coverage when no event is lost and less than 60 s of running simulation pass between the last stored reading and the first reading after the restart. Stored trips are not recalculated. See [cold start](docs/trips.md#caller-contract-for-et-015a).

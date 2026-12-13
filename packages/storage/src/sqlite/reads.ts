@@ -6,7 +6,7 @@ import {isJournalSnapshotCursor} from '../../../contracts/src/journal';
 import type Database from 'better-sqlite3';
 import type {GameMode} from '../../../contracts/src/protocol-v1';
 import {
-  ACCEPTED_ORIGIN, MAX_EVENT_PAGE, MAX_SAMPLE_BATCH, MAX_TRIP_PAGE, type EventRow, type Purpose, type SampleRecord, type SessionRecord, type StorageInfo, type TripList,
+  ACCEPTED_ORIGIN, MAX_EVENT_PAGE, MAX_SAMPLE_BATCH, MAX_TRIP_PAGE, RESUME_EVENT_LIMIT, RESUME_SAMPLE_LIMIT, type EventRow, type ResumePoint, type Purpose, type SampleRecord, type SessionRecord, type StorageInfo, type TripList,
   type TripPage, type TripRecord, type Uint64
 } from '../api';
 import {fromAvailability, fromMask, fromU64Key, isUuid, SAMPLE_FIELDS, toReal, toSafeNumber, u64Key} from '../codec';
@@ -16,6 +16,7 @@ import type {StorageConnection} from './connection';
 import {jobValues} from './journal';
 import {statement} from './writes';
 import {samplePowertrain} from './truck-energy';
+import {isLongRun, runningNsAt, switchRunClock} from '../../../telemetry-core/src/trips/accounting';
 
 const U32 = 4_294_967_295;
 function limit(value: unknown, max: number): number {
@@ -125,6 +126,72 @@ export function listTrips(conn: StorageConnection, page: TripPage = {}): TripLis
   const rows = statement(db, 'SELECT * FROM trips WHERE id > ? AND (? IS NULL OR game = ?) AND (? IS NULL OR outcome = ?) ORDER BY id LIMIT ?')
     .all(BigInt(page.cursor ?? '0'), game, game, outcome, outcome, max) as Record<string, unknown>[];
   return {trips: rows.map(r => tripRecord(db, r)), nextCursor: rows.length === max ? String(rows[rows.length - 1].id) : null};
+}
+
+/**
+ * The newest sample of the trip's session and the running time since it (ResumePoint); null when the session has no
+ * sample. The session's last stored event is the last commit carrier, so it stored every effect queued before it. The
+ * samples after it are read newest first, at most RESUME_SAMPLE_LIMIT, down to the newest one at or before it (the
+ * base). A running step of READING_HOLE_SECONDS or more between them is a loss that the stopped service may have decided
+ * without storing it (`pendingLoss`). The running time from the base switches at the stored events after it, at most
+ * RESUME_EVENT_LIMIT, read newest first and stepped in stream order.
+ */
+export function resumePoint(conn: StorageConnection, tripUuid: string): ResumePoint | null {
+  const db = conn.reader();
+  if (!isUuid(tripUuid)) fail('INVALID_INPUT');
+  const trip = statement(db, 'SELECT id, plugin_session_ref, opened_event_ref FROM trips WHERE trip_uuid = ?').get(tripUuid) as
+    {id: bigint; plugin_session_ref: bigint; opened_event_ref: bigint | null} | undefined;
+  if (trip === undefined) fail('UNKNOWN_TRIP');
+  const id = trip.plugin_session_ref;
+  type Row = {utc_ms: unknown; source_clock_ref: unknown; monotonic_ns: unknown};
+  const samples = statement(db, 'SELECT utc_ms, source_clock_ref, monotonic_ns FROM samples WHERE plugin_session_ref = ? ORDER BY plugin_session_ref DESC, id DESC');
+  const newest = samples.get(id) as Row | undefined;
+  if (newest === undefined) return null;
+  const clockRef = newest.source_clock_ref, clockId = String(statement(db, 'SELECT clock_uuid FROM clocks WHERE id = ?').pluck().get(clockRef));
+  const nsOf = (value: unknown) => BigInt(value as string | bigint);
+  const loadCheck = Number(statement(db, `SELECT EXISTS (SELECT 1 FROM completeness_intervals WHERE trip_ref = ?
+    AND json_extract(detail_json, '$.cause') IN ('opened-at-load', 'save-load')) OR EXISTS (SELECT 1 FROM events WHERE plugin_session_id = ?
+    AND type IN ('timers.restart', 'gameTime.regression') AND event_seq > COALESCE((SELECT event_seq FROM events WHERE id = ?), ''))`).pluck()
+    .get(trip.id, id, trip.opened_event_ref)) === 1;
+  const point = (runClock: ResumePoint['runClock'], pendingLoss: boolean): ResumePoint =>
+    ({utcMs: toSafeNumber(newest.utc_ms), sourceClockId: clockId, monotonicNs: String(newest.monotonic_ns), runClock, loadCheck, pendingLoss});
+  const last = statement(db, 'SELECT source_clock_ref, occurred_monotonic_ns FROM events WHERE plugin_session_id = ? ORDER BY plugin_session_id DESC, event_seq DESC LIMIT 1')
+    .get(id) as Record<string, unknown> | undefined;
+  if (last !== undefined && (last.source_clock_ref !== clockRef || last.occurred_monotonic_ns === null)) return point(null, false);
+  const lastNs = last === undefined ? null : nsOf(last.occurred_monotonic_ns);
+  const later: bigint[] = [];
+  let base: bigint | null = null, bounded = true;
+  for (const row of samples.iterate(id) as IterableIterator<Row>) {
+    if (row.source_clock_ref !== clockRef) break;
+    const ns = nsOf(row.monotonic_ns);
+    if (lastNs !== null && ns <= lastNs) { base = ns; break; }
+    if (later.length === RESUME_SAMPLE_LIMIT) { bounded = false; break; }
+    later.push(ns);
+  }
+  later.reverse();
+  // The running time of the first step starts at the base sample. Without one, the stopped service saw no running sample
+  // before the last event, so it starts, running, at the oldest event read; without events, at the oldest sample.
+  let clock: ResumePoint['runClock'] = lastNs === null ? {clockId, running: true, markNs: later[0].toString(), runningNs: '0'} : null;
+  if (lastNs !== null) {
+    const recent = statement(db, `SELECT source_clock_ref, occurred_monotonic_ns, occurred_simulation FROM events WHERE plugin_session_id = ?
+      ORDER BY plugin_session_id DESC, event_seq DESC LIMIT ?`).all(id, RESUME_EVENT_LIMIT + 1) as Record<string, unknown>[];
+    const before = base === null ? -1 : recent.findIndex(e => e.source_clock_ref === clockRef && e.occurred_monotonic_ns !== null && nsOf(e.occurred_monotonic_ns) <= base);
+    const walked = (before === -1 ? recent : recent.slice(0, before)).reverse(), oldest = walked[0];
+    const start = base ?? (oldest?.source_clock_ref === clockRef && oldest.occurred_monotonic_ns !== null ? nsOf(oldest.occurred_monotonic_ns) : null);
+    if (start !== null && !(before === -1 && recent.length > RESUME_EVENT_LIMIT)) clock = {clockId, running: true, markNs: start.toString(), runningNs: '0'};
+    for (const event of walked) {
+      if (clock === null) break;
+      if (event.source_clock_ref !== clockRef || event.occurred_monotonic_ns === null) clock = null;
+      else clock = switchRunClock(clock, clockId, nsOf(event.occurred_monotonic_ns).toString(), event.occurred_simulation as 'running' | 'paused' | 'unavailable');
+    }
+  }
+  if (clock === null) return point(null, false);
+  // Every stored sample was taken while the simulation ran, so the steps between the samples after the last event are
+  // plain time differences.
+  let pendingLoss = !bounded;
+  later.forEach((ns, index) => { if (isLongRun(index === 0 ? runningNsAt(clock, ns.toString()) : ns - later[index - 1])) pendingLoss = true; });
+  // A stored sample is taken while the simulation runs, so the time since the newest one runs until an event says otherwise.
+  return point(later.length === 0 ? clock : {clockId, running: true, markNs: String(newest.monotonic_ns), runningNs: '0'}, pendingLoss);
 }
 
 /** Samples of one trip or one session in insertion order, at most 3,600 per page. `afterId` is the last `id` read. */

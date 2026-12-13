@@ -4,13 +4,13 @@
 // derived by running the reducer over stored items. Node-safe: it reads through the StorageClient interface only.
 import type {Available, Uint64} from '../../../packages/contracts/src/protocol-v1';
 import {isUint64} from '../../../packages/contracts/src/protocol-v0';
-import {MAX_EVENT_PAGE, MAX_TRIP_PAGE, type EventRow, type Result, type TripRecord} from '../../../packages/storage/src/api';
+import {MAX_EVENT_PAGE, MAX_TRIP_PAGE, type EventRow, type Result, type ResumePoint, type TripRecord} from '../../../packages/storage/src/api';
 import type {StorageClient} from '../../../packages/storage/src/client';
 import {jobKey} from '../../../packages/telemetry-core/src/trips/identity';
 import type {TripGame, TripSeed} from '../../../packages/telemetry-core/src/trips/types';
 
-/** The storage reads a cold start needs. */
-export type TripSeedReader = Pick<StorageClient, 'listTrips' | 'getEvent' | 'listEvents'>;
+/** The storage reads a cold start needs; without `resumePoint` a resumed trip cannot measure the restart (docs/trips.md). */
+export type TripSeedReader = Pick<StorageClient, 'listTrips' | 'getEvent' | 'listEvents'> & Partial<Pick<StorageClient, 'resumePoint'>>;
 
 type JobConfiguredRecord = Parameters<typeof jobKey>[0] & {type: 'job.configured'};
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -35,7 +35,9 @@ function labelOf(occurred: unknown): number | null {
 interface SessionScan {
   lastLabel: {eventSeq: bigint; utcMs: number} | null;
   lastConfiguration: {eventSeq: bigint; revision: Uint64} | null;
-  trips: Map<string, {opened: bigint; lastJobEvent: {eventSeq: bigint; type: string} | null}>;
+  trips: Map<string, {opened: bigint; byEvent: boolean; lastJobEvent: {eventSeq: bigint; type: string} | null; cleared: boolean;
+    /** The first start (T14): whether the opening event was not running, and whether a `simulation.started` follows it. */
+    openedPaused: boolean; started: boolean}>;
 }
 /**
  * Where a trip opened in its session's event order: its opening event, or for a trip opened from a checkpoint (ET-016
@@ -46,7 +48,8 @@ function openedAt(trip: TripRecord): bigint {
   return trip.checkpointJob === null ? 0n : BigInt(trip.checkpointJob.nextEventSeq) - 1n;
 }
 const newScan = (trips: readonly TripRecord[]): SessionScan =>
-  ({lastLabel: null, lastConfiguration: null, trips: new Map(trips.map(trip => [trip.tripUuid, {opened: openedAt(trip), lastJobEvent: null}]))});
+  ({lastLabel: null, lastConfiguration: null, trips: new Map(trips.map(trip => [trip.tripUuid, {opened: openedAt(trip), byEvent: trip.openedBy !== 'checkpoint', lastJobEvent: null, cleared: false,
+    openedPaused: false, started: false}]))});
 function observe(scan: SessionScan, event: EventRow, labelOnly = false): void {
   const eventSeq = BigInt(event.eventSeq), label = labelOf(event.occurred);
   if (label !== null && (scan.lastLabel === null || eventSeq > scan.lastLabel.eventSeq)) scan.lastLabel = {eventSeq, utcMs: label};
@@ -55,16 +58,26 @@ function observe(scan: SessionScan, event: EventRow, labelOnly = false): void {
   if (isUint64(revision) && (scan.lastConfiguration === null || eventSeq > scan.lastConfiguration.eventSeq)) {
     scan.lastConfiguration = {eventSeq, revision};
   }
-  if (event.type !== 'job.configured' && event.type !== 'job.cleared') return;
   for (const trip of scan.trips.values()) {
-    if (eventSeq > trip.opened && (trip.lastJobEvent === null || eventSeq > trip.lastJobEvent.eventSeq)) trip.lastJobEvent = {eventSeq, type: event.type};
+    if (trip.byEvent && eventSeq === trip.opened && isRecord(event.occurred) && event.occurred.simulation !== 'running') trip.openedPaused = true;
+    if (eventSeq <= trip.opened) continue;
+    if (event.type === 'simulation.started') trip.started = true;
+    if (event.type !== 'job.configured' && event.type !== 'job.cleared') continue;
+    if (trip.lastJobEvent === null || eventSeq > trip.lastJobEvent.eventSeq) trip.lastJobEvent = {eventSeq, type: event.type};
+    if (event.type === 'job.cleared') trip.cleared = true;
   }
 }
-function seedOf(trip: TripRecord, jobRow: EventRow | undefined, scan: SessionScan): TripSeed {
+function seedOf(trip: TripRecord, jobRow: EventRow | undefined, scan: SessionScan, resume: ResumePoint | null | undefined): TripSeed {
   // A checkpoint job (J9) is read with the trip; an event job from its stored job.configured record.
   const job = trip.jobSource === 'checkpoint' ? trip.checkpointJob === null ? null : jobKey(trip.checkpointJob.values)
     : jobRow !== undefined && jobRow.eventSeq === trip.jobConfigurationEventSeq && isJobConfigured(jobRow.record) ? jobKey(jobRow.record) : null;
   const lastJobEvent = scan.trips.get(trip.tripUuid)?.lastJobEvent ?? null;
+  // A job configured again after a clear starts a reload check (T8), and an outcome before the first start of a trip
+  // opened while not running is ambiguous (T14); the stopped service held both in memory only. After the first start
+  // the reducer's remaining load window only keeps a load from closing the trip, so its loss is conservative.
+  const entry = scan.trips.get(trip.tripUuid);
+  const reloadCheck = entry?.cleared === true && lastJobEvent?.type === 'job.configured';
+  const loadWindow = entry?.openedPaused === true && !entry.started;
   // A trip opened from a checkpoint (J9) is itself the session's labelled point at nextEventSeq - 1: the reducer made its
   // start label the session's last label, and storage holds no event at it (PR-7 review round 1). A stored label counts
   // only when its event follows the checkpoint, as the reducer's own last label would.
@@ -79,7 +92,8 @@ function seedOf(trip: TripRecord, jobRow: EventRow | undefined, scan: SessionSca
     ...(configuration && configuration.eventSeq >= firstEvent ? {configurationRevision: configuration.revision} : {}),
     ...(trip.observedDistanceM.available ? {observedDistanceM: trip.observedDistanceM.value} : {}),
     ...(trip.fuelUsedL.available ? {fuelUsedL: trip.fuelUsedL.value} : {}),
-    ...(lastJobEvent?.type === 'job.cleared' ? {awaitingOutcome: true} : {})
+    ...(lastJobEvent?.type === 'job.cleared' ? {awaitingOutcome: true} : {}),
+    ...(resume ? {resume: {utcMs: resume.utcMs, monotonicNs: resume.monotonicNs, clockId: resume.sourceClockId, runClock: resume.runClock, loadCheck: resume.loadCheck || reloadCheck || loadWindow, pendingLoss: resume.pendingLoss}} : {})
   };
 }
 
@@ -96,13 +110,16 @@ function seedOf(trip: TripRecord, jobRow: EventRow | undefined, scan: SessionSca
  * - `configurationRevision`: the most recent stored configuration evidence at or after the trip's opening.
  * - `awaitingOutcome`: true when the session's last `job.configured` or `job.cleared` event after the trip's opening
  *   event is `job.cleared`: the job was cleared and not configured again before the stop.
+ * - `resume`: the trip's `resumePoint`, read by readTripSeeds(); seedFromStored() takes it as given. Its `loadCheck` is also
+ *   true after a `job.cleared` and a later `job.configured` after the opening (a reload check, T8), and for a trip opened
+ *   while not running until a `simulation.started` follows (T14).
  * `sessionEvents` are the stored events of the trip's plugin session, in any order. readTripSeeds() applies the same
  * rules while it pages, without keeping the rows.
  */
-export function seedFromStored(trip: TripRecord, jobRow: EventRow | undefined, sessionEvents: readonly EventRow[]): TripSeed {
+export function seedFromStored(trip: TripRecord, jobRow: EventRow | undefined, sessionEvents: readonly EventRow[], resume?: ResumePoint | null): TripSeed {
   const scan = newScan([trip]);
   for (const event of sessionEvents) observe(scan, event);
-  return seedOf(trip, jobRow, scan);
+  return seedOf(trip, jobRow, scan, resume);
 }
 
 /**
@@ -160,11 +177,13 @@ export async function readTripSeeds(reader: TripSeedReader, game: TripGame): Pro
       scan = read.value;
       scans.set(trip.pluginSessionId, scan);
     }
+    const resume = reader.resumePoint === undefined ? undefined : await reader.resumePoint(trip.tripUuid);
+    if (resume !== undefined && !resume.ok) return resume;
     // A checkpoint job (J9) comes with the trip record, so no event is read for it.
-    if (trip.jobConfigurationEventSeq === null) { seeds.push(seedOf(trip, undefined, scan)); continue; }
+    if (trip.jobConfigurationEventSeq === null) { seeds.push(seedOf(trip, undefined, scan, resume?.value)); continue; }
     const job = await reader.getEvent(trip.pluginSessionId, trip.jobConfigurationEventSeq);
     if (!job.ok) return job;
-    seeds.push(seedOf(trip, job.value, scan));
+    seeds.push(seedOf(trip, job.value, scan, resume?.value));
   }
   return {ok: true, value: seeds};
 }
