@@ -90,6 +90,11 @@ describe('trip-scoped connection diagnostics (REG-011, REG-014)', () => {
     const s = new TripExportSerializer(history, {...HEADER, exportedUtcMs: now, database: {...HEADER.database, purpose: 'history'}, sessionOrigin: 'game'}, output);
     expect(tripExportProblems(JSON.parse(s.begin() + s.rows('intervals', [INTERVAL as unknown as JournalInterval]) + s.rows('samples', [SAMPLE as unknown as JournalSample]) + s.end()))).toEqual([]);
   });
+  it('preserves the service credit timeout in the trip export', () => {
+    const row = broker();
+    const output = collectTripDiagnostics(history, now, {main: {}, service: {current: lines({...row, facts: {...row.facts, stage: 'credit-timeout', win32Error: 0}})}, plugin: {}});
+    expect(output.records).toMatchObject([{event: 'NATIVE_BROKER_V1_EXIT', facts: {stage: 'credit-timeout', win32Error: 0, exitCode: 3}}]);
+  });
   it('retains earlier broker evidence after a restart when the game log now belongs to a different session', () => {
     const output = collectTripDiagnostics(history, now, {main: {}, service: {previous: lines(broker())},
       plugin: {current: lines(plugin(start + 1000, '10000000-0000-4000-8000-000000000099'))}});
