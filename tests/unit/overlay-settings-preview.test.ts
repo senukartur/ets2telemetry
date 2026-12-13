@@ -30,7 +30,8 @@ it.each(['en', 'ru'] as const)('shares enabled order, localized values, Hard Mod
     expect(html.match(/data-testid="overlay-hard-mode"/g)).toHaveLength(1);
     expect(html.match(/data-testid="overlay-qualification"/g)).toHaveLength(1);
     expect(html).toContain('data-testid="overlay-qualification" data-state="pass"');
-    expect(html).toContain(escaped(language === 'ru' ? 'Предварительная квалификация: соответствует' : 'Provisional qualification: pass'));
+    const verdict = language === 'ru' ? 'Предварительная оценка: соответствует требованиям' : 'Provisional result: meets requirements';
+    expect(html).toContain(escaped(`${layout === 'strip' ? 'QL' : 'Qualification'}. ${verdict}`));
     expect(html.indexOf('data-testid="overlay-hard-mode"')).toBeGreaterThan(html.indexOf('data-testid="overlay-section-range"'));
     expect(html).toContain(escaped(language === 'ru' ? 'Пример данных · не текущая телеметрия' : 'Example data · not live telemetry'));
     expect(html).not.toMatch(/overlay-root|overlay-body|is-editing|latency-marker/);

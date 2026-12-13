@@ -11,8 +11,10 @@ import type {QualificationPreview} from '../../packages/contracts/src/qualificat
 const base:OverlayPresentation={source:'ETS2',origin:'game',status:'connected',speed:'0',fuel:'0',speedUnit:'km/h',fuelUnit:'L',freshness:'current',layout:'strip',paused:false,sections:[],editing:false,hardMode:{state:'active'}};
 it.each(['strip', 'card', 'cluster', 'hud'] as const)('REG-009/016 renders the qualification label and verdict in %s without controls', layout => {
   const label = layout === 'strip' ? 'QL' : 'Qualification';
-  for (const language of ['en', 'ru'] as const) for (const [qualification, cue, icon] of [
-    ['pass', 'check', 'lucide-check'], ['fail', 'cross', 'lucide-x'], ['neutral', 'none', null]
+  for (const language of ['en', 'ru'] as const) for (const [qualification, cue, icon, enName, ruName] of [
+    ['pass', 'check', 'lucide-check', 'Provisional result: meets requirements', 'Предварительная оценка: соответствует требованиям'],
+    ['fail', 'cross', 'lucide-x', 'Provisional result: does not meet requirements', 'Предварительная оценка: не соответствует требованиям'],
+    ['neutral', 'none', null, 'Provisional result: unavailable', 'Предварительная оценка: недоступна']
   ] as const) {
     const html = renderToStaticMarkup(React.createElement(OverlayContent, {view: overlayView({...base, layout, language, qualification})}));
     const indicator = html.slice(html.indexOf('data-testid="overlay-qualification"'));
@@ -22,7 +24,7 @@ it.each(['strip', 'card', 'cluster', 'hud'] as const)('REG-009/016 renders the q
     expect(indicator).toMatch(new RegExp(`>${label}<`));
     expect(indicator).toContain('lucide-medal');
     expect(indicator).toContain(`data-cue="${cue}"`);
-    expect(indicator).toContain(language === 'ru' ? 'Предварительная квалификация' : 'Provisional qualification');
+    expect(indicator).toContain(`aria-label="${label}. ${language === 'ru' ? ruName : enName}"`);
     if (icon) expect(indicator).toContain(icon);
     else expect(indicator).not.toMatch(/lucide-(?:check|x)\b/);
     expect(html).not.toMatch(/<(?:button|input)|tabindex=/);

@@ -28,16 +28,16 @@ function QualificationIndicator({item, layout}: {item: OverlayView['qualificatio
   const cue = <StatusCue cue={item.cue === 'pass' ? 'check' : item.cue === 'fail' ? 'cross' : 'none'} />;
   const medal = <Medal className="overlay-icon" size={layout === 'strip' ? 16 : 14} aria-hidden="true" focusable="false" />;
   if (layout === 'strip') return <span className="overlay-item overlay-group-start overlay-qualification" {...marks}>
-    {medal}<span className="overlay-value">QL</span>{cue}
+    {medal}<span className="overlay-value">{item.label}</span>{cue}
   </span>;
   if (layout === 'card') return <div className="overlay-row overlay-qualification" {...marks}>
-    <dt>{medal}Qualification</dt><dd><span className="overlay-value-group">{cue}</span></dd>
+    <dt>{medal}{item.label}</dt><dd><span className="overlay-value-group">{cue}</span></dd>
   </div>;
   if (layout === 'cluster') return <div className="overlay-panel-row overlay-qualification" {...marks}>
-    <span className="overlay-label">{medal}Qualification</span><span className="overlay-value-group">{cue}</span>
+    <span className="overlay-label">{medal}{item.label}</span><span className="overlay-value-group">{cue}</span>
   </div>;
   return <div className="overlay-hud-line overlay-qualification" {...marks}>
-    {medal}<span className="overlay-label">Qualification</span>{cue}
+    {medal}<span className="overlay-label">{item.label}</span>{cue}
   </div>;
 }
 /**

@@ -239,7 +239,7 @@ Readability of the three colours above a real game at 40–100% background opaci
 
 ### Qualification indicator
 
-The settings preview shows an example of a passing qualification. With a confirmed companion-enabled account, Strip shows the Lucide Medal, **QL** and a 14 CSS px cue slot after a divider. Card, Cluster and HUD show the medal, **Qualification** and the cue in a row after Hard Mode. The labels use English in both interface languages. An applicable provisional preview supplies a green check for a pass or a red cross for a failure. Pending, stale, retired and expired previews show a grey indicator and an empty cue slot. The accessible name reports the provisional state in the interface language. The overlay stays click-through.
+The settings preview shows an example of a passing qualification. With a confirmed companion-enabled account, Strip shows the Lucide Medal, **QL** and a 14 CSS px cue slot after a divider. Card, Cluster and HUD show the medal, **Qualification** and the cue in a row after Hard Mode. The labels use English in both interface languages. An applicable provisional preview supplies a green check for a pass or a red cross for a failure. Pending, stale, retired and expired previews show a grey indicator and an empty cue slot. The accessible name starts with the visible caption and reports the provisional state in the interface language. The overlay stays click-through.
 
 ### Speed limit sign
 

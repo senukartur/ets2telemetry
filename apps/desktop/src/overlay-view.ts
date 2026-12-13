@@ -1,5 +1,6 @@
 import type {AppLanguage, OverlayHardModeState, OverlayLayout, OverlayPresentation, OverlaySectionId, OverlayUrgency} from '../../../packages/contracts/src';
 import {OVERLAY_HARD_MODE_RULES, sanitizeOverlayHardMode} from './overlay-hard-mode';
+import {sanitizeOverlayQualification} from './overlay-qualification';
 import {DEFAULT_OVERLAY_OPACITY, isOverlayOpacity} from './overlay-opacity';
 import {CRUISE_CONTROL_OFF} from '../../../packages/telemetry-core/src/cruise-control';
 import {SPEED_LIMIT_NONE} from '../../../packages/telemetry-core/src/speed-limit';
@@ -7,7 +8,7 @@ import {cardHeroHeightCss} from './overlay-rows';
 import {STRIP_SECTION_IDS} from './overlay-strip';
 import {localizedMeasurement} from './screens/app-copy';
 import {CLUSTER_GAUGE_SECTIONS, formatCargoDamage, OVERLAY_GROUPS, type OverlayGroupId} from './overlay-sections';
-import {getOverlaySectionShortText, getOverlaySectionText, getStrings} from './strings';
+import {getOverlaySectionShortText, getOverlaySectionText, getStrings, OVERLAY_QUALIFICATION_CAPTIONS} from './strings';
 import {localizeDeadlineString, localizeGameTimeString, t, translateUnit} from './i18n';
 
 // Pure renderer view model. Main/telemetry-core own numeric conversion and rounding; this view arranges their text
@@ -86,7 +87,7 @@ export type OverlayTagId = 'paused' | 'no-signal' | 'stale' | 'origin';
 export interface OverlayTag {id: OverlayTagId; testId: `overlay-tag-${OverlayTagId}`; text: string}
 export interface OverlayItemGroup {id: OverlayGroupId; items: OverlayItem[]}
 export interface OverlayView {
-  qualification?:{cue:import('../../../packages/contracts/src/qualification').QualificationCue;name:string};
+  qualification?: {cue: import('../../../packages/contracts/src/qualification').QualificationCue; label: string; name: string};
   layout: OverlayLayout;
   source: OverlayPresentation['source'];
   origin: OverlayPresentation['origin'];
@@ -243,6 +244,10 @@ export function overlayView(presentation: OverlayPresentation = OVERLAY_PLACEHOL
   else if (presentation.paused) tags.push({id: 'paused', testId: 'overlay-tag-paused', text: strings.overlayPaused});
   if (presentation.origin === 'synthetic' || presentation.origin === 'replay')
     tags.push({id: 'origin', testId: 'overlay-tag-origin', text: presentation.origin === 'synthetic' ? strings.overlaySynthetic : strings.overlayReplay});
+  const qualification = presentation.qualification === undefined ? undefined : sanitizeOverlayQualification(presentation.qualification);
+  const qualificationLabel = presentation.layout === 'strip' ? OVERLAY_QUALIFICATION_CAPTIONS.short : OVERLAY_QUALIFICATION_CAPTIONS.full;
+  const qualificationVerdict = qualification === 'pass' ? strings.overlayQualificationPass
+    : qualification === 'fail' ? strings.overlayQualificationFail : strings.overlayQualificationUnavailable;
   return {
     layout: presentation.layout, source: presentation.source, origin: presentation.origin, status: presentation.status, freshness: presentation.freshness,
     paused: presentation.paused, dim: presentation.freshness !== 'current', tags, items, groups,
@@ -250,7 +255,8 @@ export function overlayView(presentation: OverlayPresentation = OVERLAY_PLACEHOL
     // ET-084: the speed limit sign sits on the gauge or in its place, never in the side panel.
     panel: items.filter(item => !CLUSTER_GAUGE_SECTIONS.has(item.id) && !item.sign),
     hardMode: overlayHardModeItem(presentation.hardMode, language),
-    ...(presentation.qualification!==undefined?{qualification:{cue:presentation.qualification==='pass'||presentation.qualification==='fail'?presentation.qualification:'neutral',name:language==='ru'?`Предварительная квалификация: ${presentation.qualification==='pass'?'соответствует':presentation.qualification==='fail'?'не соответствует':'неизвестно'}`:`Provisional qualification: ${presentation.qualification==='pass'?'pass':presentation.qualification==='fail'?'fail':'unknown'}`}}:{}),
+    ...(qualification === undefined ? {} : {qualification: {cue: qualification, label: qualificationLabel,
+      name: `${qualificationLabel}. ${qualificationVerdict}`}}),
     backgroundOpacity: isOverlayOpacity(presentation.backgroundOpacity) ? presentation.backgroundOpacity : DEFAULT_OVERLAY_OPACITY,
     editing: presentation.editing === true, contentAnchorY: contentAnchorY(presentation)
   };

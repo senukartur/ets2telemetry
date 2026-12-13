@@ -350,7 +350,9 @@ export async function runDashboardUploadUiFixture(config, progress) {
           await page.getByTestId(`fixture.cue.${cue}`).click();
           const indicator = page.getByTestId('overlay-qualification');
           await expect(indicator).toHaveAttribute('data-state', cue);
-          await expect(indicator).toHaveText(layout === 'strip' ? 'QL' : 'Qualification');
+          const label = layout === 'strip' ? 'QL' : 'Qualification';
+          await expect(indicator).toHaveText(label);
+          await expect(indicator).toHaveAccessibleName(new RegExp(`^${label}\\. `));
           const mark = indicator.locator('.overlay-status-cue');
           await expect(mark).toHaveAttribute('data-cue', cue === 'pass' ? 'check' : cue === 'fail' ? 'cross' : 'none');
           await expect(mark.locator('svg')).toHaveCount(cue === 'neutral' ? 0 : 1);
