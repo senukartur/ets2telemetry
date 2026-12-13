@@ -303,8 +303,6 @@ An `elapsedMs` far above the deadline means the service thread was late too. `qu
 
 ## Journal reads (ET-016)
 
-For an offline report, choose **Exit** in the tray before running `npm run --silent history:partial-report -- --db <path> [--since YYYY-MM-DD] [--json]`. Supply a current-schema database outside the checkout. The command copies it and any adjacent WAL to a temporary directory, opens only the copy read-only and removes it afterwards. Concurrent writes can make the copy inconsistent. The inclusive filter uses the logical trip's UTC start date. The report counts game trips by recording completeness, lists loss intervals for partial finished trips and shows distance and fuel breaks separately for every finished trip.
-
 ET-016 PR-2 adds four read commands for the [trip journal](journal.md) (J5). Each reads on the writer connection like every other read, through [sqlite/journal.ts](../packages/storage/src/sqlite/journal.ts); the shapes are [the journal contract](../packages/contracts/src/journal.ts). [Journal](journal.md#read-commands-and-bounds-j5) describes the fields, money totals and the timeline window in full. Trip details project confirmed replenishment from at most 5,000 raw refuel annotations and the snapshot's retained accounting spans. The projection adds no table or index.
 
 | Command | Bound | Order and cursor |
@@ -335,6 +333,8 @@ Samples reuse `listSamples` with `limit` 300 or 3,600, which its existing bound 
 | Unknown window | Each referenced event `SEARCH e USING INTEGER PRIMARY KEY (rowid=?)`; the references through `event_attributions_trip` and the `trip_trailers` key. A unary `+` on the session and eventSeq terms keeps SQLite from walking the whole session's index range instead |
 
 **Measured (recorded only, never asserted).** `npm run measure:storage` times the journal reads on the 100-hour database of the [size measurement](#measured-size-et-013-pr-2) (20 runs each, for its last trip of 3,300 samples). On the implementer's Windows machine on October 16, 2026 the medians were: `journalTrips` (first page) 0.53 ms, `journalTrip` 0.39 ms, `journalEvents` (100) 0.09 ms, `journalIntervals` (100) 0.04 ms and `listSamples` of 300 trip samples 2.19 ms. These are one synthetic run; reads against a real history while recording remain unmeasured.
+
+For an offline report, choose **Exit** in the tray before running `npm run --silent history:partial-report -- --db <path> [--since YYYY-MM-DD] [--json]`. Supply a current-schema database outside the checkout. The command copies it and any adjacent WAL to a temporary directory, opens only the copy read-only and removes it afterwards. Concurrent writes can make the copy inconsistent. The inclusive filter uses the logical trip's UTC start date. The report lists member loss intervals separately from distance and fuel breaks. Session-level losses can affect recording completeness without belonging to a member. The report marks and counts partial finished trips with no member loss intervals.
 
 ## Durable sink for protocol v1 ingestion (ET-006b)
 

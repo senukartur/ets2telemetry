@@ -103,6 +103,7 @@ it('REG-001/003/004/008/014 counts Journal roots, all bounded members, distinct 
     {date: '1970-01-01', game: 'ats', mode: 'unknown', outcome: 'delivered', completeness: 'complete',
       distanceBreaks: ['distanceTruck', 'distanceGap'], fuelBreaks: ['fuelBoundary']}
   ]);
+  expect(report.partialFinishedWithoutMemberLossIntervals).toBe(0);
   expect(report.causeCounts).toEqual([{cause: 'reading-hole', trips: 1}, {cause: null, trips: 1}, {cause: 'other-loss', trips: 1}]);
   const filtered = read('--since', '1970-01-02');
   expect(filtered.totals.ats.finished.total).toBe(0);
@@ -141,9 +142,30 @@ it('REG-003/014 honors pending coverage even without loss intervals and counts a
     WHERE id = (SELECT state_ref FROM logical_revisions WHERE logical_ref=1 ORDER BY id DESC LIMIT 1)`));
   const report = read();
   expect(report.totals.ets2.finished).toEqual({total: 3, complete: 0, partial: 3});
-  expect(report.finishedTrips[0]).toMatchObject({memberCount: 1, members: [{member: 1, intervals: []}]});
+  expect(report.partialFinishedWithoutMemberLossIntervals).toBe(1);
+  expect(report.finishedTrips[0]).toMatchObject({noMemberLossIntervals: true, memberCount: 1, members: [{member: 1, intervals: []}]});
   expect(report.totals.ats.finished).toEqual({total: 1, complete: 0, partial: 0, unknown: 1});
   expect(report.causeCounts).toEqual([{cause: 'gap', trips: 2}]);
+});
+
+it('REG-003/014 marks a partial trip without assigning a session loss to its member', async () => {
+  const storage = await ws.open({purpose: 'history'});
+  const trip = openTrip(storage, new Script(ETS2_A), 0);
+  ok(storage.recordCompleteness(ETS2_A, {tripUuid: trip.tripUuid, kind: 'discontinuity', detail: {annotation: true, cause: 'truck-change'}}));
+  ok(storage.recordCompleteness(ETS2_A, {tripUuid: null, kind: 'event-loss', detail: {cause: 'gap'}}));
+  trip.close('delivered', 'complete');
+  expect(ok(storage.journalTrips()).trips[0].recordingCompleteness).toBe('partial');
+  storage.close();
+
+  const report = read();
+  expect(JSON.parse(render(report, true))).toMatchObject({
+    partialFinishedWithoutMemberLossIntervals: 1, causeCounts: [],
+    finishedTrips: [{completeness: 'partial', noMemberLossIntervals: true, members: [{member: 1, intervals: []}]}]
+  });
+  const text = render(report, false);
+  expect(text).toContain('members 1  [no member loss intervals]');
+  expect(text).toContain('Partial finished trips without member loss intervals: 1');
+  expect(text).not.toContain('gap');
 });
 
 it('REG-014 excludes synthetic sessions', async () => {
@@ -190,6 +212,8 @@ it('REG-014 requires explicit arguments, a valid calendar date and a database ou
 const CLI_GUARD_MS = 60_000;
 it('REG-014 runs the npm command in text and JSON modes against an external synthetic file', async () => {
   await seedHistory();
+  const npm = process.env.npm_execpath;
+  if (!npm) throw new Error('The history report smoke requires npm. Run npm run test:storage.');
   const temp = process.env.RUNNER_TEMP ?? (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : tmpdir());
   const directory = mkdtempSync(path.join(temp, 'history-report-test-'));
   try {
@@ -197,7 +221,7 @@ it('REG-014 runs the npm command in text and JSON modes against an external synt
     copyFileSync(ws.database, fixture);
     const before = snapshot(directory);
     const run = (...args: string[]) => {
-      const result = spawnSync('node', [process.env.npm_execpath!, 'run', '--silent', 'history:partial-report', '--', '--db', fixture, ...args],
+      const result = spawnSync('node', [npm, 'run', '--silent', 'history:partial-report', '--', '--db', fixture, ...args],
         {windowsHide: true, timeout: CLI_GUARD_MS, encoding: 'utf8'});
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);

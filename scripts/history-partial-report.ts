@@ -88,7 +88,7 @@ type Member = {member: number; intervals: Loss[]};
 type Game = 'ets2' | 'ats';
 type FinishedTrip = {
   date: string; game: Game; mode: string; outcome: 'delivered' | 'cancelled'; completeness: 'complete' | 'partial' | 'unknown';
-  distanceBreaks: string[] | null; fuelBreaks: string[] | null; memberCount?: number; members?: Member[];
+  distanceBreaks: string[] | null; fuelBreaks: string[] | null; memberCount?: number; members?: Member[]; noMemberLossIntervals?: true;
 };
 
 function durationMs(row: IntervalRow): number | null {
@@ -139,6 +139,7 @@ function summarize(db: ReadOnlyDatabase['db'], since?: number) {
   const totals = {ets2: gameTotals(), ats: gameTotals()};
   const finishedTrips: FinishedTrip[] = [];
   const causes = new Map<string | null, number>();
+  let partialFinishedWithoutMemberLossIntervals = 0;
   for (const revision of revisions.iterate()) {
     const row = decodeRow(revision.row_json);
     const started = toSafeNumber(row.started_utc_ms);
@@ -161,12 +162,16 @@ function summarize(db: ReadOnlyDatabase['db'], since?: number) {
       trip.members = membersOf(intervals.iterate(revision.interval_through, revision.logical_ref, revision.member_through, revision.id, revision.id));
       trip.memberCount = trip.members.length;
       const distinct = new Set(trip.members.flatMap(member => member.intervals.map(interval => interval.cause)));
+      if (distinct.size === 0) {
+        trip.noMemberLossIntervals = true;
+        partialFinishedWithoutMemberLossIntervals++;
+      }
       for (const cause of distinct) causes.set(cause, (causes.get(cause) ?? 0) + 1);
     }
     finishedTrips.push(trip);
   }
   const causeCounts = Array.from(causes, ([cause, trips]) => ({cause, trips})).sort((a, b) => b.trips - a.trips);
-  return {totals, finishedTrips, causeCounts};
+  return {totals, finishedTrips, causeCounts, partialFinishedWithoutMemberLossIntervals};
 }
 
 export function render(report: ReturnType<typeof readReport>, json: boolean): string {
@@ -178,7 +183,7 @@ export function render(report: ReturnType<typeof readReport>, json: boolean): st
   lines.push('', 'Finished trips (UTC start date)');
   for (const trip of report.finishedTrips) {
     lines.push(`${trip.date} ${trip.game.toUpperCase()} ${trip.mode} ${trip.outcome} ${trip.completeness}` +
-      (trip.members ? `  members ${trip.memberCount}` : ''),
+      (trip.members ? `  members ${trip.memberCount}` : '') + (trip.noMemberLossIntervals ? '  [no member loss intervals]' : ''),
       `  Distance breaks: ${formatBreaks(trip.distanceBreaks)}  Fuel breaks: ${formatBreaks(trip.fuelBreaks)}`);
     for (const member of trip.members ?? []) {
       lines.push(`  Member ${member.member}${member.intervals.length ? '' : ' (no loss intervals)'}`);
@@ -187,7 +192,7 @@ export function render(report: ReturnType<typeof readReport>, json: boolean): st
       }
     }
   }
-  lines.push('', 'Partial finished trips by cause');
+  lines.push('', `Partial finished trips without member loss intervals: ${report.partialFinishedWithoutMemberLossIntervals}`, 'Partial finished trips by cause');
   for (const {cause, trips} of report.causeCounts) lines.push(`  ${JSON.stringify(cause)}  ${trips}`);
   return lines.join('\n');
 }
