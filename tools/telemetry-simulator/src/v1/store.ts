@@ -49,7 +49,7 @@ function widen(t: {first?: bigint; last?: bigint}, first?: bigint, last?: bigint
  */
 export class EventStore {
   private entries: Entry[] = [];
-  private reserve = 0; private bytes = 0; private acked: bigint; private next: bigint; private loss = zeroCounts();
+  private prefixReserve = 0; private reserve = 0; private bytes = 0; private acked: bigint; private next: bigint; private loss = zeroCounts();
   private connectedFlag = false; private everConnected = false; private deadline?: bigint;
   // Highest eventSeq written on the current connection, and on any connection before it.
   private sentThrough = 0n; private written = 0n; private writtenBefore = 0n;
@@ -99,11 +99,13 @@ export class EventStore {
     const reserve = temporary && !this.connectedFlag ? Math.max(0, GAP_RECORD_BYTES - encodedBytes) : 0;
     if (temporary ? nowNs >= until : !this.connectedFlag && this.deadline === undefined) { result = 'lostRetentionExpired'; cause = 'retentionExpired'; }
     else if (this.entries.length + 2 > V1_LIMITS.retainedEntries) { result = 'lostQueueCount'; cause = 'queueCount'; }
-    else if (this.bytes + this.reserve + encodedBytes + reserve + GAP_RECORD_BYTES > V1_LIMITS.retainedBytes) { result = 'lostQueueBytes'; cause = 'queueBytes'; }
+    else if (this.bytes + this.reserve + (temporary ? this.prefixReserve : 0) + encodedBytes + reserve + GAP_RECORD_BYTES > V1_LIMITS.retainedBytes) { result = 'lostQueueBytes'; cause = 'queueBytes'; }
     else {
       this.reserve += reserve;
       this.entries.push({gap: false, ...(temporary && !this.connectedFlag ? {temporary: {cause: temporary, until}} : {}), first: event.eventSeq, last: event.eventSeq, bytes: encodedBytes, sinceNs: nowNs, event, causes: zeroCounts(), writtenCauses: zeroCounts()});
-      this.bytes += encodedBytes; this.next = event.eventSeq + 1n; return 'retained';
+      this.bytes += encodedBytes;
+      if (!this.connectedFlag && !temporary) this.prefixReserve = Math.max(0, GAP_RECORD_BYTES - this.bytes);
+      this.next = event.eventSeq + 1n; return 'retained';
     }
     return this.lose(event.eventSeq, event.eventSeq, cause, observed, observed, nowNs) ? result : 'rejected';
   }
@@ -118,20 +120,21 @@ export class EventStore {
   /** A durable consumer connected: cancels any retention window and starts the outbound cursor at A. */
   connect(): void {
     for (const e of this.entries) delete e.temporary;
-    this.reserve = 0;
+    this.reserve = this.prefixReserve = 0;
     this.connectedFlag = true; this.everConnected = true; this.deadline = undefined;
     this.sentThrough = this.acked; this.writtenBefore = this.written;
   }
   /** The durable consumer is gone: the 300,000 ms retention window starts now. */
   disconnect(nowNs: bigint): void {
     if (!this.connectedFlag) return;
+    this.prefixReserve = this.entries.length ? Math.max(0, GAP_RECORD_BYTES - this.bytes) : 0;
     this.connectedFlag = false; this.deadline = nowNs > U64_MAX - RETENTION_NS ? U64_MAX : nowNs + RETENTION_NS;
   }
   /** Expire durable entries as a group and temporary records by their individual age. */
   expire(nowNs: bigint, legacy = false): void {
     if (this.connectedFlag) return;
     const expired = this.deadline !== undefined && nowNs >= this.deadline;
-    if (expired) this.deadline = undefined;
+    if (expired) { this.deadline = undefined; this.prefixReserve = 0; }
     if (!expired && !this.entries.some(e => e.temporary && (legacy || e.temporary.until <= nowNs))) return;
     const previous = this.entries;
     this.entries = []; this.bytes = 0;

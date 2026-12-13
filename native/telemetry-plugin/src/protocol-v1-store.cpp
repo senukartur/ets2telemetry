@@ -67,12 +67,14 @@ EventStore::Admission EventStore::admit(const EventRecord& record, std::size_t e
   // Events never take the last entry or the last gap_record_bytes, so a later loss always fits as a gap record.
   // When both bounds apply, queueCount is counted.
   else if (count_ + 2 > limits.retained_entries) result = Admission::lost_queue_count;
-  else if (bytes_ + expiry_reserve_ + encoded_bytes + reserve + gap_record_bytes > limits.retained_bytes) result = Admission::lost_queue_bytes;
+  else if (bytes_ + expiry_reserve_ + (temporary ? prefix_reserve_ : 0) + encoded_bytes + reserve + gap_record_bytes > limits.retained_bytes) result = Admission::lost_queue_bytes;
   else {
     auto& e = at(count_); e = Entry{};
     e.first = e.last = record.event_seq; e.bytes = encoded_bytes; e.since_ns = now_ns; e.event = record;
     if (!connected_) e.temporary = temporary;
-    expiry_reserve_ += reserve; ++count_; bytes_ += encoded_bytes; next_ = record.event_seq + 1; return Admission::retained;
+    expiry_reserve_ += reserve; ++count_; bytes_ += encoded_bytes;
+    if (!connected_ && !temporary) prefix_reserve_ = reserve_for_gap(bytes_);
+    next_ = record.event_seq + 1; return Admission::retained;
   }
   const auto cause = result == Admission::lost_retention_expired ? LossCause::retention_expired
     : result == Admission::lost_queue_bytes ? LossCause::queue_bytes : LossCause::queue_count;
@@ -90,19 +92,21 @@ bool EventStore::lose(std::uint64_t first, std::uint64_t last, LossCause cause, 
 
 void EventStore::connect() {
   for (std::size_t i = 0; i < count_; ++i) at(i).temporary.reset();
-  expiry_reserve_ = 0;
+  expiry_reserve_ = prefix_reserve_ = 0;
   connected_ = true; ever_connected_ = true; deadline_.reset();
   // A new connection starts at the release point, which is always the first eventSeq of an entry minus one.
   sent_through_ = acked_; written_before_ = written_;
 }
 void EventStore::disconnect(std::uint64_t now_ns) {
   if (!connected_) return;
+  // All unacknowledged durable entries expire together. A small prefix may grow into one full gap.
+  prefix_reserve_ = count_ ? reserve_for_gap(bytes_) : 0;
   connected_ = false; deadline_ = now_ns > u64_max - retention_ns ? u64_max : now_ns + retention_ns;
 }
 void EventStore::expire(std::uint64_t now_ns, bool legacy) {
   if (connected_) return;
   const bool expired = deadline_ && now_ns >= *deadline_;
-  if (expired) deadline_.reset();
+  if (expired) { deadline_.reset(); prefix_reserve_ = 0; }
   // Compact in logical ring order. The output never overtakes the input, even across a wrap.
   std::size_t kept = 0;
   for (std::size_t i = 0; i < count_; ++i) {

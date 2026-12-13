@@ -258,6 +258,18 @@ void store_case() {
   check(fresh.lose(1, 2, LossCause::offline, 5, 6, 7) && fresh.entries() == 1 && fresh.status().event_loss.offline == 2, "offline run before the first connection");
   check_store(fresh);
   {
+    EventStore mixed;
+    mixed.connect();
+    check(mixed.admit(make_event(1, records::SimulationPaused{}, 1), 800, 1) == EventStore::Admission::retained, "small durable prefix");
+    mixed.disconnect(2);
+    for (std::uint64_t seq = 2; seq <= 175; ++seq)
+      check(mixed.admit(make_event(seq, records::SimulationPaused{}, 10), 6000, 10, LossCause::offline) == EventStore::Admission::retained, "fill temporary tail");
+    check(mixed.admit(make_event(176, records::SimulationPaused{}, 10), 2752, 10, LossCause::offline) == EventStore::Admission::lost_queue_bytes, "reserve prefix and trailing gaps");
+    mixed.expire(300'000'000'002ULL);
+    check(mixed.entry(0).gap && !mixed.entry(1).gap && mixed.entry(175).gap, "two separate gaps fit after expiry");
+    check_store(mixed);
+  }
+  {
     EventStore pending;
     const auto window = 300'000'000'000ULL;
     for (std::uint64_t seq = 1; seq <= 3; ++seq)

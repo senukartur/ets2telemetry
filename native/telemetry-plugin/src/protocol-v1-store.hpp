@@ -106,7 +106,7 @@ class EventStore {
   bool push_gap(std::uint64_t first, std::uint64_t last, const LossCounts&, std::optional<std::uint64_t> first_ns,
     std::optional<std::uint64_t> last_ns, std::uint64_t now_ns) noexcept;
   std::unique_ptr<Entry[]> entries_;
-  std::size_t head_ = 0, count_ = 0, bytes_ = 0, expiry_reserve_ = 0;
+  std::size_t head_ = 0, count_ = 0, bytes_ = 0, expiry_reserve_ = 0, prefix_reserve_ = 0;
   std::uint64_t acked_ = 0, next_ = 1;
   LossCounts loss_;
   bool connected_ = false, ever_connected_ = false; std::optional<std::uint64_t> deadline_;

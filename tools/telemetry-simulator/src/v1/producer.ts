@@ -193,7 +193,7 @@ export class V1Producer {
     // Connect the store before the gate opens, so that every record copied for this consumer is retained.
     this.store.expire(nowNs, c.minor < 7);
     if (c.durable) this.store.connect();
-    this.adapter.channel.gate = c.durable ? 'durable' : 'live';
+    this.adapter.channel.gate = c.durable ? 'durable' : c.minor < 7 ? 'legacy-live' : 'live';
     const {data, oldest} = this.stateData();
     out.push(this.envelope('checkpoint', {boundarySeq: (this.seq + 1n).toString(), ...data}, nowNs, [oldest]));
     c.validator.checkpoint(data.status.delivery.ackedThroughEventSeq); c.sentThrough = BigInt(data.status.delivery.ackedThroughEventSeq); c.lastStateNs = BigInt(out.at(-1)!.message.capture.monotonicNs);

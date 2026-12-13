@@ -140,6 +140,7 @@ function assemble(slot: GameSlot, own: TripEffect[], annotations: TripEffect[]):
 
 interface Carrier {
   prestartAcceptance?: boolean;
+  provenFirstStart?: boolean;
   state: TripState; session: SessionState; slot: GameSlot; game: TripGame;
   own: TripEffect[]; annotations: TripEffect[];
   /** UTC label (T15): occurred.utcUnixMs, else the session's last label, else the receipt time. */
@@ -189,6 +190,16 @@ function endUntracked(c: Carrier) { if (untrackedFor(c) !== null) c.session.untr
 /** Opens a trip at the carrier event with its cause intervals (T9, T11, T12, T8). */
 function openTrip(c: Carrier, o: OpenOptions) {
   const s = c.session, uuid = tripUuidFor(s.pluginSessionId, o.jobEventSeq);
+  // Decide at the actual open, after closing any previous job. A timer belongs to exactly one start.
+  const proof = s.firstReplay;
+  if (proof && replayed(c)) {
+    s.reconnect = c.provenFirstStart && c.monotonicNs !== null && s.clockId !== null
+      ? {utcMs: c.label, monotonicNs: c.monotonicNs, clockId: s.clockId, tripUuid: null,
+        openedEventSeq: null, reading: null, active: false, undecided: false, endNs: proof.endNs,
+        through: proof.through, read: proof.read,
+        runClock: {clockId: s.clockId, running: c.simulation === 'running', markNs: c.monotonicNs, runningNs: '0'}}
+      : null;
+  }
   const menuAcceptance = c.prestartAcceptance === true && o.reloadOf === undefined;
   const causes: CompletenessInterval[] = [];
   const continuation: ContinuationCandidate | null = c.slot.continuation;
@@ -434,14 +445,8 @@ function firstAttachment(c: Carrier, message: EventMessage) {
       proof.started = false;
       break;
     case 'job.configured':
-      if (proof.started && proof.idle && !redelivered && c.slot.trip === null && c.monotonicNs !== null &&
-          s.reconnect === null && s.attachedFromEventSeq !== null && message.capture.clockId === s.clockId &&
-          (c.simulation === 'running' || c.simulation === 'paused')) {
-        s.reconnect = {utcMs: c.label, monotonicNs: c.monotonicNs, clockId: s.clockId, tripUuid: null,
-          openedEventSeq: null, reading: null, active: false, undecided: false, endNs: proof.endNs,
-          through: (BigInt(s.attachedFromEventSeq) - 1n).toString(), read: proof.read,
-          runClock: {clockId: s.clockId, running: c.simulation === 'running', markNs: c.monotonicNs, runningNs: '0'}};
-      }
+      c.provenFirstStart = !proof.interrupted && proof.started && proof.idle && !redelivered &&
+        message.capture.clockId === s.clockId && (c.simulation === 'running' || c.simulation === 'paused');
       proof.idle = false;
       break;
   }
@@ -515,7 +520,7 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
   }
   const coverage = c.slot.trip?.loadCoverage;
   if (coverage && coverage.start === null) coverage.start = c.gameTime;
-  if (session.firstReplay && session.attachedFromEventSeq && seq + 1n >= BigInt(session.attachedFromEventSeq)) delete session.firstReplay;
+  if (session.firstReplay && seq >= BigInt(session.firstReplay.through)) delete session.firstReplay;
   session.processedThrough = message.data.eventSeq; session.lastUtcMs = label; session.clockId = message.capture.clockId;
   session.simulation = occurred.simulation;
   // Queued effects precede the event's own, so a trip that this event opens waits for the next input.
@@ -581,7 +586,7 @@ function stepGap(state: TripState, message: GapMessage, coveredThrough: Uint64, 
     detail: {cause: 'gap', causes: {...d.causes}, firstEventSeq: d.firstEventSeq, lastEventSeq: d.lastEventSeq, redelivered: d.redelivered}}});
   // Events inside the gap are unknown: a hidden start, restart or regression leaves the load state unknown.
   session.load = 'unknown';
-  if (session.firstReplay && session.attachedFromEventSeq && last + 1n >= BigInt(session.attachedFromEventSeq)) delete session.firstReplay;
+  if (session.firstReplay && last >= BigInt(session.firstReplay.through)) delete session.firstReplay;
   session.processedThrough = d.lastEventSeq; session.lastUtcMs = c.label; session.clockId = message.capture.clockId;
   flushTotals(c);
   // A gap that covers an eventSeq at or after the checkpoint hides live events, which may have ended the checkpoint's job.
@@ -750,8 +755,11 @@ function stepCheckpoint(state: TripState, message: CheckpointMessage, receivedUt
   }
   if (message.version.minor >= 7 && session.attachedFromEventSeq === null && session.processedThrough === '0' &&
       slot.trip === null && BigInt(next) > 1n && message.capture.clockId === session.clockId) {
-    session.firstReplay = {started: false, idle: true, endNs: message.capture.monotonicNs, read: null};
-  } else delete session.firstReplay;
+    session.firstReplay = {through: (BigInt(next) - 1n).toString(), started: false, idle: true, endNs: message.capture.monotonicNs, read: null};
+  } else if (session.firstReplay) {
+    // A reconnect cannot turn unfinished first-attachment coverage into a proven start.
+    session.firstReplay.interrupted = true;
+  }
   session.attachedFromEventSeq = next;
   session.pendingAttach = null;
   session.checkpointJob = null;

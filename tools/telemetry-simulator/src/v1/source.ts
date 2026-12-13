@@ -209,7 +209,7 @@ export function hshifterLayout(attributes: readonly SdkAttribute[], list: Attrib
 function gearCount(a: Available<number>): Available<number> { return a.available && a.value > V1_GEARBOX.maxGears ? invalid : a; }
 
 /** The SDK-thread side of the event channel: eventSeq assignment, the capture gate and open loss runs (OD-4, OD-5 S4). */
-export type Gate = 'none' | 'live' | 'durable';
+export type Gate = 'none' | 'live' | 'legacy-live' | 'durable';
 export interface LossRun {first: bigint; last: bigint; counts: {offline: bigint; noDurableConsumer: bigint; queueCount: bigint}; firstNs?: bigint; lastNs?: bigint}
 export interface ChannelSlot {temporary?: 'offline' | 'noDurableConsumer'; lossBefore?: LossRun; event?: Observed & {eventSeq: bigint}}
 export class EventChannel {
@@ -225,11 +225,12 @@ export class EventChannel {
   observe(o: Observed): void {
     if (this.exhausted) return;
     const eventSeq = this.nextSeq++;
-    const temporary = this.gate === 'none' ? 'offline' : this.gate === 'live' ? 'noDurableConsumer' : undefined;
-    if ((!temporary || this.retainOffline) && !this.full) {
+    const temporary = this.gate === 'none' ? 'offline' : this.gate !== 'durable' ? 'noDurableConsumer' : undefined;
+    const retain = this.retainOffline && this.gate !== 'legacy-live';
+    if ((!temporary || retain) && !this.full) {
       this.slots.push({lossBefore: this.close(), event: {...o, eventSeq}, ...(temporary ? {temporary} : {})}); return;
     }
-    const cause = this.retainOffline || !temporary ? 'queueCount' : temporary;
+    const cause = retain || !temporary ? 'queueCount' : temporary;
     const m = o.occurred.monotonicNs, ns = m.available ? BigInt(m.value) : undefined;
     this.run ??= {first: eventSeq, last: eventSeq, counts: {offline: 0n, noDurableConsumer: 0n, queueCount: 0n}};
     this.run.last = eventSeq; this.run.counts[cause]++;

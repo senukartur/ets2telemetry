@@ -22,6 +22,15 @@ const drain = (s: EventStore) => { const items = []; for (let o = s.nextOutbound
 const snapshotOf = (s: EventStore) => JSON.stringify({status: s.status(), end: s.endCursor(), entries: Array.from({length: s.entryCount}, (_, i) => s.entry(i))}, (_, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
 
 describe('simulator v1 event store (I1-I8 mirror)', () => {
+  it('reserves room for the durable prefix and trailing gap around a temporary tail', () => {
+    const s = connected();
+    expect(s.admit(ev(1, 1), 800, 1n)).toBe('retained');
+    s.disconnect(2n);
+    for (let i = 2; i <= 175; i++) expect(s.admit(ev(i, 10), 6000, 10n, 'offline')).toBe('retained');
+    expect(s.admit(ev(176, 10), 2752, 10n, 'offline')).toBe('lostQueueBytes');
+    s.expire(300_000_000_002n);
+    expect(s.status()).toMatchObject({retainedEntries: 176, retainedBytes: 174 * 6000 + 2 * 1024});
+  });
   it('I2: retains 255 events, keeps the last entry for a gap record and counts queueCount (REG-011)', () => {
     const s = connected();
     for (let i = 1; i <= 255; i++) expect(s.admit(ev(i), 100, 1n)).toBe('retained');
