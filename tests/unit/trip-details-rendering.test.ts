@@ -4,7 +4,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {describe, expect, it, vi} from 'vitest';
 import type {AppLanguage, CargoClassification, JournalQualificationDetailRow, JournalTripDetail} from '../../packages/contracts/src';
 import type {QualificationWire} from '../../packages/contracts/src/qualification';
-import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripQualificationBanner, TripRoute, TripSite, TripTechnical, TripTimelineList} from '../../apps/desktop/src/trip-details';
+import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripRoute, TripSite, TripTechnical, TripTimelineList} from '../../apps/desktop/src/trip-details';
 import {HardModeTrip} from '../../apps/desktop/src/hard-mode/card';
 import {journalCompletenessText, journalDetailText, type JournalTimelineItem} from '../../apps/desktop/src/journal-view';
 import {journalTripPageValues} from '../../apps/desktop/src/screens/journal-tiles';
@@ -170,6 +170,32 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     expect(html).toMatch(/data-state="pass" role="listitem">.*?Типы прицепов/);
   });
 
+  it.each([
+    ['en', 'Observed 23,713.9 kg · Required ≤ 25,000 kg', 'Observed 1,682.4 km · Required Unrestricted'],
+    ['ru', 'Наблюдаемое 23\u00a0713,9 кг · Требуется ≤ 25\u00a0000 кг', 'Наблюдаемое 1\u00a0682,4 км · Требуется Без ограничений']
+  ] as const)('rounds mass and distance without adding a dollar sign to qualification requirements in %s', (language, mass, distance) => {
+    const assessment = RESULT.assessment;
+    if (assessment?.availability !== 'retained' || !assessment.limits) throw new Error('Retained fixture unavailable');
+    const rules = assessment.rules.map(rule => rule.rule === 'cargo_mass' ? {...rule, observedKg: '23713.900390625'}
+      : rule.rule === 'distance' ? {...rule, observedM: '1682371.09375'} : rule);
+    const result = {...RESULT, assessment: {...assessment, limits: {...assessment.limits, massMinKg: null, massMaxKg: '25000', distanceMinM: null, distanceMaxM: null}, rules}};
+    const html = conditions(DELIVERED, language, {serverConfigured: true, qualification: decision(result).qualification});
+    expect(html).toContain(mass);
+    expect(html).toContain(distance);
+    expect(html).not.toContain('$');
+  });
+
+  it('rounds observed quantities across whole units and keeps the original threshold', () => {
+    const assessment = RESULT.assessment;
+    if (assessment?.availability !== 'retained' || !assessment.limits) throw new Error('Retained fixture unavailable');
+    const rules = assessment.rules.map(rule => rule.rule === 'cargo_mass' ? {...rule, observedKg: '999.96'}
+      : rule.rule === 'distance' ? {...rule, observedM: '12040'} : rule);
+    const result = {...RESULT, assessment: {...assessment, limits: {...assessment.limits, massMinKg: null, massMaxKg: '999.95'}, rules}};
+    const html = conditions(DELIVERED, 'en', {serverConfigured: true, qualification: decision(result).qualification});
+    expect(html).toContain('Observed 1,000 kg · Required ≤ 999.95 kg');
+    expect(html).toContain('Observed 12 km · Required');
+  });
+
   it.each([['en', 'Site', 'Saved by the site', '"Sent" means the site saved the trip. The company decides on the site.'], ['ru', 'Сайт', 'Сохранено сайтом', 'Решение компании принимается на сайте.']] as const)('keeps the site card free of company acceptance in %s', (language, title, saved, note) => {
     const html = render(React.createElement(TripSite, {row: sentRow, language}));
     expect(html).toContain('data-testid="trip.site"'); expect(html).toContain(`<h2>${title}</h2>`); expect(html).toContain(saved);
@@ -180,24 +206,6 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     const html = render(React.createElement(TripSite, {row: {...sentRow, state: 'held', reason: 'validation', lastDurableUploadUtcMs: null}, language: 'en'}));
     expect(html).not.toContain('trip.site.saved');
     expect(html).toContain('A trip needs validation.');
-  });
-
-  it('shows the site decision with its failed requirements, and keeps the rules one click away', () => {
-    const html = render(React.createElement(TripQualificationBanner, {row: decision(RESULT), language: 'en', timeZone: ZONE}));
-    const outcome = RESULT.assessment?.availability === 'retained' ? RESULT.assessment.outcome : null;
-    expect(html).toContain(`data-tone="${outcome === 'pass' ? 'ok' : outcome === 'fail' ? 'error' : 'neutral'}"`);
-    expect(html).toContain(`data-testid="trip.qualification.verdict">${outcome === 'pass' ? 'Pass' : outcome === 'fail' ? 'Does not meet requirements' : 'Unknown'}</strong>`);
-    expect(html).toMatch(/<details class="yu-trip-verdict-rules" data-testid="trip\.qualification\.rules"><summary>.*?Show rules<\/summary>.*?data-testid="trip-qualification"/);
-    const awaiting = render(React.createElement(TripQualificationBanner, {row: decision(null), language: 'ru'}));
-    expect(awaiting).toContain('data-tone="neutral"'); expect(awaiting).toContain('Ожидается оценка сервера');
-    expect(awaiting).not.toContain('trip.qualification.failed');
-  });
-  it('names a failed requirement on the banner', () => {
-    if (RESULT.assessment?.availability !== 'retained' || !RESULT.assessment.limits) throw new Error('Retained fixture unavailable');
-    const failed = {...RESULT, assessment: {...RESULT.assessment, outcome: 'fail' as const, rules: RESULT.assessment.rules.map((rule, index) => index === 0 ? {...rule, result: 'fail' as const} : rule)}};
-    const html = render(React.createElement(TripQualificationBanner, {row: decision(failed), language: 'en'}));
-    expect(html).toContain('data-tone="error"');
-    expect(html).toMatch(/data-testid="trip\.qualification\.failed">Not met: [^<]+</);
   });
 
   it('keeps money per category with the fuel used and adds nothing a trip does not store', () => {
@@ -231,6 +239,15 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     expect(html).toMatch(/^<details class="yu-trip-technical" data-testid="trip\.technical"><summary data-testid="trip\.technical\.toggle">.*?Technical details.*?<\/summary>/);
     expect(html).toContain('<p>fields</p>'); expect(html).not.toContain('tabs');
     expect(tabs).toHaveBeenCalledWith(false);
+  });
+
+  it('includes the full current and previous assessments inside the collapsed Technical details when available', () => {
+    const props = {language: 'en' as const, always: null, children: () => null};
+    const qualification = decision(RESULT);
+    const html = render(React.createElement(TripTechnical, {...props, qualification: {...qualification, qualification: {...qualification.qualification!, previous: RESULT}}}));
+    expect(html).toMatch(/^<details class="yu-trip-technical" data-testid="trip\.technical"><summary.*?My qualification<\/small><\/summary>/);
+    expect(html).toMatch(/data-testid="trip-qualification".*?data-testid="qualification-assessment".*?data-testid="qualification-previous"/);
+    expect(render(React.createElement(TripTechnical, props))).not.toContain('My qualification');
   });
 
   it('names the latest Hard Mode evaluation by the outcome and counts the passing rules', () => {

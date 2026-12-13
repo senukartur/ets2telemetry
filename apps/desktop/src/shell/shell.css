@@ -257,22 +257,10 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-trip-actions svg { width: 14px; height: 14px; }
 .yu-trip-note { margin: 0; font-size: 12px; color: var(--yu-text-muted); overflow-wrap: anywhere; }
 .yu-trip-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.yu-trip-verdict-banner { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--yu-border); border-radius: var(--yu-radius-card); background: var(--yu-bg-card); }
-.yu-trip-verdict-banner[data-tone="error"] { border-color: var(--yu-err-border); background: var(--yu-err-bg); }
-.yu-trip-verdict-banner[data-tone="ok"] { border-color: var(--yu-ok-border); background: var(--yu-ok-bg); }
-.yu-trip-verdict-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--yu-bg-raised); color: var(--yu-text-secondary); }
-.yu-trip-verdict-banner[data-tone="error"] .yu-trip-verdict-icon { color: var(--yu-err-fg); }
-.yu-trip-verdict-banner[data-tone="ok"] .yu-trip-verdict-icon { color: var(--yu-ok-fg); }
-.yu-trip-verdict-icon svg { width: 18px; height: 18px; }
-.yu-trip-verdict-body { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
-.yu-trip-verdict-body p { margin: 0; overflow-wrap: anywhere; }
-.yu-trip-verdict-body > strong { font-size: 14px; color: var(--yu-text-strong); }
-.yu-trip-verdict-banner[data-tone="error"] .yu-trip-verdict-body > strong { color: var(--yu-err-fg); }
-.yu-trip-verdict-rules > summary, .yu-trip-charges > summary { display: inline-flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; font-size: 12px; color: var(--yu-accent-text); }
-.yu-trip-verdict-rules > summary::-webkit-details-marker, .yu-trip-charges > summary::-webkit-details-marker, .yu-trip-technical > summary::-webkit-details-marker { display: none; }
-.yu-trip-verdict-rules > summary svg, .yu-trip-charges > summary svg, .yu-trip-technical > summary svg { width: 14px; height: 14px; transition: transform .15s; }
-.yu-trip-verdict-rules[open] > summary svg, .yu-trip-charges[open] > summary svg, .yu-trip-technical[open] > summary svg { transform: rotate(90deg); }
-.yu-trip-verdict-rules[open] > summary { margin-bottom: 8px; }
+.yu-trip-charges > summary { display: inline-flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; font-size: 12px; color: var(--yu-accent-text); }
+.yu-trip-charges > summary::-webkit-details-marker, .yu-trip-technical > summary::-webkit-details-marker { display: none; }
+.yu-trip-charges > summary svg, .yu-trip-technical > summary svg { width: 14px; height: 14px; transition: transform .15s; }
+.yu-trip-charges[open] > summary svg, .yu-trip-technical[open] > summary svg { transform: rotate(90deg); }
 .yu-trip-route-card { overflow: hidden; }
 .yu-trip-route { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 1.2fr) minmax(0, 1fr); align-items: center; gap: 12px; padding: 16px 18px; background: var(--yu-instrument-gradient); }
 .yu-trip-place { display: grid; gap: 2px; min-width: 0; }

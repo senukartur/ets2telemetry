@@ -28,8 +28,22 @@ export function qualificationDistanceProgress(credited: string, required: string
   return {credited: format(creditedKm), required: requiredKm === null ? null : format(requiredKm), remaining: remainingText};
 }
 export interface QualificationRuleRow {id:QualificationWire['Rule']['rule'];label:string;limit:string;observed:string|null;result:'pass'|'fail'|'unknown'|null;reasons:string[]}
-export function qualificationRuleRows(limits:QualificationWire['Limits'],rules:QualificationWire['Rule'][]|null,display:QualificationWire['TrailerDisplay'][],language:AppLanguage,currentHardMode?:'pass'|'fail'):QualificationRuleRow[]{
-  const c=qualificationCopy[language],number=(v:string)=>qualificationNumber(v,language),kg=language==='ru'?'кг':'kg',km=language==='ru'?'км':'km';
+function roundedTenths(value: string): string {
+  const [whole, fraction = ''] = value.split('.');
+  // The wire quantities are nonnegative decimals. Round without losing digits through Number conversion.
+  const hundredths = BigInt(whole + fraction.padEnd(2, '0').slice(0, 2));
+  const tenths = (hundredths + 5n) / 10n;
+  const digit = tenths % 10n;
+  return digit === 0n ? String(tenths / 10n) : `${tenths / 10n}.${digit}`;
+}
+
+export function qualificationRuleRows(limits: QualificationWire['Limits'], rules: QualificationWire['Rule'][] | null,
+  display: QualificationWire['TrailerDisplay'][], language: AppLanguage,
+  {currentHardMode, roundObservedToTenths = false}: {currentHardMode?: 'pass' | 'fail'; roundObservedToTenths?: boolean} = {}
+): QualificationRuleRow[] {
+  const c = qualificationCopy[language], kg = language === 'ru' ? 'кг' : 'kg', km = language === 'ru' ? 'км' : 'km';
+  const number = (value: string) => qualificationNumber(value, language);
+  const observedNumber = (value: string) => number(roundObservedToTenths ? roundedTenths(value) : value);
   const range=(min:string|null,max:string|null,unit:string,convert:(value:string)=>string=(value)=>value)=>min===null&&max===null?c.any:min===null?`≤ ${number(convert(max!))} ${unit}`:max===null?`≥ ${number(convert(min))} ${unit}`:`${number(convert(min))}–${number(convert(max))} ${unit}`;
   const trailer=(ids:string[])=>ids.map(id=>{const item=display.find(row=>row.id===id);return (language==='ru'?item?.nameRu:item?.nameEn)??item?.nameEn??item?.code??c.unavailable;}).join(', ')||c.unavailable;
   const adrLimit = limits.adr.mode === 'any' ? c.any : limits.adr.mode === 'forbidden' ? c.forbidden
@@ -38,8 +52,8 @@ export function qualificationRuleRows(limits:QualificationWire['Limits'],rules:Q
   return definitions.map(([id,label,limit])=>{
     if(id==='hard_mode'&&currentHardMode)return {id,label,limit,observed:c.currentSettings[currentHardMode],result:currentHardMode,reasons:[]};
     const rule=rules?.find(row=>row.rule===id);let observed:string|null=null;
-    if(rule?.rule==='cargo_mass')observed=rule.observedKg===null?c.unknown:number(rule.observedKg)+' '+kg;
-    if(rule?.rule==='distance')observed=rule.observedM===null?c.unknown:number(qualificationKilometres(rule.observedM))+' '+km;
+    if(rule?.rule==='cargo_mass')observed=rule.observedKg===null?c.unknown:observedNumber(rule.observedKg)+' '+kg;
+    if(rule?.rule==='distance')observed=rule.observedM===null?c.unknown:observedNumber(qualificationKilometres(rule.observedM))+' '+km;
     if(rule?.rule==='trailer_types')observed=trailer(rule.observedIds);
     if(rule?.rule==='adr')observed=rule.observed===null?c.unknown:rule.observed==='none'?c.no:cargoAdrClassName(rule.observed, language);
     if(rule?.rule==='hard_mode')observed=rule.observed==='qualified'?c.yes:rule.observed==='not-qualified'?c.no:c.unknown;

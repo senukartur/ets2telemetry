@@ -9,7 +9,7 @@ import {QualificationMedal} from './medal';
 import {useQualification} from './use-qualification';
 import {qualificationCurrentHardMode,qualificationGuideCue} from '../overlay-qualification';
 export function QualificationRules({limits,rules,display,language,currentHardMode}:{limits:QualificationWire['Limits'];rules:QualificationWire['Rule'][]|null;display:QualificationWire['TrailerDisplay'][];language:AppLanguage;currentHardMode?:'pass'|'fail'}){
-  const c=qualificationCopy[language];return <div className="qualification-rules">{qualificationRuleRows(limits,rules,display,language,currentHardMode).map(row=><div key={row.id} className="qualification-rule" data-testid={`qualification-rule-${row.id}`}>
+  const c=qualificationCopy[language];return <div className="qualification-rules">{qualificationRuleRows(limits,rules,display,language,{currentHardMode}).map(row=><div key={row.id} className="qualification-rule" data-testid={`qualification-rule-${row.id}`}>
     <strong>{row.label}</strong><div><span className="text-muted-foreground">{c.limits}: </span>{row.limit}{row.observed!==null?<p><span className="text-muted-foreground">{c.observed}: </span>{row.observed}</p>:null}</div>
     {row.result?<div className="qualification-check"><QualificationMedal cue={row.result==='unknown'?'neutral':row.result} label={row.result==='pass'?c.pass:row.result==='fail'?c.fail:c.unknown}/><span>{row.result==='pass'?c.pass:row.result==='fail'?c.fail:c.unknown}</span>{row.reasons.map(reason=><small key={reason}>{reason}</small>)}</div>:null}
   </div>)}</div>;

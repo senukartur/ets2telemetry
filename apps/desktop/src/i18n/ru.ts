@@ -907,8 +907,6 @@ export const RU_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   'tr.chargesMore': 'Ещё {n} нет в событиях этой записи.',
   'tr.chargesCut': 'Прочитаны только первые {n} событий.',
   'tr.chargesDiscarded': 'В списке есть и списания на прогрессе, отброшенном после загрузки сохранения; итоги выше их не учитывают.',
-  'tr.qualRules': 'Показать правила',
-  'tr.qualFailed': 'Не выполнено: {v}',
   'tr.qualification': 'Qualification',
   'tr.qualMet': 'Выполнено {n} из {total} условий',
   'ev.accepted': 'Заказ принят',
