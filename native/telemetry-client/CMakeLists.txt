@@ -24,7 +24,7 @@ set(CLIENT_TEST_CASES
   valid creation dead stale-live dead-live collision session malformed dacl payload-break bad-length invalid-credit quiet quiet-exit partial-prefix partial-payload
   capture capture-v0-hello capture-bad-arguments
   v1-valid v1-policy v1-major-mismatch v1-name-mismatch v1-collision v1-v0-hello v1-cap0-hello
-  v1-client-kind v1-client-oversize v1-bad-tag v1-partial-length v1-partial-payload v1-zero-length v1-ack-while-quiet v1-write-deadline v1-capture-conflict
+  v1-client-kind v1-client-oversize v1-bad-tag v1-partial-length v1-partial-payload v1-zero-length v1-ack-while-quiet v1-write-deadline v1-credit-timeout v1-capture-conflict
   v1-minor1-valid v1-minor-above-offer v1-minor-changed v1-minor2-valid v1-minor2-above-offer v1-minor3-valid v1-minor3-above-offer v1-minor4-valid v1-minor4-above-offer v1-minor5-valid v1-minor5-above-offer v1-minor6-valid v1-minor6-above-offer
   policy-prune policy-cap policy-duplicate policy-case-duplicate policy-junction
   policy-lock-busy policy-lock-pending policy-publish-busy image-busy
@@ -36,7 +36,7 @@ set(CLIENT_TEST_CASES
 # These cases wait out the broker's fixed 5 s frame or client-write deadline or the fixture's 5.5 s
 # quiet window (about 5-6 s each; every other case takes well under 1 s). Per-entry timeouts are hang
 # backstops above the fixture's own 15 s wait bound; ASan entries get twice the time.
-set(CLIENT_TEST_TIMED_CASES quiet quiet-exit partial-prefix partial-payload v1-write-deadline)
+set(CLIENT_TEST_TIMED_CASES quiet quiet-exit partial-prefix partial-payload v1-write-deadline v1-credit-timeout)
 function(add_client_test_cases prefix fixture broker scale)
   foreach(test_case IN LISTS CLIENT_TEST_CASES)
     if(test_case IN_LIST CLIENT_TEST_TIMED_CASES)

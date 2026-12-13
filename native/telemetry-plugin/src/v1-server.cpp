@@ -623,9 +623,10 @@ void Server::run(std::wstring directory) noexcept {
     encoder_.emplace(session_identity(current->identity, origin_)); welcome_ = welcome_info(*current, false);
     plugin_session_id_ = current->identity.plugin_session_id.c_str();
     const auto name = transport::endpoint_name(*source, user, protocol_major);
+    // The kernel quota absorbs short reader stalls independently of the negotiated frame limit.
     // One instance, remote clients rejected, an explicit protected current-user DACL; a pre-existing endpoint is never adopted.
     Handle pipe(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65540, 65540, 0, security.attributes()));
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, outbound_bytes_, 65540, 0, security.attributes()));
     if (!pipe) throw std::runtime_error("v1-endpoint-collision");
     // A foreign record is never overwritten: publication fails and the endpoint closes.
     transport::Discovery discovery(directory, security, user, *source, name, protocol_major);
