@@ -6,7 +6,7 @@ import type {QualificationResult} from '../../../packages/contracts/src/qualific
 // Relative imports, so that renderer tests load the page without the '@' alias (like journal-table.tsx).
 import {Badge} from './components/ui/badge';
 import {JournalSyncBadge} from './dashboard-upload/journal-sync';
-import {qualificationResultLabel} from './qualification/journal-result';
+import {JournalQualificationResult, qualificationResultLabel} from './qualification/journal-result';
 import {qualificationCopy, qualificationRuleRows} from './qualification/view';
 import {journalSyncView} from './dashboard-upload/view';
 import {HardModeBadge} from './hard-mode/card';
@@ -113,7 +113,7 @@ function TripQualificationCondition({qualification, language}: {qualification: J
   const copy = qualificationCopy[language], subject = t('tr.qualification', undefined, language);
   const label = result || qualification?.awaiting ? qualificationResultLabel(result, language) : copy.unavailable;
   const rules = assessment?.availability === 'retained' && assessment.limits && assessment.rules.length
-    ? qualificationRuleRows(assessment.limits, assessment.rules, assessment.trailerDisplay, language, {roundToTenths: true}) : [];
+    ? qualificationRuleRows(assessment.limits, assessment.rules, assessment.trailerDisplay, language, {roundObservedToTenths: true}) : [];
   const summary = rules.length > 0
     ? t('tr.qualMet', {n: rules.filter(rule => rule.result === 'pass').length, total: rules.length}, language) : label;
   return <div className="yu-trip-row">
@@ -184,11 +184,16 @@ export function TripHistory({items, site, language, timeZone}: {items: readonly 
 }
 
 /** Technical details, closed by default. `children` renders only while open, so the charts and tables read nothing before. */
-export function TripTechnical({language, always, children}: {language: AppLanguage; always: React.ReactNode; children: (open: boolean) => React.ReactNode}) {
+export function TripTechnical({language, always, qualification, children}: {
+  language: AppLanguage; always: React.ReactNode; qualification?: JournalQualificationDetailRow | null; children: (open: boolean) => React.ReactNode;
+}) {
   const [open, setOpen] = React.useState(false);
+  const assessment = qualification?.qualification ? <JournalQualificationResult row={qualification} language={language} /> : null;
   return <details className="yu-trip-technical" data-testid="trip.technical" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary data-testid="trip.technical.toggle"><span><ChevronRight aria-hidden="true" />{t('tr.technical', undefined, language)}</span><small>{t('tr.technicalNote', undefined, language)}</small></summary>
-    <div className="yu-trip-technical-body">{children(open)}{always}</div>
+    <summary data-testid="trip.technical.toggle"><span><ChevronRight aria-hidden="true" />{t('tr.technical', undefined, language)}</span>
+      <small>{t('tr.technicalNote', undefined, language)}{assessment ? ` · ${qualificationCopy[language].title}` : null}</small>
+    </summary>
+    <div className="yu-trip-technical-body">{children(open)}{always}{assessment}</div>
   </details>;
 }
 

@@ -24,7 +24,6 @@ import {ACTIVE_CHANNEL} from './channel';
 import {ShellSlot} from './shell/shell-slots';
 import {TripTable, type JournalOpenTrip} from './journal-table';
 import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripRoute, TripSite, TripTechnical, TripTimelineList} from './trip-details';
-import {JournalQualificationResult} from './qualification/journal-result';
 const JournalLanguage = React.createContext<AppLanguage>('en');
 const baseCopy = {JOURNAL_COMPLETENESS_TEXT, JOURNAL_EXPORT_STRINGS, JOURNAL_GAME_MODE_TEXT, JOURNAL_GAME_TEXT, JOURNAL_LABEL_TEXT, JOURNAL_OUTCOME_TEXT, JOURNAL_STRINGS};
 const journalCopy = {en: baseCopy, ru: copyTable(baseCopy, 'ru')};
@@ -399,10 +398,9 @@ function TripDetail({trip, uploadStatus, options, onDatabase, onBack, onDeleted}
         <TripMoney page={page} language={language} charges={open => open ? <TripCharges trip={trip} detail={detail} options={options} onDatabase={onDatabase} expected={page.money.charges} /> : null} />
         <TripHistory items={page.history} site={decision} language={language} {...(options.timeZone ? {timeZone: options.timeZone} : {})} />
       </div>
-      <TripTechnical language={language} always={<>
+      <TripTechnical language={language} qualification={decision} always={<>
         <div data-testid="trip.hardMode"><HardModeTrip qualified={detail.trip.isHardMode} details={detail.trip.hardModeDetails} delivered={detail.trip.outcome === 'delivered'} language={language} /></div>
         {site ? <TripSite row={site} language={language} options={options} /> : null}
-        {decision ? <JournalQualificationResult row={decision} language={language} /> : null}
         <TripFields sections={text.sections} language={language} />
       </>}>{open => open ? <TripTechnicalTabs trip={trip} detail={detail} options={options} onDatabase={onDatabase} /> : null}</TripTechnical>
     </> : null}

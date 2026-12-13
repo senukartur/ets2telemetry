@@ -185,6 +185,17 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     expect(html).not.toContain('$');
   });
 
+  it('rounds observed quantities across whole units and keeps the original threshold', () => {
+    const assessment = RESULT.assessment;
+    if (assessment?.availability !== 'retained' || !assessment.limits) throw new Error('Retained fixture unavailable');
+    const rules = assessment.rules.map(rule => rule.rule === 'cargo_mass' ? {...rule, observedKg: '999.96'}
+      : rule.rule === 'distance' ? {...rule, observedM: '12040'} : rule);
+    const result = {...RESULT, assessment: {...assessment, limits: {...assessment.limits, massMinKg: null, massMaxKg: '999.95'}, rules}};
+    const html = conditions(DELIVERED, 'en', {serverConfigured: true, qualification: decision(result).qualification});
+    expect(html).toContain('Observed 1,000 kg · Required ≤ 999.95 kg');
+    expect(html).toContain('Observed 12 km · Required');
+  });
+
   it.each([['en', 'Site', 'Saved by the site', '"Sent" means the site saved the trip. The company decides on the site.'], ['ru', 'Сайт', 'Сохранено сайтом', 'Решение компании принимается на сайте.']] as const)('keeps the site card free of company acceptance in %s', (language, title, saved, note) => {
     const html = render(React.createElement(TripSite, {row: sentRow, language}));
     expect(html).toContain('data-testid="trip.site"'); expect(html).toContain(`<h2>${title}</h2>`); expect(html).toContain(saved);
@@ -228,6 +239,15 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     expect(html).toMatch(/^<details class="yu-trip-technical" data-testid="trip\.technical"><summary data-testid="trip\.technical\.toggle">.*?Technical details.*?<\/summary>/);
     expect(html).toContain('<p>fields</p>'); expect(html).not.toContain('tabs');
     expect(tabs).toHaveBeenCalledWith(false);
+  });
+
+  it('includes the full current and previous assessments inside the collapsed Technical details when available', () => {
+    const props = {language: 'en' as const, always: null, children: () => null};
+    const qualification = decision(RESULT);
+    const html = render(React.createElement(TripTechnical, {...props, qualification: {...qualification, qualification: {...qualification.qualification!, previous: RESULT}}}));
+    expect(html).toMatch(/^<details class="yu-trip-technical" data-testid="trip\.technical"><summary.*?My qualification<\/small><\/summary>/);
+    expect(html).toMatch(/data-testid="trip-qualification".*?data-testid="qualification-assessment".*?data-testid="qualification-previous"/);
+    expect(render(React.createElement(TripTechnical, props))).not.toContain('My qualification');
   });
 
   it('names the latest Hard Mode evaluation by the outcome and counts the passing rules', () => {
