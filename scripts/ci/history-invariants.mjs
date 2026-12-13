@@ -118,19 +118,25 @@ function i3(rows, add) {
     if (intervals.length) fail('a complete trip has no completeness interval other than annotations', intervals);
     const from = big(t.openedEventSeq), to = big(t.outcomeEventSeq);
     if (to < from) { fail('a complete trip closes after it opens'); continue; }
-    // The walk is linear in the window and stops after four offending eventSeqs, enough to name the violation.
-    const missing = [], redelivered = [];
-    // One maximum per trip: a redelivery that an earlier loss left without an interval hides behind a later short loss;
-    // every reconnection still leaves an annotation or a partial interval, so this checks complete trips well enough.
-    const recovered = rows.intervals.filter(i => i.tripUuid === t.tripUuid && i.annotation && typeof i.recoveredThroughEventSeq === 'string')
-      .reduce((max, i) => big(i.recoveredThroughEventSeq) > max ? big(i.recoveredThroughEventSeq) : max, 0n);
-    for (let seq = from; seq <= to && missing.length + redelivered.length < 4; seq++) {
+    // The walk is linear in the window and stops after four missing eventSeqs, enough to name the violation.
+    const missing = [], runs = [];
+    for (let seq = from; seq <= to && missing.length < 4; seq++) {
       const event = events.get(eventKey(t.pluginSessionId, seq));
       if (!event) missing.push({pluginSessionId: t.pluginSessionId, eventSeq: seq.toString()});
-      else if (event.firstRedelivered && seq > recovered) redelivered.push(event);
+      else if (!event.firstRedelivered) continue;
+      else if (runs.length && runs[runs.length - 1].end === seq - 1n) { runs[runs.length - 1].end = seq; runs[runs.length - 1].events.push(event); }
+      else runs.push({end: seq, events: [event]});
     }
+    // One reconnection redelivers one contiguous run of the events its old connection did not store, and a short loss
+    // recovers them through its `recoveredThroughEventSeq`, which may also cover live events after the run. So each run
+    // needs a short-loss annotation of its own at or after its end. The latest run takes the smallest such annotation
+    // first, so an unrecovered run is reported as the earliest one.
+    const recovered = rows.intervals.filter(i => i.tripUuid === t.tripUuid && i.annotation && typeof i.recoveredThroughEventSeq === 'string')
+      .map(i => big(i.recoveredThroughEventSeq)).sort((x, y) => x < y ? -1 : x > y ? 1 : 0);
+    const unrecovered = [...runs].reverse().filter(run => { const at = recovered.findIndex(through => through >= run.end); if (at === -1) return true; recovered.splice(at, 1); return false; });
+    const redelivered = unrecovered.reverse().flatMap(run => run.events).slice(0, 4);
     if (missing.length) fail('every eventSeq between the opening and the outcome of a complete trip is a stored event (no event loss)', missing);
-    if (redelivered.length) fail('no event in the window of a complete trip was first stored from a redelivery (reconnection, restart or replay) unless a short loss of the trip recovered it', redelivered);
+    if (redelivered.length) fail('no event in the window of a complete trip was first stored from a redelivery (reconnection, restart or replay) unless a short loss of the trip recovered its run', redelivered);
   }
 }
 
