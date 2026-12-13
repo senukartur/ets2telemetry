@@ -1008,7 +1008,21 @@ void capture_clamp(Fixture& f) {
 // A durable client that never reads: callbacks stay non-blocking, the write deadline closes the connection after about
 // 1 s, and the store, the ring and private memory stay bounded.
 void stalled_reader() {
-  Fixture f; f.start(); auto client = f.client(true); client->handshake();
+  {
+    Fixture f; f.start(); auto client = f.client(true); client->handshake();
+    DWORD quota = 0;
+    require(GetNamedPipeInfo(client->pipe.get(), nullptr, &quota, nullptr, nullptr) && quota >= 1024 * 1024, "1 MiB server output quota");
+    scs_named_value_t job[]{named("cargo", text(long_name_n.c_str())), named("source.city", text(long_name_s.c_str())), scs_named_value_t{}};
+    for (unsigned i = 0; i < 80; ++i) f.host.config("job", job);
+    f.host.frame();
+    require(until([&] { DWORD bytes = 0; return PeekNamedPipe(client->pipe.get(), nullptr, 0, nullptr, &bytes, nullptr) && bytes > 65540; }),
+      "an unread burst exceeds the old quota without blocking");
+    require(client->read_until([&] { return client->covered() == 80; }) && client->count("event") == 80, "resume in order without gaps");
+    client->ack(80);
+    require(client->status_until(f.host, [](const v1::StateView& state) { return state.status.delivery.acked_through_event_seq == 80; }),
+      "fresh snapshots after draining the backlog");
+  }
+  Fixture f; f.server->small_pipe_for_test(); f.start(); auto client = f.client(true); client->handshake();
   // The worker marks the connection connected only after it has issued the checkpoint, which the client may already
   // have read; the loop below relies on that state, so it is awaited first.
   require(until([&] { return f.server->status() == v1::ServerStatus::connected; }), "connection established");
@@ -1401,7 +1415,7 @@ void invariant_end_failed() {
 void invariant_stop_budget() {
   Fixture f; Hold hold;
   require(f.server->skip_store_for_test(5), "store at 5, channel at 1");
-  f.start(); auto client = f.client(true); client->handshake();
+  f.server->small_pipe_for_test(); f.start(); auto client = f.client(true); client->handshake();
   // Snapshots alone fill the kernel buffer of a client that no longer reads; no event is observed yet.
   const auto deadline = GetTickCount64() + 10000 * timing_scale; unsigned frames = 0;
   while (!f.server->write_pending() && GetTickCount64() < deadline) { f.host.frame(static_cast<float>(frames++ % 50)); Sleep(1); }
@@ -1417,7 +1431,7 @@ void invariant_stop_budget() {
 
 // v0 frames continue at their cadence while a v1 client is active and then stalled; the contracts reject each other.
 void v0_isolation() {
-  Fixture f; transport::Server v0{*f.adapter}; f.start();
+  Fixture f; transport::Server v0{*f.adapter}; f.server->small_pipe_for_test(); f.start();
   require(v0.start(f.v0_directory) && until([&] { return v0.status() == transport::Status::listening; }, 10000), "v0 listening");
   auto live = open_pipe(v0.endpoint()); send(live.get(), framed(v0_hello)); v0::FrameDecoder decoder; v0::Consumer consumer(true);
   std::vector<v0::Message> messages; std::vector<std::uint8_t> bytes;
@@ -1450,7 +1464,7 @@ void v0_isolation() {
 
 // CAP0 captures every callback without loss while a v1 client is stalled; the contracts reject each other.
 void cap0_isolation() {
-  Fixture f; cap0::CaptureServer capture{*f.adapter, "synthetic"}; f.start();
+  Fixture f; cap0::CaptureServer capture{*f.adapter, "synthetic"}; f.server->small_pipe_for_test(); f.start();
   require(capture.start(f.v0_directory) && until([&] { return capture.status() == cap0::CaptureStatus::listening; }), "CAP0 listening");
   const std::string session = "0cab0000-0000-4000-8000-0000000000a1";
   auto evidence = open_pipe(capture.endpoint()); send(evidence.get(), cap0::frame(cap0::hello_payload(session)));
@@ -1518,7 +1532,7 @@ void shutdown() {
     require(f.server->shutdown_ms() < 1000 && !f.server->shutdown_deadline_exceeded(), "pending hello read cancelled and joined");
   }
   {
-    Fixture f; f.start(); auto client = f.client(true); client->handshake();
+    Fixture f; f.server->small_pipe_for_test(); f.start(); auto client = f.client(true); client->handshake();
     scs_named_value_t big[]{named("cargo", text(long_name_n.c_str())), named("source.city", text(long_name_s.c_str())), scs_named_value_t{}};
     const auto end = GetTickCount64() + 5000 * timing_scale;
     // The client's pipe holds its whole 65,540-byte quota unread, so no further write, `end` included, can complete: the
@@ -1662,14 +1676,19 @@ void dll_lifecycle(const char* path) {
         live = open_pipe(v0_name.data()); send(live.get(), framed(v0_hello));
       }
       if (scenario >= 2) {
-        scs_named_value_t big[]{named("cargo", text(long_name_n.c_str())), named("source.city", text(long_name_s.c_str())), scs_named_value_t{}};
+        const std::string escaped(256, '"');
+        scs_named_value_t big[]{named("cargo", text(escaped.c_str())), named("source.city", text(escaped.c_str())),
+          named("destination.city", text(escaped.c_str())), named("source.company", text(escaped.c_str())),
+          named("destination.company", text(escaped.c_str())), scs_named_value_t{}};
         const auto end = GetTickCount64() + 10000 * timing_scale;
         const auto stall_started = GetTickCount64(); unsigned iterations = 0; ULONGLONG v0_since = 0, v1_since = 0;
-        // Backpressure is observed from the client side: 48 KiB wait unread in a client's pipe while callbacks keep
+        // Backpressure is observed from the client side: all but 16 KiB of each quota wait unread while callbacks keep
         // producing, so the server's next write on that connection stays pending. The workers' own pending flags are only
         // reported: under load a worker may first poll a write after its 1 s deadline and never report it as pending.
-        static constexpr DWORD backpressure_bytes = 48 * 1024;
-        auto full = [](HANDLE pipe) { DWORD n = 0; return PeekNamedPipe(pipe, nullptr, 0, nullptr, &n, nullptr) && n >= backpressure_bytes; };
+        auto full = [&](HANDLE pipe) {
+          const DWORD quota = pipe == client->pipe.get() ? 1024 * 1024 : 65540;
+          DWORD n = 0; return PeekNamedPipe(pipe, nullptr, 0, nullptr, &n, nullptr) && n >= quota - 16384;
+        };
         // Each endpoint retires a write that stays pending for 1 s, and v0 fills its pipe far more slowly than v1. A pipe
         // that has stayed full for 500 ms gets 16 KiB read, so its pending write finishes and the next one stalls again:
         // both connections stay backpressured until both pipes are full at once. The raw bytes are discarded.

@@ -236,6 +236,8 @@ The worker hands prepared lines to a lock-free 16-row SDK-thread queue; `frame_e
 6. `Adapter::shutdown()`;
 7. `attach_events(nullptr)`.
 
+The v1 pipe requests 1 MiB outbound and 65,540 bytes inbound. The maximum server payload stays 65,536 bytes. The broker reads one frame per service credit. If the next credit does not arrive within 5 seconds it closes with diagnostic stage `credit-timeout`. A plugin `WRITE_TIMEOUT` instead means one write remained pending for 1 second.
+
 At shutdown the worker lets an in-flight write finish, drains the ring until the 150 ms item cut-off (a record left in the ring is plugin-exit loss at or above the reported `nextEventSeq`, OD-5 S11), writes retained items the client has not received during the first 150 ms of the stop request and `end` with `plugin-shutdown` by 250 ms. A write that cannot finish by then is cancelled and no `end` follows a possibly cut frame: once a stop is requested every write wait is bounded by the 250 ms budget, and `finish()` runs once per connection, so a retirement that follows it never writes again. Every `CancelIoEx` is followed by `GetOverlappedResult` with `bWait` before the OVERLAPPED or its buffer is released. `shutdown_ms` and the 1,000 ms `shutdown_deadline_exceeded` flag are recorded after the mandatory join; the join is never skipped. There is no `DllMain` and no detached thread.
 
 ### Test seams

@@ -165,7 +165,7 @@ const char* const oneShotCases[] = {"discover-none", "discover-ets2", "discover-
 const char* const hostCases[] = {"valid", "creation", "dead", "stale-live", "dead-live", "collision", "session", "malformed", "dacl", "payload-break", "bad-length", "invalid-credit", "quiet", "quiet-exit", "partial-prefix", "partial-payload"};
 const char* const captureCases[] = {"capture", "capture-v0-hello", "capture-bad-arguments"};
 const char* const v1Cases[] = {"v1-valid", "v1-policy", "v1-major-mismatch", "v1-name-mismatch", "v1-collision", "v1-v0-hello", "v1-cap0-hello",
-  "v1-client-kind", "v1-client-oversize", "v1-bad-tag", "v1-partial-length", "v1-partial-payload", "v1-zero-length", "v1-ack-while-quiet", "v1-write-deadline", "v1-capture-conflict",
+  "v1-client-kind", "v1-client-oversize", "v1-bad-tag", "v1-partial-length", "v1-partial-payload", "v1-zero-length", "v1-ack-while-quiet", "v1-write-deadline", "v1-credit-timeout", "v1-capture-conflict",
   "v1-minor1-valid", "v1-minor-above-offer", "v1-minor-changed", "v1-minor2-valid", "v1-minor2-above-offer", "v1-minor3-valid", "v1-minor3-above-offer", "v1-minor4-valid", "v1-minor4-above-offer", "v1-minor5-valid", "v1-minor5-above-offer", "v1-minor6-valid", "v1-minor6-above-offer"};
 const char* const policyCases[] = {"policy-prune", "policy-cap", "policy-duplicate", "policy-case-duplicate", "policy-junction"};
 const char* const contentionCases[] = {"policy-lock-busy", "policy-lock-pending", "policy-publish-busy", "image-busy"};
@@ -348,7 +348,7 @@ int v1_host(const fs::path& directory, const fs::path& fixtures, const std::stri
   const auto served = mode == "v1-minor6-valid" ? fixtures / "minor6" : mode == "v1-minor5-valid" || mode == "v1-minor6-above-offer" ? fixtures / "minor5" : mode == "v1-minor4-valid" || mode == "v1-minor5-above-offer" ? fixtures / "minor4" : minor3 ? fixtures / "minor3" : minor2 ? fixtures / "minor2" : minor1 ? fixtures / "minor1" : fixtures;
   const auto hello = pipe_frame(pipe.value, client.value); require(hello == framed(file_bytes(served / "hello.json")));
   for (const auto* filename : {"welcome.json", "checkpoint.json"}) {auto frame = framed(file_bytes(served / filename)); pipe_io(pipe.value, client.value, frame.data(), static_cast<DWORD>(frame.size()), true);}
-  if (mode == "v1-write-deadline") {WaitForSingleObject(client.value, hostHoldMs); return silent(pipe.value, client.value) ? 0 : 1;}
+  if (mode == "v1-write-deadline" || mode == "v1-credit-timeout") {WaitForSingleObject(client.value, hostHoldMs); return silent(pipe.value, client.value) ? 0 : 1;}
   if (mode == "v1-valid" || mode == "v1-ack-while-quiet" || mode == "v1-minor1-valid" || mode == "v1-minor2-valid" || mode == "v1-minor3-valid" || mode == "v1-minor4-valid" || mode == "v1-minor5-valid" || mode == "v1-minor6-valid") {
     // The host stays quiet until the ACK arrives; the reply proves that the relay still runs after the client frames.
     require(pipe_frame(pipe.value, client.value) == framed(file_bytes(served / "ack-1.json")));
@@ -982,6 +982,11 @@ int wmain(int argc, wchar_t** argv) {
         else {send(credit); Sleep(300); send(clientFrame(file_bytes(served / "ack-1.json")));}
         require(read_frame(client.output.value) == file_bytes(served / "clock-reply.json"));
         client.eof(); require(client.wait() == 3); require(server.wait() == 0); continue;
+      }
+      if (scenario == "v1-credit-timeout") {
+        // Keep both peers alive after the checkpoint, withholding only the next relay credit.
+        require(client.wait() == 3 && diagnosed(client, "credit-timeout", "0"));
+        require(server.wait() == 0); continue;
       }
       if (scenario == "v1-write-deadline") {
         // The host never reads the ACK: the broker's own 5 s client-write deadline must end the relay. The credit comes

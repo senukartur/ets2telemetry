@@ -368,11 +368,12 @@ struct Credits {
     while (WaitForSingleObject(done.value, 0) == WAIT_TIMEOUT) {CancelSynchronousIo(reader.native_handle()); WaitForSingleObject(done.value, 25);}
     reader.join();
   }
-  void take(HANDLE process) {
+  void take(HANDLE process, Stage& stage) {
     HANDLE waits[] = {ready.value, process, cancelled.value};
     const auto waited = WaitForMultipleObjects(3, waits, FALSE, 5000);
     if (rejected) fail();
-    if (waited == WAIT_TIMEOUT || waited == WAIT_OBJECT_0 + 1 || waited == WAIT_OBJECT_0 + 2 || WaitForSingleObject(cancelled.value, 0) == WAIT_OBJECT_0) throw Disconnected();
+    if (waited == WAIT_TIMEOUT) { stage = "credit-timeout"; throw Disconnected(); }
+    if (waited == WAIT_OBJECT_0 + 1 || waited == WAIT_OBJECT_0 + 2 || WaitForSingleObject(cancelled.value, 0) == WAIT_OBJECT_0) throw Disconnected();
     if (waited != WAIT_OBJECT_0) fail();
   }
 };
@@ -598,7 +599,7 @@ int wmain(int argc, wchar_t** argv) {
     pipe_io(pipe.value, process.value, hello.data(), static_cast<DWORD>(hello.size()), true, credits.cancelled.value);
     SetEvent(credits.helloSent.value);
     for (;;) {
-      stage = "relay"; credits.take(process.value); stage = "retained-authority"; verify(); stage = "relay";
+      stage = "relay"; credits.take(process.value, stage); stage = "retained-authority"; verify(); stage = "relay";
       pipe_io(pipe.value, process.value, prefix, 4, false, credits.cancelled.value, true); stage = "wire-frame"; const auto length = frame_length(prefix); if (!length || length > frameBound) fail(); stage = "relay";
       stage = "wire-payload"; std::vector<unsigned char> frame(length + 4); std::copy(prefix, prefix + 4, frame.begin()); pipe_io(pipe.value, process.value, frame.data() + 4, length, false, credits.cancelled.value); stage = "retained-authority"; verify(); stage = "relay";
       stdio_io(GetStdHandle(STD_OUTPUT_HANDLE), frame.data(), static_cast<DWORD>(frame.size()), true);
