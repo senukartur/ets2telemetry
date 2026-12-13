@@ -215,8 +215,8 @@ function validValue(command: StorageCommand, value: unknown): boolean {
     return isRecord(value) && ['committed', 'duplicate', 'conflict', 'covered'].includes(value.status as string) && isUint64(value.committedThroughEventSeq)
       && (value.previouslyCoveredThrough === undefined || isUint64(value.previouslyCoveredThrough)) && (name === 'commitGap' || value.status !== 'covered');
   case 'committedThrough': return isUint64(value);
-  case 'resumePoint': return value === null || isRecord(value) && Object.keys(value).sort().join(',') === 'loadCheck,monotonicNs,runClock,sourceClockId,utcMs'
-    && typeof value.loadCheck === 'boolean' && typeof value.utcMs === 'number' && Number.isSafeInteger(value.utcMs) && isText(value.sourceClockId) && isUint64(value.monotonicNs)
+  case 'resumePoint': return value === null || isRecord(value) && Object.keys(value).sort().join(',') === 'loadCheck,monotonicNs,pendingLoss,runClock,sourceClockId,utcMs'
+    && typeof value.loadCheck === 'boolean' && typeof value.pendingLoss === 'boolean' && typeof value.utcMs === 'number' && Number.isSafeInteger(value.utcMs) && isText(value.sourceClockId) && isUint64(value.monotonicNs)
     && (value.runClock === null || isRecord(value.runClock) && Object.keys(value.runClock).sort().join(',') === 'clockId,markNs,running,runningNs'
       && value.runClock.clockId === value.sourceClockId && typeof value.runClock.running === 'boolean' && isUint64(value.runClock.markNs) && isUint64(value.runClock.runningNs));
   // ET-016 PR-7: the recorder adopts a late-attach trip only on one of these two statuses (T3).

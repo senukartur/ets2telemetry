@@ -301,17 +301,25 @@ export type CommitStatus = 'committed' | 'duplicate' | 'conflict' | 'covered';
 export interface CommitResult {status: CommitStatus; committedThroughEventSeq: Uint64; previouslyCoveredThrough?: Uint64}
 /**
  * Where a service that starts inside a running plugin session resumes an open trip (docs/trips.md, cold start): the
- * newest stored sample of the trip's session and the running simulation time since it, switched by the stored events
- * after it in stream order (T17). `runClock` is null when one of those events has no source time or another source
- * clock, or when more than RESUME_EVENT_LIMIT of them follow the sample. `loadCheck` is true when the trip has an
- * `opened-at-load` or `save-load` interval: the check of a loaded job at its outcome uses state that is not stored.
+ * newest stored sample of the trip's session and the running simulation time since it (T17).
+ * - `runClock` is null when the session's last event has no source time or another source clock, or when the running
+ *   time across the step over that event cannot be read: a stored event on that step without a source time or on
+ *   another clock, or more than RESUME_EVENT_LIMIT events after the newest sample before it.
+ * - `pendingLoss` is true when a running step between the samples after the session's last event reaches
+ *   READING_HOLE_SECONDS, or when more than RESUME_SAMPLE_LIMIT samples follow that event: the stopped service may have
+ *   decided a loss there and queued its effects for the next event, which never came.
+ * - `loadCheck` is true when the trip has an `opened-at-load` or `save-load` interval, or its session has a
+ *   `timers.restart` or `gameTime.regression` event after the trip's opening event: the check of a loaded job at its
+ *   outcome uses state that is not stored.
  */
 export interface ResumePoint {
   utcMs: number; sourceClockId: string; monotonicNs: Uint64;
   runClock: {clockId: string; running: boolean; markNs: Uint64; runningNs: Uint64} | null;
-  loadCheck: boolean;
+  loadCheck: boolean; pendingLoss: boolean;
 }
 export const RESUME_EVENT_LIMIT = 256;
+/** Four hours of one-second samples. */
+export const RESUME_SAMPLE_LIMIT = 14_400;
 /** In-process test hooks of commitEvent, commitGap and appendSamples (ET-015b); never part of a worker message. */
 export interface CommitOptions {testHooks?: {beforeCommit?: () => void}}
 

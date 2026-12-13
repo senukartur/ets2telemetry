@@ -403,7 +403,7 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     // The new service's events are labelled after the stored reading.
     const s = new Script(ETS2_A, 'ets2', {utcMs: at(70)}), trip = uuid(ETS2_A, '2'), mark = ns(2000);
     const seed: TripSeed = {tripUuid: trip, pluginSessionId: ETS2_A, game: 'ets2', jobKey: jobKey(job()), startedUtcMs: at(2), recordingCompleteness: 'unknown', observedDistanceM: 500,
-      ...(resume === null ? {} : {resume: {utcMs: at(2), monotonicNs: mark, clockId: s.clockId, runClock: {clockId: s.clockId, running: true, markNs: mark, runningNs: '0'}, loadCheck: false, ...resume}})};
+      ...(resume === null ? {} : {resume: {utcMs: at(2), monotonicNs: mark, clockId: s.clockId, runClock: {clockId: s.clockId, running: true, markNs: mark, runningNs: '0'}, loadCheck: false, pendingLoss: false, ...resume}})};
     s.next = 3n;
     return {s, trip, seed};
   }
@@ -419,7 +419,7 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     expect(result.view.lastClosed?.observedDistanceM).toEqual({state: 'value', value: 500});
   });
   it.each([[30_000, 'complete'], [62_000, 'partial']] as const)('passes an undecided restart to the next connection: first reading at %d ms (REG-012)', (ms, completeness) => {
-    const {s, trip, seed} = restarted();
+    const {s, seed} = restarted();
     const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s), reading(s, {ms, odometer: 2200, fuel: 399}), s.event(r.delivered())]);
     expect([result.view.lastClosed?.recordingCompleteness, result.intervals.map(interval => [interval.kind, interval.detail])]).toEqual([completeness, [completeness === 'complete'
       ? ['discontinuity', {cause: 'short-reconnect', annotation: true, restart: true, runningMs: ms - 2000, odometerDeltaM: null, recoveredThroughEventSeq: '2'}]
@@ -431,7 +431,7 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     expect([result.view.lastClosed?.recordingCompleteness, result.causes, result.intervals[0]?.detail?.runningMs]).toEqual(['complete', ['short-reconnect'], 1000]);
   });
   it.each([
-    ['no-earlier-reading', null], ['load-check', {loadCheck: true}], ['event-time', {runClock: null}],
+    ['no-earlier-reading', null], ['load-check', {loadCheck: true}], ['pending-loss', {pendingLoss: true}], ['event-time', {runClock: null}],
     ['source-clock-changed', {clockId: OTHER_CLOCK, runClock: {clockId: OTHER_CLOCK, running: true, markNs: ns(2000), runningNs: '0'}}]
   ] as const)('keeps a service restart a loss when it cannot be measured: %s (REG-012)', (reason, resume) => {
     const {s, trip, seed} = restarted(resume);

@@ -120,6 +120,8 @@ function i3(rows, add) {
     if (to < from) { fail('a complete trip closes after it opens'); continue; }
     // The walk is linear in the window and stops after four offending eventSeqs, enough to name the violation.
     const missing = [], redelivered = [];
+    // One maximum per trip: a redelivery that an earlier loss left without an interval hides behind a later short loss;
+    // every reconnection still leaves an annotation or a partial interval, so this checks complete trips well enough.
     const recovered = rows.intervals.filter(i => i.tripUuid === t.tripUuid && i.annotation && typeof i.recoveredThroughEventSeq === 'string')
       .reduce((max, i) => big(i.recoveredThroughEventSeq) > max ? big(i.recoveredThroughEventSeq) : max, 0n);
     for (let seq = from; seq <= to && missing.length + redelivered.length < 4; seq++) {

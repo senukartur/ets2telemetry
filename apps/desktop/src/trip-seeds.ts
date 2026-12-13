@@ -83,7 +83,7 @@ function seedOf(trip: TripRecord, jobRow: EventRow | undefined, scan: SessionSca
     ...(trip.observedDistanceM.available ? {observedDistanceM: trip.observedDistanceM.value} : {}),
     ...(trip.fuelUsedL.available ? {fuelUsedL: trip.fuelUsedL.value} : {}),
     ...(lastJobEvent?.type === 'job.cleared' ? {awaitingOutcome: true} : {}),
-    ...(resume ? {resume: {utcMs: resume.utcMs, monotonicNs: resume.monotonicNs, clockId: resume.sourceClockId, runClock: resume.runClock, loadCheck: resume.loadCheck || reloadCheck}} : {})
+    ...(resume ? {resume: {utcMs: resume.utcMs, monotonicNs: resume.monotonicNs, clockId: resume.sourceClockId, runClock: resume.runClock, loadCheck: resume.loadCheck || reloadCheck, pendingLoss: resume.pendingLoss}} : {})
   };
 }
 

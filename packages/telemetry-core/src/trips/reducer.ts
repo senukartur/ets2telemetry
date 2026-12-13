@@ -690,7 +690,7 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
       monotonicNs: resume?.monotonicNs ?? null, clockId: resume?.clockId ?? null, tripUuid: seed.tripUuid, openedEventSeq: null, reading: null, active: false,
       runClock: resume?.runClock ?? {clockId: welcome.capture.clockId, running: true, markNs: '0', runningNs: '0'}, undecided: false, restart: true,
       endNs: welcome.capture.monotonicNs, through: null, read: null};
-    const refused: ReconnectRefusal | null = resume === undefined ? 'no-earlier-reading' : resume.loadCheck ? 'load-check' : resume.runClock === null ? 'event-time'
+    const refused: ReconnectRefusal | null = resume === undefined ? 'no-earlier-reading' : resume.loadCheck ? 'load-check' : resume.pendingLoss ? 'pending-loss' : resume.runClock === null ? 'event-time'
       : resume.runClock.clockId !== welcome.capture.clockId ? 'source-clock-changed' : null;
     if (refused === null) session.reconnect = loss; else recordLoss(session, slot, loss, refused);
   }
