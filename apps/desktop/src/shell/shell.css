@@ -181,14 +181,6 @@ h1[tabindex="-1"]:focus { outline: none; }
 /* A weak or ambiguous mode keeps its own icon; the corner mark is its cue besides the warning colour. */
 [data-slot="badge"].yu-badge-flag { position: relative; }
 [data-slot="badge"].yu-badge-flag::after { content: ""; position: absolute; top: 1px; right: 1px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-/* The qualification medal as a badge-sized mark beside Hard Mode; its check or cross stays next to it as the cue that does not rely on colour. */
-.yu-journal-table .qualification-medal { box-sizing: border-box; width: auto; height: var(--yu-control-h-xs); gap: 1px; padding: 0 3px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: var(--yu-radius-badge); background: var(--yu-badge-neutral-bg); color: var(--yu-badge-neutral-fg); }
-.yu-journal-table .qualification-medal[data-state=pass] { background: var(--yu-badge-ok-bg); color: var(--yu-badge-ok-fg); }
-.yu-journal-table .qualification-medal[data-state=fail] { background: var(--yu-badge-error-bg); color: var(--yu-badge-error-fg); }
-.yu-journal-table .qualification-medal > svg { width: 13px; height: 13px; }
-.yu-journal-table .qualification-medal-mark { position: static; display: inline-flex; width: auto; }
-.yu-journal-table .qualification-medal-mark:empty { display: none; }
-.yu-journal-table .qualification-medal-mark svg { width: 10px; height: 10px; }
 @container journal (width < 1600px) {
   .yu-journal-table .yu-journal-status { text-align: center; }
   .yu-journal-table .yu-journal-status .yu-journal-line { justify-content: center; }

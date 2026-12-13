@@ -41,11 +41,10 @@ export const STRIP_ITEM_MAX_WIDTH_CSS: Readonly<Record<OverlaySectionId, number>
 export const STRIP_FIXED_WIDTH_SECTIONS: ReadonlySet<OverlaySectionId> = new Set<OverlaySectionId>(['speed-limit']);
 
 /**
- * ET-070 (owner decisions D2, D3): the fixed Hard Mode indicator is the strip's last item after every enabled section. Its
- * cap holds the group divider's 15 px padding, the icon, "HM", a fixed 14 px cue slot and a 60 px reserve for the
- * qualification divider, medal and matching cue, so a state change never resizes it or moves a section.
+ * The final group holds Hard Mode and an optional qualification indicator together. Its width budget includes two
+ * dividers, two icons and fixed cue slots, the HM and QL labels, and the gap between indicators.
  */
-export const STRIP_HARD_MODE_MAX_WIDTH_CSS = 160;
+export const STRIP_STATUS_MAX_WIDTH_CSS = 190;
 
 /**
  * The surface border's width in CSS px at this zoom. Chromium snaps a nonzero border thinner than one device pixel up to
@@ -67,7 +66,7 @@ export function stripBorderWidthCss(zoom: number): number {
 export function stripRowCount(sections: OverlaySections, cssWidth: number, zoom = 1): number | undefined {
   const inner = Math.floor(cssWidth - 2 * stripBorderWidthCss(zoom) - 2 * STRIP_PADDING_X_CSS);
   const widths = [...Array.from({length: STRIP_TAG_SLOTS}, () => STRIP_TAG_MAX_WIDTH_CSS), ...STRIP_SECTION_IDS.filter(id => sections[id]).map(id => STRIP_ITEM_MAX_WIDTH_CSS[id]),
-    STRIP_HARD_MODE_MAX_WIDTH_CSS];
+    STRIP_STATUS_MAX_WIDTH_CSS];
   if (!Number.isFinite(inner) || widths.some(width => width > inner)) return undefined;
   let rows = 1, line = 0;
   for (const width of widths) {

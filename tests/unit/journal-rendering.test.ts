@@ -198,10 +198,20 @@ describe('TripTable (ET-076)', () => {
     expect(html.match(/<th[^>]*yu-journal-status/g)).toHaveLength(3);
   });
 
-  it('places the qualification medal right after the Hard Mode badge in the cargo cell, not in the site cell', () => {
-    const qualified: JournalTripSync = {...sync, rows: [{...sentRow, qualification: {current: {availability: 'retained', outcome: 'pass'}, awaiting: false}}]};
+  it.each([
+    {outcome: 'pass', state: 'pass', variant: 'ok', verdict: 'Pass'},
+    {outcome: 'fail', state: 'fail', variant: 'error', verdict: 'Does not meet requirements'},
+    {outcome: null, state: 'neutral', variant: 'neutral', verdict: 'Awaiting server assessment'}
+  ] as const)('places the icon-only $state qualification badge after Hard Mode', ({outcome, state, variant, verdict}) => {
+    const current = outcome === null ? null : {availability: 'retained' as const, outcome};
+    const qualified: JournalTripSync = {...sync, rows: [{...sentRow, qualification: {current, awaiting: outcome === null}}]};
     const html = render([{...ITEM, isHardMode: true}], 'en', qualified), cargo = cell(html, 2);
-    expect(cargo).toMatch(/data-testid="hard-mode-badge"[^>]*>.*?<span>HM<\/span><\/span><span data-testid="journal-qualification"><span class="qualification-medal[^"]*" data-state="pass" role="img" aria-label="My qualification: [^"]+"/);
+    expect(cargo).toMatch(/data-testid="hard-mode-badge"[^>]*>.*?<span>HM<\/span><\/span><span[^>]*data-testid="journal-qualification"/);
+    const medal = cargo.match(/<span[^>]*data-testid="journal-qualification"[^>]*><svg[^>]*lucide-medal[^>]*>.*?<\/svg><\/span>/)?.[0];
+    const label = `My qualification: ${verdict}`;
+    expect(medal).toContain(`data-variant="${variant}"`);
+    expect(medal).toContain(`data-state="${state}" role="img" aria-label="${label}" title="${label}"`);
+    expect(medal?.match(/<svg\b/g)).toHaveLength(1);
     expect(cell(html, 9)).toContain('data-testid="journal-row-sync"');
     expect(cell(html, 9)).not.toContain('qualification');
     // Without a retained result the row has no medal, and without Hard Mode the medal still follows the cargo marks.

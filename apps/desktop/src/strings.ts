@@ -12,6 +12,9 @@ import type {DataEntry} from './uninstall/data-wipe';
 import {t} from './i18n';
 import {CHANNEL, channelCopyTable} from './channel';
 
+// The qualification captions use English in both interface languages.
+export const OVERLAY_QUALIFICATION_CAPTIONS = Object.freeze({short: 'QL', full: 'Qualification'});
+
 /**
  * Legacy fixed application copy for the dashboard and tray. Renderer adapters select the typed EN/RU dictionaries
  * before interpolation; raw SDK values never enter those lookups. Pure data, safe for renderer bundles.
@@ -103,6 +106,9 @@ export const STRINGS = channelCopyTable(Object.freeze({
   overlayHardModeInactiveName: 'Hard Mode not active',
   overlayHardModeInactiveCountName: 'Hard Mode not active, {n} of {total}',
   overlayHardModeLostName: 'Hard Mode lost for this trip',
+  overlayQualificationPass: 'Provisional result: meets requirements',
+  overlayQualificationFail: 'Provisional result: does not meet requirements',
+  overlayQualificationUnavailable: 'Provisional result: unavailable',
   overlaySynthetic: 'Synthetic',
   overlayReplay: 'Replay',
   overlaySaveFailed: 'The overlay change was not saved; the previous overlay settings stay in use.',
@@ -202,6 +208,9 @@ export const STRINGS_RU: Readonly<Record<StringKey, string>> = channelCopyTable(
   overlayHardModeInactiveName: 'Hard Mode не активен',
   overlayHardModeInactiveCountName: 'Hard Mode не активен, {n} из {total}',
   overlayHardModeLostName: 'Hard Mode потерян для этого рейса',
+  overlayQualificationPass: 'Предварительная оценка: соответствует требованиям',
+  overlayQualificationFail: 'Предварительная оценка: не соответствует требованиям',
+  overlayQualificationUnavailable: 'Предварительная оценка: недоступна',
   overlaySynthetic: 'Синтетический',
   overlayReplay: 'Повтор',
   overlaySaveFailed: 'Изменение оверлея не удалось сохранить; остаются предыдущие настройки.',

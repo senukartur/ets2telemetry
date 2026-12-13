@@ -1,8 +1,9 @@
 import React from 'react';
+import {Medal} from 'lucide-react';
 import type {AppLanguage,JournalSyncRow,JournalQualificationDetailRow} from '../../../../packages/contracts/src';
 import type {QualificationResult,QualificationVerdict} from '../../../../packages/contracts/src/qualification';
 import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
-import {QualificationMedal} from './medal';
+import {Badge} from '../components/ui/badge';
 import {qualificationCopy} from './view';
 import {QualificationRules} from './screen';
 export function qualificationResultLabel(result:QualificationResult|null,language:AppLanguage):string{
@@ -15,7 +16,10 @@ function qualificationVerdictLabel(a:QualificationVerdict|null,language:AppLangu
 export function JournalQualificationBadge({row,language}:{row:JournalSyncRow;language:AppLanguage}){
   if(!row.qualification)return null;const c=qualificationCopy[language],a=row.qualification.current;
   const cue=a?.availability==='retained'&&a.outcome&&a.outcome!=='unknown'?a.outcome:'neutral';
-  return <span data-testid="journal-qualification"><QualificationMedal cue={cue} label={`${c.title}: ${qualificationVerdictLabel(a,language)}`}/></span>;
+  const label = `${c.title}: ${qualificationVerdictLabel(a,language)}`;
+  const variant = ({pass: 'ok', fail: 'error', neutral: 'neutral'} as const)[cue];
+  return <Badge variant={variant} className="yu-badge-icon" data-testid="journal-qualification" data-state={cue}
+    role="img" aria-label={label} title={label}><Medal aria-hidden="true" focusable="false" /></Badge>;
 }
 function Assessment({result,previous,language}:{result:QualificationResult;previous:boolean;language:AppLanguage}){
   const c=qualificationCopy[language],a=result.assessment;if(!a)return null;
