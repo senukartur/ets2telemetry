@@ -1,4 +1,4 @@
-// Durable telemetry protocol 1.0 to 1.6 (ET-002b; minor 1, the gearbox state, is ET-050b; minor 2, the next mandatory
+// Durable telemetry protocol 1.0 to 1.7 (ET-002b; minor 1, the gearbox state, is ET-050b; minor 2, the next mandatory
 // break, is ET-052; minor 3, the cruise control speed, is ET-071; minor 4, the speed limit, is ET-084; minor 5, Rest State, is ET-118; minor 6, live cargo damage, is ET-121). It is a separate
 // major from the frozen v0 live protocol and from CAP0 evidence capture: each decoder rejects the others' frames. Protocol
 // logic is independent of Electron, Node APIs, SDK callbacks and storage. The wire format is specified in docs/protocol/v1.md.
@@ -10,11 +10,11 @@ export const PROTOCOL_V1 = {major: 1, minor: 0} as const;
 /**
  * The highest minor this contract implements. Minor 1 adds `state.gearbox` to checkpoints and snapshots (§7); minor 2
  * adds `state.nextMandatoryBreak` on top of it (ET-052 MB1), minor 3 adds `state.cruiseControl` (ET-071) and minor 4
- * adds `state.speedLimit` (ET-084). Minor 5 adds `state.restState`, and minor 6 adds `state.cargoDamage`. Raising this constant widens what the decoders accept; it does not make any runtime
+ * adds `state.speedLimit` (ET-084). Minor 5 adds `state.restState`, minor 6 adds `state.cargoDamage` and minor 7 adds offline event retention. Raising this constant widens what the decoders accept; it does not make any runtime
  * path offer or serve the new minor (the offers are pinned where they are made).
  */
-export const V1_MAX_MINOR = 6;
-export type V1Minor = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export const V1_MAX_MINOR = 7;
+export type V1Minor = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export interface V1Version {major: 1; minor: V1Minor}
 /**
  * Minor selection for the stateless entry points. Every entry point defaults to 0, so a caller accepts or writes a
@@ -28,6 +28,8 @@ export const V1_LIMITS = {
   serverFrameBytes: 65_536, clientFrameBytes: 4_096, eventBytes: 16_384, retainedEntries: 256, retainedBytes: 1_048_576,
   disconnectRetentionMs: 300_000, helloTimeoutMs: 5_000, writeDeadlineMs: 1_000, snapshotIntervalMs: 50, trailerSlots: 10
 } as const;
+export const V1_OFFLINE_LIMITS = {...V1_LIMITS, offlineRetentionMs: 300_000} as const;
+export const limitsForMinor = (minor: V1Minor) => minor >= 7 ? V1_OFFLINE_LIMITS : V1_LIMITS;
 /** UTF-8 byte limits of SDK identifiers and localized display text. Longer values become `invalid`, never truncated. */
 export const ID_BYTES = 128;
 export const NAME_BYTES = 256;
@@ -160,7 +162,7 @@ export const EVENT_TYPES: readonly EventType[] = [
 export const GAMEPLAY_EVENT_TYPES: readonly EventType[] = ['job.delivered', 'job.cancelled', 'player.fined', 'player.tollgate.paid', 'player.use.ferry', 'player.use.train'];
 export interface WelcomeData {
   /** The selected minor; it equals the welcome's envelope minor. */
-  minor: V1Minor; durableEvents: boolean; limits: typeof V1_LIMITS;
+  minor: V1Minor; durableEvents: boolean; limits: typeof V1_LIMITS | typeof V1_OFFLINE_LIMITS;
   capabilities: {gameplayEvents: 'registered' | 'not-supported'; eventTypes: EventType[]};
   versions: {telemetryApi: {major: number; minor: number}; gameTelemetry: {major: number; minor: number}; sdkArchive: string};
   gameMode: GameMode;
@@ -413,8 +415,8 @@ function welcome(v: unknown, minor: V1Minor) {
   const d = record(v, ['minor', 'durableEvents', 'limits', 'capabilities', 'versions', 'gameMode']);
   // The welcome is the first message at the selected minor, so its envelope minor equals the minor it announces.
   if (d.minor !== minor) fail(); bool(d.durableEvents);
-  const limits = record(d.limits, Object.keys(V1_LIMITS));
-  for (const [key, value] of Object.entries(V1_LIMITS)) if (limits[key] !== value) fail('Unsupported protocol v1 limits');
+  const expected = limitsForMinor(minor), limits = record(d.limits, Object.keys(expected));
+  for (const [key, value] of Object.entries(expected)) if (limits[key] !== value) fail('Unsupported protocol v1 limits');
   const c = record(d.capabilities, ['gameplayEvents', 'eventTypes']), gameplay = choice(c.gameplayEvents, ['registered', 'not-supported']);
   if (!Array.isArray(c.eventTypes) || c.eventTypes.length > EVENT_TYPES.length) fail();
   const seen = new Set<EventType>();
@@ -431,12 +433,12 @@ function source(v: unknown) {
 /** The caller's highest accepted minor; a value this contract does not implement is a caller error. */
 function maxMinorOf(options: V1MinorOptions): V1Minor {
   const max = options.maxMinor ?? 0;
-  if (max !== 0 && max !== 1 && max !== 2 && max !== 3 && max !== 4 && max !== 5 && max !== 6) fail('Unsupported maximum protocol v1 minor');
+  if (max !== 0 && max !== 1 && max !== 2 && max !== 3 && max !== 4 && max !== 5 && max !== 6 && max !== 7) fail('Unsupported maximum protocol v1 minor');
   return max;
 }
 function version(v: unknown, maxMinor: V1Minor): V1Minor {
   const ver = record(v, ['major', 'minor']);
-  if (ver.major !== PROTOCOL_V1.major || (ver.minor !== 0 && ver.minor !== 1 && ver.minor !== 2 && ver.minor !== 3 && ver.minor !== 4 && ver.minor !== 5 && ver.minor !== 6) || ver.minor > maxMinor) fail('Unsupported protocol version');
+  if (ver.major !== PROTOCOL_V1.major || (ver.minor !== 0 && ver.minor !== 1 && ver.minor !== 2 && ver.minor !== 3 && ver.minor !== 4 && ver.minor !== 5 && ver.minor !== 6 && ver.minor !== 7) || ver.minor > maxMinor) fail('Unsupported protocol version');
   return ver.minor;
 }
 /**

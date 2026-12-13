@@ -930,3 +930,7 @@ The owner asked for fewer partial trips, even with weaker rules, after a deliver
 ## Short application restarts — December 13, 2026
 
 The owner approved the second step of the same request: an application restart within one plugin session follows the short connection loss rule. It is not a loss of coverage when no event is lost and less than 60 s of running simulation pass between the last stored reading and the first reading after the restart. Stored trips are not recalculated. See [cold start](docs/trips.md#caller-contract-for-et-015a).
+
+## Offline event retention — December 13, 2026
+
+The owner approved amending ET-002b for protocol 1.7. Retain each event for up to 300 seconds from game startup and during live-only or disconnected periods within the existing shared limits. A proven start before first attachment can qualify under the same loss-free, strictly under 60 seconds of running simulation rule. Earlier minors keep their original limits and gap behavior. See [protocol v1](docs/protocol/v1.md) and [trip coverage](docs/trips.md#what-complete-means-t13).

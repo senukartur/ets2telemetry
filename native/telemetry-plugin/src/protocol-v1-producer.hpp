@@ -68,5 +68,6 @@ std::vector<std::uint8_t> encode(Json wire, unsigned minor = 0);
 // the store's admission causes. The lost time of an event is its occurred.monotonicNs (OD-5 S1). It never throws: the
 // store does not allocate, and measurement maps every failure to encodingFailed. `rejected` means misuse with no effect.
 enum class Ingest { retained, lost_queue_count, lost_queue_bytes, lost_retention_expired, lost_encoding_failed, rejected };
-Ingest ingest_event(EventStore&, const Encoder&, const EventRecord&, std::uint64_t now_ns) noexcept;
+Ingest ingest_event(EventStore&, const Encoder&, const EventRecord&, std::uint64_t now_ns,
+  std::optional<LossCause> temporary = std::nullopt) noexcept;
 } // namespace ets2telemetry::v1

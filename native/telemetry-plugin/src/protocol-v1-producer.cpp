@@ -229,12 +229,14 @@ Json Encoder::envelope(const char* kind, std::uint64_t seq, std::uint64_t captur
 Json Encoder::welcome(std::uint64_t seq, std::uint64_t capture_ns, const WelcomeInfo& w, unsigned minor) const {
   Json::Array types; for (auto& type : welcome_event_types(w.gameplay_events_registered, w.game_mode_events)) types.push_back(text_value(std::move(type)));
   const auto version = [](const VersionPair& v) { return Json{Object{{"major", number(v.major)}, {"minor", number(v.minor)}}}; };
-  return envelope("welcome", seq, capture_ns, Json{Object{{"minor", number(minor)}, {"durableEvents", Json{w.durable_events}},
-    {"limits", Json{Object{{"serverFrameBytes", number(static_cast<double>(limits.server_frame_bytes))}, {"clientFrameBytes", number(static_cast<double>(limits.client_frame_bytes))},
+  auto bounds = Object{{"serverFrameBytes", number(static_cast<double>(limits.server_frame_bytes))}, {"clientFrameBytes", number(static_cast<double>(limits.client_frame_bytes))},
       {"eventBytes", number(static_cast<double>(limits.event_bytes))}, {"retainedEntries", number(static_cast<double>(limits.retained_entries))},
       {"retainedBytes", number(static_cast<double>(limits.retained_bytes))}, {"disconnectRetentionMs", number(limits.disconnect_retention_ms)},
       {"helloTimeoutMs", number(limits.hello_timeout_ms)}, {"writeDeadlineMs", number(limits.write_deadline_ms)},
-      {"snapshotIntervalMs", number(limits.snapshot_interval_ms)}, {"trailerSlots", number(limits.trailer_slots)}}}},
+      {"snapshotIntervalMs", number(limits.snapshot_interval_ms)}, {"trailerSlots", number(limits.trailer_slots)}};
+  if (minor >= 7) bounds.emplace("offlineRetentionMs", number(offline_retention_ms));
+  return envelope("welcome", seq, capture_ns, Json{Object{{"minor", number(minor)}, {"durableEvents", Json{w.durable_events}},
+    {"limits", Json{std::move(bounds)}},
     {"capabilities", Json{Object{{"gameplayEvents", text_value(w.gameplay_events_registered ? "registered" : "not-supported")}, {"eventTypes", Json{std::move(types)}}}}},
     {"versions", Json{Object{{"telemetryApi", version(w.telemetry_api)}, {"gameTelemetry", version(w.game_telemetry)}, {"sdkArchive", text_value(w.sdk_archive)}}}},
     {"gameMode", Json{game_mode(w.game_mode)}}}}, minor);
@@ -289,10 +291,10 @@ std::optional<std::size_t> Encoder::measure_event(const EventRecord& e) const no
 
 std::vector<std::uint8_t> encode(Json wire, unsigned minor) { Message m; m.wire = std::move(wire); return encode_frame(m, minor); }
 
-Ingest ingest_event(EventStore& store, const Encoder& encoder, const EventRecord& record, std::uint64_t now_ns) noexcept {
-  if (store.exhausted() || !store.ever_connected() || record.event_seq != store.next_event_seq()) return Ingest::rejected;
+Ingest ingest_event(EventStore& store, const Encoder& encoder, const EventRecord& record, std::uint64_t now_ns, std::optional<LossCause> temporary) noexcept {
+  if (store.exhausted() || (!store.ever_connected() && !temporary) || record.event_seq != store.next_event_seq()) return Ingest::rejected;
   if (const auto bytes = encoder.measure_event(record)) {
-    switch (store.admit(record, *bytes, now_ns)) {
+    switch (store.admit(record, *bytes, now_ns, temporary)) {
       case EventStore::Admission::retained: return Ingest::retained;
       case EventStore::Admission::lost_queue_count: return Ingest::lost_queue_count;
       case EventStore::Admission::lost_queue_bytes: return Ingest::lost_queue_bytes;

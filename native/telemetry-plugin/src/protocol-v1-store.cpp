@@ -4,6 +4,9 @@
 namespace ets2telemetry::v1 {
 namespace {
 constexpr std::uint64_t u64_max = std::numeric_limits<std::uint64_t>::max();
+constexpr std::uint64_t offline_ns = static_cast<std::uint64_t>(offline_retention_ms) * 1'000'000;
+// An expired event may cost more as a gap. Account for the difference until promotion or expiry.
+std::size_t reserve_for_gap(std::size_t bytes) { return bytes < gap_record_bytes ? gap_record_bytes - bytes : 0; }
 constexpr std::uint64_t retention_ns = static_cast<std::uint64_t>(limits.disconnect_retention_ms) * 1'000'000;
 std::uint64_t& counter(LossCounts& c, LossCause cause) noexcept {
   switch (cause) {
@@ -52,21 +55,24 @@ bool EventStore::push_gap(std::uint64_t first, std::uint64_t last, const LossCou
   ++count_; bytes_ += gap_record_bytes; return true;
 }
 
-EventStore::Admission EventStore::admit(const EventRecord& record, std::size_t encoded_bytes, std::uint64_t now_ns) {
-  if (exhausted() || !ever_connected_ || record.event_seq != next_ || encoded_bytes == 0 || encoded_bytes > limits.event_bytes) return Admission::rejected;
+EventStore::Admission EventStore::admit(const EventRecord& record, std::size_t encoded_bytes, std::uint64_t now_ns, std::optional<LossCause> temporary) {
+  if (exhausted() || (!ever_connected_ && !temporary) || record.event_seq != next_ || encoded_bytes == 0 || encoded_bytes > limits.event_bytes) return Admission::rejected;
   const auto observed = record.occurred.monotonic_ns.available() ? std::optional<std::uint64_t>(record.occurred.monotonic_ns.value) : std::nullopt;
   Admission result;
   // After the retention window has ended nothing is retained: an event copied while durable but stored this late is lost
   // with retentionExpired (OD-5 S4).
-  if (!connected_ && !deadline_) result = Admission::lost_retention_expired;
+  const auto since = observed.value_or(now_ns);
+  const auto reserve = temporary && !connected_ ? reserve_for_gap(encoded_bytes) : 0;
+  if (temporary ? (now_ns >= since && now_ns - since >= offline_ns) : (!connected_ && !deadline_)) result = Admission::lost_retention_expired;
   // Events never take the last entry or the last gap_record_bytes, so a later loss always fits as a gap record.
   // When both bounds apply, queueCount is counted.
   else if (count_ + 2 > limits.retained_entries) result = Admission::lost_queue_count;
-  else if (bytes_ + encoded_bytes + gap_record_bytes > limits.retained_bytes) result = Admission::lost_queue_bytes;
+  else if (bytes_ + expiry_reserve_ + encoded_bytes + reserve + gap_record_bytes > limits.retained_bytes) result = Admission::lost_queue_bytes;
   else {
     auto& e = at(count_); e = Entry{};
     e.first = e.last = record.event_seq; e.bytes = encoded_bytes; e.since_ns = now_ns; e.event = record;
-    ++count_; bytes_ += encoded_bytes; next_ = record.event_seq + 1; return Admission::retained;
+    if (!connected_) e.temporary = temporary;
+    expiry_reserve_ += reserve; ++count_; bytes_ += encoded_bytes; next_ = record.event_seq + 1; return Admission::retained;
   }
   const auto cause = result == Admission::lost_retention_expired ? LossCause::retention_expired
     : result == Admission::lost_queue_bytes ? LossCause::queue_bytes : LossCause::queue_count;
@@ -83,6 +89,8 @@ bool EventStore::lose(std::uint64_t first, std::uint64_t last, LossCause cause, 
 }
 
 void EventStore::connect() {
+  for (std::size_t i = 0; i < count_; ++i) at(i).temporary.reset();
+  expiry_reserve_ = 0;
   connected_ = true; ever_connected_ = true; deadline_.reset();
   // A new connection starts at the release point, which is always the first eventSeq of an entry minus one.
   sent_through_ = acked_; written_before_ = written_;
@@ -91,24 +99,39 @@ void EventStore::disconnect(std::uint64_t now_ns) {
   if (!connected_) return;
   connected_ = false; deadline_ = now_ns > u64_max - retention_ns ? u64_max : now_ns + retention_ns;
 }
-void EventStore::expire(std::uint64_t now_ns) {
-  if (connected_ || !deadline_ || now_ns < *deadline_) return;
-  deadline_.reset();
-  bool any_event = false;
-  for (std::size_t i = 0; i < count_; ++i) any_event = any_event || !at(i).gap;
-  if (!any_event) return;
-  // Every retained event becomes retentionExpired coverage, and all coverage merges into one gap record over [A + 1, N).
-  LossCounts causes; std::optional<std::uint64_t> first_ns, last_ns; std::uint64_t expired = 0;
+void EventStore::expire(std::uint64_t now_ns, bool legacy) {
+  if (connected_) return;
+  const bool expired = deadline_ && now_ns >= *deadline_;
+  if (expired) deadline_.reset();
+  // Compact in logical ring order. The output never overtakes the input, even across a wrap.
+  std::size_t kept = 0;
   for (std::size_t i = 0; i < count_; ++i) {
-    const auto& e = at(i);
-    if (e.gap) { causes = plus(causes, e.causes); widen(first_ns, last_ns, e.first_lost, e.last_lost); continue; }
-    ++expired;
-    if (e.event.occurred.monotonic_ns.available()) widen(first_ns, last_ns, e.event.occurred.monotonic_ns.value, e.event.occurred.monotonic_ns.value);
+    auto& e = at(i);
+    if (!e.gap) {
+      const auto& time = e.event.occurred.monotonic_ns;
+      const auto since = time.available() ? time.value : e.since_ns;
+      if (e.temporary ? (legacy || (now_ns >= since && now_ns - since >= offline_ns)) : expired) {
+        const auto cause = legacy && e.temporary ? *e.temporary : LossCause::retention_expired;
+        if (e.temporary) expiry_reserve_ -= reserve_for_gap(e.bytes);
+        bytes_ = bytes_ - e.bytes + gap_record_bytes;
+        e.gap = true; e.temporary.reset(); e.bytes = gap_record_bytes; e.since_ns = now_ns;
+        if (time.available()) e.first_lost = e.last_lost = time.value;
+        count_loss(cause, 1); counter(e.causes, cause) = 1;
+        e.event = EventRecord{};
+      }
+    }
+    if (e.gap && kept && at(kept - 1).gap) {
+      auto& previous = at(kept - 1);
+      previous.last = e.last; previous.causes = plus(previous.causes, e.causes);
+      widen(previous.first_lost, previous.last_lost, e.first_lost, e.last_lost);
+      previous.since_ns = now_ns;
+      bytes_ -= gap_record_bytes;
+    } else {
+      if (i != kept) at(kept) = e;
+      ++kept;
+    }
   }
-  causes.retention_expired += expired; count_loss(LossCause::retention_expired, expired);
-  const auto first = acked_ + 1, last = next_ - 1;
-  head_ = 0; count_ = 0; bytes_ = 0;
-  push_gap(first, last, causes, first_ns, last_ns, now_ns);
+  count_ = kept;
 }
 
 std::optional<Outbound> EventStore::next_outbound() {

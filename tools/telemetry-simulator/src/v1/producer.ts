@@ -3,7 +3,7 @@
 // docs/native-transport-v1.md#caller-sequence), answers one client at a time and builds every server message through the
 // unchanged ET-002b encoder, AckValidator and FrameDecoder. Every time is an explicit source-clock argument.
 import {
-  FrameDecoder, PROTOCOL_V1, V1_LIMITS, decodePayload, encodeFrame, negotiateV1, ProtocolError,
+  FrameDecoder, PROTOCOL_V1, V1_LIMITS, limitsForMinor, decodePayload, encodeFrame, negotiateV1, ProtocolError,
   type Available, type DeliveryStatus, type EndData, type GapData, type ServerMessage, type SourceIdentity, type SourceStatus, type Uint64, type V1Minor
 } from '../../../../packages/contracts/src/protocol-v1';
 import {AckValidator} from '../../../../packages/contracts/src/protocol-v1-delivery';
@@ -87,14 +87,18 @@ export class V1Producer {
         const first = this.store.nextEventSeq;
         if (!this.store.lose(first, first + n - 1n, cause, run.firstNs, run.lastNs, nowNs)) throw new Error('Producer invariant violation: loss run');
       }
-      if (slot.event) this.ingest({eventSeq: slot.event.eventSeq, occurred: slot.event.occurred, record: slot.event.record}, nowNs);
+      if (slot.event) this.ingest({eventSeq: slot.event.eventSeq, occurred: slot.event.occurred, record: slot.event.record}, nowNs, slot.temporary);
     }
   }
-  private ingest(e: StoredEvent, nowNs: bigint): void {
-    if (this.store.exhausted || !this.store.everConnectedDurably || e.eventSeq !== this.store.nextEventSeq) throw new Error('Producer invariant violation: event');
+  private ingest(e: StoredEvent, nowNs: bigint, temporary?: LossCause): void {
+    if (this.store.exhausted || (!this.store.everConnectedDurably && !temporary) || e.eventSeq !== this.store.nextEventSeq) throw new Error('Producer invariant violation: event');
     const bytes = measureEvent(this.source, this.captureClockId, e);
     const m = e.occurred.monotonicNs, observed = m.available ? BigInt(m.value) : undefined;
-    const ok = bytes === undefined ? this.store.lose(e.eventSeq, e.eventSeq, 'encodingFailed', observed, observed, nowNs) : this.store.admit(e, bytes, nowNs) !== 'rejected';
+    if (temporary && this.conn?.phase === 'live' && this.conn.minor < 7) {
+      if (!this.store.lose(e.eventSeq, e.eventSeq, temporary, observed, observed, nowNs)) throw new Error('Invalid legacy gap');
+      return;
+    }
+    const ok = bytes === undefined ? this.store.lose(e.eventSeq, e.eventSeq, 'encodingFailed', observed, observed, nowNs) : this.store.admit(e, bytes, nowNs, temporary) !== 'rejected';
     if (!ok) throw new Error('Producer invariant violation: admission');
   }
   expire(nowNs: bigint): void { this.store.expire(nowNs); }
@@ -182,11 +186,12 @@ export class V1Producer {
     c.durable = negotiated.durableEvents; c.minor = negotiated.minor; c.phase = 'live';
     // Client frames after the hello carry the connection's minor; the decoder and the validator refuse any other.
     c.decoder = new FrameDecoder('client', {maxMinor: c.minor});
-    const out: Out[] = [this.envelope('welcome', {minor: c.minor, durableEvents: c.durable, limits: {...V1_LIMITS}, capabilities: {gameplayEvents: this.adapter.config.gameplayEvents, eventTypes: this.adapter.eventTypes()},
+    const out: Out[] = [this.envelope('welcome', {minor: c.minor, durableEvents: c.durable, limits: {...limitsForMinor(c.minor)}, capabilities: {gameplayEvents: this.adapter.config.gameplayEvents, eventTypes: this.adapter.eventTypes()},
       versions: structuredClone(this.adapter.config.versions), gameMode: this.adapter.gameMode}, nowNs)];
     c.validator = new AckValidator(this.source.pluginSessionId, c.durable, c.minor);
     if (this.retired) { out.push(this.end(this.retired, nowNs)!); return out; }
     // Connect the store before the gate opens, so that every record copied for this consumer is retained.
+    this.store.expire(nowNs, c.minor < 7);
     if (c.durable) this.store.connect();
     this.adapter.channel.gate = c.durable ? 'durable' : 'live';
     const {data, oldest} = this.stateData();

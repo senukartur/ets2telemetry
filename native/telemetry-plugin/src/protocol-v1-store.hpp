@@ -36,7 +36,7 @@ struct Outbound {
 // I1 the entries cover exactly [A + 1, N) in order, where A is the release point and N the next eventSeq;
 // I2 at most 256 entries and 1 MiB, events at most 255 entries, always room for one trailing gap record;
 // I3 a lost range extends a trailing gap record in place; I4 an ACK releases only whole entries (decision (c));
-// I5 disconnect retention converts every retained event into retentionExpired coverage without adding entries;
+// I5 expiry converts each expired event into retentionExpired coverage without adding entries;
 // I6 each eventSeq is written at most once per connection, in order, with its redelivered flag;
 // I7 A, N and the loss counters never decrease; I8 N stops at max_event_seq + 1 (sequence exhausted).
 class EventStore {
@@ -50,10 +50,10 @@ class EventStore {
   // Retains one event measured at admission with the worst-case envelope (OD-5 S3), or records it as lost with
   // queueCount (no entry), queueBytes (no bytes; queueCount wins when both apply) or retentionExpired (copied while a
   // durable consumer was connected, but stored after its retention window ended; OD-5 S4). `rejected` means misuse
-  // with no effect: an eventSeq other than N, an exhausted sequence, a size outside 1..16,384 bytes, or a store that
-  // never had a durable connection. The capture gate copies events only for a durable consumer; before the first one,
-  // events reach the store as offline or noDurableConsumer loss runs through lose() (OD-4).
-  Admission admit(const EventRecord&, std::size_t encoded_bytes, std::uint64_t now_ns);
+  // with no effect: an eventSeq other than N, an exhausted sequence, a size outside 1..16,384 bytes or a durable record before connect().
+  // A temporary record carries the legacy loss cause to use if an older consumer arrives.
+  Admission admit(const EventRecord&, std::size_t encoded_bytes, std::uint64_t now_ns,
+    std::optional<LossCause> temporary = std::nullopt);
   // Records the lost range [first, last] with one cause. `first` must equal N, and the lost times are both present
   // (first <= last) or both absent. Extends a trailing gap record in place, otherwise adds one in the reserved entry.
   // Returns false on misuse, with no effect.
@@ -65,9 +65,9 @@ class EventStore {
   void connect();
   // The durable consumer is gone: the retention window of 300,000 ms starts now.
   void disconnect(std::uint64_t now_ns);
-  // When the window has ended, converts every retained event into retentionExpired coverage, merged in place into one
-  // gap record whose retention time is `now_ns` (OD-5 S2). Gap records are never aged. Call it on every iteration.
-  void expire(std::uint64_t now_ns);
+  // Age the previous durable prefix from disconnect and temporary entries individually from occurrence.
+  // An older consumer must see the legacy gaps before its checkpoint.
+  void expire(std::uint64_t now_ns, bool legacy = false);
   // The next item after the last one written on this connection, or nullopt when the connection has written all
   // coverage or no durable consumer is connected. Returning the item marks it written (OD-5 S9). A gap record that
   // was extended after it was written yields a delta gap for the new tail only.
@@ -95,7 +95,7 @@ class EventStore {
  private:
   struct Entry {
     bool gap = false; std::uint64_t first = 0, last = 0; std::size_t bytes = 0; std::uint64_t since_ns = 0;
-    EventRecord event;
+    EventRecord event; std::optional<LossCause> temporary;
     LossCounts causes; std::optional<std::uint64_t> first_lost, last_lost;
     // Gap records only: the causes already written on this connection and the lost times of the unwritten tail.
     LossCounts written_causes; std::optional<std::uint64_t> tail_first_lost, tail_last_lost;
@@ -106,7 +106,7 @@ class EventStore {
   bool push_gap(std::uint64_t first, std::uint64_t last, const LossCounts&, std::optional<std::uint64_t> first_ns,
     std::optional<std::uint64_t> last_ns, std::uint64_t now_ns) noexcept;
   std::unique_ptr<Entry[]> entries_;
-  std::size_t head_ = 0, count_ = 0, bytes_ = 0;
+  std::size_t head_ = 0, count_ = 0, bytes_ = 0, expiry_reserve_ = 0;
   std::uint64_t acked_ = 0, next_ = 1;
   LossCounts loss_;
   bool connected_ = false, ever_connected_ = false; std::optional<std::uint64_t> deadline_;

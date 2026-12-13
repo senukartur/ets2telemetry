@@ -225,6 +225,18 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     const intervals = effects.flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval] : []);
     return {state, effects, refusals, view: tripView(state, 'ets2'), intervals, causes: intervals.map(interval => interval.detail?.cause)};
   }
+  it.each([[59_999, 'complete'], [60_000, 'partial']] as const)('checks a proven offline start from its own occurrence, %d ms', (ms, expected) => {
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), events = [s.event(r.started()), s.event(r.jobConfigured(job()))];
+    const message = s.checkpoint(job(), 2);
+    const result = steps([welcome(s, '0'), {kind: 'checkpoint', message}, reading(s, {ms: 1999 + ms}), ...events, s.event(r.delivered(), {advanceMs: ms + 100})]);
+    expect(result.view.lastClosed?.recordingCompleteness).toBe(expected);
+    expect(result.causes).toEqual([ms < 60_000 ? 'short-reconnect' : 'opened-before-attach']);
+  });
+  it('does not infer an observed start from an isolated offline configuration', () => {
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), config = s.event(r.jobConfigured(job())), message = s.checkpoint(job(), 1);
+    const result = steps([welcome(s, '0'), {kind: 'checkpoint', message}, config, reading(s, {ms: 2000})]);
+    expect(result.causes).toContain('opened-before-attach');
+  });
   /** A pause (event 3), one reading in it and a disconnection. */
   function lost(before: Partial<At> | null = {}) {
     const {s, trip, rows} = opened();

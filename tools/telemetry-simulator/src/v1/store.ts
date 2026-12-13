@@ -1,7 +1,7 @@
 // Protocol v1 producer event store model (ET-005b). A TypeScript mirror of the native ET-004b EventStore and its
 // invariants I1-I8 (docs/native-transport-v1.md#store-rules). Single-threaded and I/O-free; every time is an explicit
 // argument in the source monotonic clock (nanoseconds). It is a simulator model, not production code.
-import {GAP_RECORD_BYTES, MAX_EVENT_SEQ, V1_LIMITS, type EventOccurrence, type EventRecord, type LossCounts} from '../../../../packages/contracts/src/protocol-v1';
+import {GAP_RECORD_BYTES, MAX_EVENT_SEQ, V1_LIMITS, V1_OFFLINE_LIMITS, type EventOccurrence, type EventRecord, type LossCounts} from '../../../../packages/contracts/src/protocol-v1';
 
 export type LossCause = keyof LossCounts;
 /** The six loss causes in wire order. */
@@ -26,7 +26,9 @@ export interface EntryView {gap: boolean; first: bigint; last: bigint; bytes: nu
 export const MAX_SEQ = BigInt(MAX_EVENT_SEQ);
 const U64_MAX = 2n ** 64n - 1n;
 const RETENTION_NS = BigInt(V1_LIMITS.disconnectRetentionMs) * 1_000_000n;
+const OFFLINE_NS = BigInt(V1_OFFLINE_LIMITS.offlineRetentionMs) * 1_000_000n;
 interface Entry {
+  temporary?: {cause: LossCause; until: bigint};
   gap: boolean; first: bigint; last: bigint; bytes: number; sinceNs: bigint; event?: StoredEvent;
   causes: Counts; firstLost?: bigint; lastLost?: bigint;
   // Gap records only: the causes already written on this connection and the lost times of the unwritten tail.
@@ -47,7 +49,7 @@ function widen(t: {first?: bigint; last?: bigint}, first?: bigint, last?: bigint
  */
 export class EventStore {
   private entries: Entry[] = [];
-  private bytes = 0; private acked: bigint; private next: bigint; private loss = zeroCounts();
+  private reserve = 0; private bytes = 0; private acked: bigint; private next: bigint; private loss = zeroCounts();
   private connectedFlag = false; private everConnected = false; private deadline?: bigint;
   // Highest eventSeq written on the current connection, and on any connection before it.
   private sentThrough = 0n; private written = 0n; private writtenBefore = 0n;
@@ -61,7 +63,11 @@ export class EventStore {
   get everConnectedDurably(): boolean { return this.everConnected; }
   get nextEventSeq(): bigint { return this.next; }
   get releasePoint(): bigint { return this.acked; }
-  get retentionDeadlineNs(): bigint | undefined { return this.deadline; }
+  get retentionDeadlineNs(): bigint | undefined {
+    let next = this.deadline;
+    for (const e of this.entries) if (e.temporary && (next === undefined || e.temporary.until < next)) next = e.temporary.until;
+    return next;
+  }
   get entryCount(): number { return this.entries.length; }
   entry(index: number): EntryView {
     const e = this.entries[index]; return {gap: e.gap, first: e.first, last: e.last, bytes: e.bytes, sinceNs: e.sinceNs, causes: {...e.causes}};
@@ -85,15 +91,18 @@ export class EventStore {
    * Retains one event measured at admission with the worst-case envelope (OD-5 S3), or records it as lost with
    * queueCount, queueBytes (queueCount wins when both apply) or retentionExpired (stored after its window ended, OD-5 S4).
    */
-  admit(event: StoredEvent, encodedBytes: number, nowNs: bigint): Admission {
-    if (this.exhausted || !this.everConnected || event.eventSeq !== this.next || !Number.isInteger(encodedBytes) || encodedBytes < 1 || encodedBytes > V1_LIMITS.eventBytes) return 'rejected';
+  admit(event: StoredEvent, encodedBytes: number, nowNs: bigint, temporary?: LossCause): Admission {
+    if (this.exhausted || (!this.everConnected && !temporary) || event.eventSeq !== this.next || !Number.isInteger(encodedBytes) || encodedBytes < 1 || encodedBytes > V1_LIMITS.eventBytes) return 'rejected';
     const m = event.occurred.monotonicNs, observed = m.available ? BigInt(m.value) : undefined;
     let result: Admission, cause: LossCause;
-    if (!this.connectedFlag && this.deadline === undefined) { result = 'lostRetentionExpired'; cause = 'retentionExpired'; }
+    const until = (observed ?? nowNs) + OFFLINE_NS;
+    const reserve = temporary && !this.connectedFlag ? Math.max(0, GAP_RECORD_BYTES - encodedBytes) : 0;
+    if (temporary ? nowNs >= until : !this.connectedFlag && this.deadline === undefined) { result = 'lostRetentionExpired'; cause = 'retentionExpired'; }
     else if (this.entries.length + 2 > V1_LIMITS.retainedEntries) { result = 'lostQueueCount'; cause = 'queueCount'; }
-    else if (this.bytes + encodedBytes + GAP_RECORD_BYTES > V1_LIMITS.retainedBytes) { result = 'lostQueueBytes'; cause = 'queueBytes'; }
+    else if (this.bytes + this.reserve + encodedBytes + reserve + GAP_RECORD_BYTES > V1_LIMITS.retainedBytes) { result = 'lostQueueBytes'; cause = 'queueBytes'; }
     else {
-      this.entries.push({gap: false, first: event.eventSeq, last: event.eventSeq, bytes: encodedBytes, sinceNs: nowNs, event, causes: zeroCounts(), writtenCauses: zeroCounts()});
+      this.reserve += reserve;
+      this.entries.push({gap: false, ...(temporary && !this.connectedFlag ? {temporary: {cause: temporary, until}} : {}), first: event.eventSeq, last: event.eventSeq, bytes: encodedBytes, sinceNs: nowNs, event, causes: zeroCounts(), writtenCauses: zeroCounts()});
       this.bytes += encodedBytes; this.next = event.eventSeq + 1n; return 'retained';
     }
     return this.lose(event.eventSeq, event.eventSeq, cause, observed, observed, nowNs) ? result : 'rejected';
@@ -108,6 +117,8 @@ export class EventStore {
   }
   /** A durable consumer connected: cancels any retention window and starts the outbound cursor at A. */
   connect(): void {
+    for (const e of this.entries) delete e.temporary;
+    this.reserve = 0;
     this.connectedFlag = true; this.everConnected = true; this.deadline = undefined;
     this.sentThrough = this.acked; this.writtenBefore = this.written;
   }
@@ -116,21 +127,26 @@ export class EventStore {
     if (!this.connectedFlag) return;
     this.connectedFlag = false; this.deadline = nowNs > U64_MAX - RETENTION_NS ? U64_MAX : nowNs + RETENTION_NS;
   }
-  /** After the window, every retained event becomes retentionExpired coverage merged into one gap record (OD-5 S2). */
-  expire(nowNs: bigint): void {
-    if (this.connectedFlag || this.deadline === undefined || nowNs < this.deadline) return;
-    this.deadline = undefined;
-    if (this.entries.every(e => e.gap)) return;
-    let causes = zeroCounts(), expired = 0n; const times: {first?: bigint; last?: bigint} = {};
-    for (const e of this.entries) {
-      if (e.gap) { causes = plus(causes, e.causes); widen(times, e.firstLost, e.lastLost); continue; }
-      expired++;
-      const m = e.event!.occurred.monotonicNs; if (m.available) widen(times, BigInt(m.value), BigInt(m.value));
-    }
-    causes.retentionExpired += expired; this.loss.retentionExpired += expired;
-    const first = this.acked + 1n, last = this.next - 1n;
+  /** Expire durable entries as a group and temporary records by their individual age. */
+  expire(nowNs: bigint, legacy = false): void {
+    if (this.connectedFlag) return;
+    const expired = this.deadline !== undefined && nowNs >= this.deadline;
+    if (expired) this.deadline = undefined;
+    if (!expired && !this.entries.some(e => e.temporary && (legacy || e.temporary.until <= nowNs))) return;
+    const previous = this.entries;
     this.entries = []; this.bytes = 0;
-    this.pushGap(first, last, causes, times.first, times.last, nowNs);
+    for (const e of previous) {
+      if (!e.gap && (e.temporary ? legacy || e.temporary.until <= nowNs : expired)) {
+        const cause = legacy && e.temporary ? e.temporary.cause : 'retentionExpired';
+        const m = e.event!.occurred.monotonicNs, time = m.available ? BigInt(m.value) : undefined;
+        if (e.temporary) this.reserve -= Math.max(0, GAP_RECORD_BYTES - e.bytes);
+        this.loss[cause]++;
+        if (!this.pushGap(e.first, e.last, {...zeroCounts(), [cause]: 1n}, time, time, nowNs)) throw new Error('Expiry gap exceeded quota');
+      } else if (e.gap && this.entries.at(-1)?.gap) {
+        this.pushGap(e.first, e.last, e.causes, e.firstLost, e.lastLost, nowNs);
+        this.entries.at(-1)!.sinceNs = nowNs;
+      } else { this.entries.push(e); this.bytes += e.bytes; }
+    }
   }
   /** The next item after the last one written on this connection; returning it marks it written (OD-5 S9). */
   nextOutbound(): Outbound | undefined {
