@@ -583,7 +583,7 @@ function queueNotConnected(slot: GameSlot, trip: OpenTrip, interval: Omit<Comple
 
 /** The not-connected interval of a connection loss; `odometerDeltaM` is null while no reading after it is known. */
 function queueLoss(slot: GameSlot, trip: OpenTrip, loss: ConnectionLoss, endNs: Uint64 | null, delta: number | null) {
-  queueNotConnected(slot, trip, loss.openedEventSeq !== null ? {detail: {cause: 'opened-before-attach', atEventSeq: loss.openedEventSeq}}
+  queueNotConnected(slot, trip, loss.restart === true ? {detail: {cause: 'consumer-restart'}} : loss.openedEventSeq !== null ? {detail: {cause: 'opened-before-attach', atEventSeq: loss.openedEventSeq}}
     : {...lossBounds(loss, endNs), detail: {cause: 'disconnected', odometerDeltaM: delta}});
 }
 function lossBounds(loss: ConnectionLoss, endNs: Uint64 | null): Pick<CompletenessInterval, 'startUtcMs' | 'startMonotonicNs' | 'endMonotonicNs' | 'sourceClockId'> {
@@ -597,7 +597,7 @@ function recordLoss(session: SessionState, slot: GameSlot, loss: ConnectionLoss 
   if (trip === null || trip.tripUuid !== loss.tripUuid) return;
   session.reconnectRefused = {reason, connection: `${session.pluginSessionId}:${loss.endNs}`};
   queueLoss(slot, trip, loss, loss.endNs, loss.read === null ? null : odometerDeltaM(loss.reading, loss.read));
-  if (loss.read === null && loss.openedEventSeq === null) session.bridge = {tripUuid: trip.tripUuid, before: loss.reading};
+  if (loss.read === null && loss.openedEventSeq === null && loss.restart !== true) session.bridge = {tripUuid: trip.tripUuid, before: loss.reading};
 }
 /**
  * Decides a connection loss whose events were all retained, at the source time where it ends for its trip. Below
@@ -610,7 +610,7 @@ function decideReconnect(session: SessionState, slot: GameSlot, loss: PendingRec
   if (trip === null || trip.tripUuid !== loss.tripUuid) return;
   if (isLongRun(runningNs)) { recordLoss(session, slot, loss, 'running-time'); return; }
   queueAnnotations(slot, [{kind: 'completeness.add', interval: {tripUuid: trip.tripUuid, kind: 'discontinuity', ...lossBounds(loss, loss.endNs),
-    detail: {cause: 'short-reconnect', annotation: true, runningMs: Number(runningNs / 1_000_000n), odometerDeltaM: end === null ? null : odometerDeltaM(before, end), recoveredThroughEventSeq: loss.through}}}]);
+    detail: {cause: 'short-reconnect', annotation: true, ...(loss.restart === true ? {restart: true} : {}), runningMs: Number(runningNs / 1_000_000n), odometerDeltaM: end === null ? null : odometerDeltaM(before, end), recoveredThroughEventSeq: loss.through}}}]);
   if (before === null || end === null || !loss.active || trip.phase !== 'active') return;
   const jump = advanceGameTime(null, before, end).jump;
   // Readings after `end` may have been counted already, so a refuel across the loss is an episode of its own.
@@ -682,10 +682,17 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
         endedUtcMs: Math.max(seed.lastObservedUtcMs ?? seed.startedUtcMs, seed.startedUtcMs)});
       continue;
     }
-    // A cold start inside the trip's own session: it resumes, partial, because the consumer was not running (T13).
+    // A cold start inside the trip's own session resumes the trip. The service was away since the session's newest stored
+    // reading, so this is a connection loss from there, decided like any other one (T13).
     slot.trip = seedTrip(seed);
     if (seed.lastObservedUtcMs !== undefined) session.lastUtcMs = seed.lastObservedUtcMs;
-    queueNotConnected(slot, slot.trip, {detail: {cause: 'consumer-restart'}});
+    const resume = seed.resume, loss: PendingReconnect = {utcMs: resume === undefined ? null : Math.max(resume.utcMs, seed.startedUtcMs),
+      monotonicNs: resume?.monotonicNs ?? null, clockId: resume?.clockId ?? null, tripUuid: seed.tripUuid, openedEventSeq: null, reading: null, active: false,
+      runClock: resume?.runClock ?? {clockId: welcome.capture.clockId, running: true, markNs: '0', runningNs: '0'}, undecided: false, restart: true,
+      endNs: welcome.capture.monotonicNs, through: null, read: null};
+    const refused: ReconnectRefusal | null = resume === undefined ? 'no-earlier-reading' : resume.loadCheck ? 'load-check' : resume.runClock === null ? 'event-time'
+      : resume.runClock.clockId !== welcome.capture.clockId ? 'source-clock-changed' : null;
+    if (refused === null) session.reconnect = loss; else recordLoss(session, slot, loss, refused);
   }
   return {ok: true, state: draft, effects: []};
 }

@@ -1,5 +1,5 @@
 import {recordTrailerBaseline} from './sqlite/trailer-baselines';
-import type {TrailerBaselineInput} from './api';
+import type {ResumePoint, TrailerBaselineInput} from './api';
 import type {CargoOpening, FillCargoClassification, FillCargoResult} from './api';
 import type {UploadSyncCommands} from './upload-sync';
 import * as sync from './sqlite/upload-sync';
@@ -74,6 +74,7 @@ export class Storage {
   committedThrough(pluginSessionId: string): Result<Uint64> { return attempt(() => reads.committedThrough(this.connection, pluginSessionId)); }
   getSession(pluginSessionId: string): Result<SessionRecord> { return attempt(() => reads.getSession(this.connection, pluginSessionId)); }
   getEvent(pluginSessionId: string, eventSeq: Uint64): Result<EventRow | undefined> { return attempt(() => reads.getEvent(this.connection, pluginSessionId, eventSeq)); }
+  resumePoint(tripUuid: string): Result<ResumePoint | null> { return attempt(() => reads.resumePoint(this.connection, tripUuid)); }
   listEvents(pluginSessionId: string, page?: {afterEventSeq?: Uint64; limit?: number}): Result<EventRow[]> { return attempt(() => reads.listEvents(this.connection, pluginSessionId, page)); }
   getTrip(tripUuid: string): Result<TripRecord | undefined> { return attempt(() => reads.getTrip(this.connection, tripUuid)); }
   listTrips(page?: TripPage): Result<TripList> { return attempt(() => reads.listTrips(this.connection, page)); }

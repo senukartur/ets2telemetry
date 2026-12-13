@@ -37,6 +37,12 @@ export interface TripSeed {
   /** Newest v1 configuration revision witnessed by a stored event at or after opening the trip. */
   configurationRevision?: Uint64;
   awaitingOutcome?: boolean;
+  /**
+   * The session's newest stored reading and the running simulation since it (storage `resumePoint`). Without it a
+   * resumed trip cannot tell how long the service was away, so the restart is a loss. `loadCheck`: the trip waits for a
+   * load or reload check whose state the stopped service did not store, so the restart is a loss too.
+   */
+  resume?: {utcMs: number; monotonicNs: Uint64; clockId: string; runClock: RunClock | null; loadCheck: boolean};
 }
 
 /**
@@ -72,7 +78,7 @@ export type TripErrorCode = 'ORDER_VIOLATION' | 'COVERAGE_MISMATCH' | 'UNKNOWN_S
  * Why a connection loss within a plugin session was recorded as `not-connected` instead of a short one without losses
  * (docs/trips.md, short connection losses). Diagnostics only: no effect, interval or completeness depends on it.
  */
-export type ReconnectRefusal = 'no-earlier-reading' | 'source-clock-changed' | 'checkpoint-coverage' | 'event-before-reading' | 'event-time' | 'event-gap' | 'running-time';
+export type ReconnectRefusal = 'no-earlier-reading' | 'load-check' | 'source-clock-changed' | 'checkpoint-coverage' | 'event-before-reading' | 'event-time' | 'event-gap' | 'running-time';
 /** `connection` names the refused connection: stepping the same welcome again, after a restored state, gives the same value. */
 export interface RefusedReconnect {reason: ReconnectRefusal; connection: string}
 /** `reconnectRefused` is present only on the step that decided a refusal for the open trip. */
@@ -206,6 +212,8 @@ export interface ConnectionLoss {
   /** The trip's running simulation time since its last reading, or since it opened during the loss; null without a reading. */
   runClock: RunClock | null;
   undecided: boolean;
+  /** The service restarted during the loss: its trip resumed from storage, with no reading kept. */
+  restart?: boolean;
 }
 export interface PendingReconnect extends ConnectionLoss {
   runClock: RunClock;

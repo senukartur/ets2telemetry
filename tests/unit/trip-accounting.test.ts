@@ -23,6 +23,9 @@ const uuid = (session: string, eventSeq: string) => {
 const at = (seconds: number) => BASE_UTC + seconds * 1_000;
 const ns = (ms: number) => (1_000_000_000_000n + BigInt(ms) * 1_000_000n).toString();
 const paused = {simulation: 'paused'} as const;
+const OTHER_CLOCK = '30000000-0000-4000-8000-0000000000ff';
+/** The source clock of every Script of ETS2_A. */
+const SCRIPT_CLOCK = new Script(ETS2_A).clockId;
 const UNKNOWN_MODE = {mode: 'unknown', method: 'none', confidence: 'none'} as const;
 const open = (tripUuid: string, startedUtcMs: number): TripEffect =>
   ({kind: 'trip.open', tripUuid, game: 'ets2', gameMode: UNKNOWN_MODE, jobConfiguration: 'this-event', recordingCompleteness: 'unknown', startedUtcMs});
@@ -394,6 +397,47 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     stale.data.status.delivery.nextEventSeq = '3';
     const result = steps([welcome(s), {kind: 'checkpoint', message: stale}, reading(s, {ms: 6000, ...stationary, odometer: 10_300}), s.event(r.started())], state);
     expect(result.intervals).toMatchObject([{kind: 'not-connected', detail: {cause: 'disconnected', odometerDeltaM: 300}}]);
+  });
+  /** A new service in the session of the trip opened at eventSeq 2, resumed from a stored reading at 2 s while running. */
+  function restarted(resume: Partial<NonNullable<TripSeed['resume']>> | null = {}) {
+    // The new service's events are labelled after the stored reading.
+    const s = new Script(ETS2_A, 'ets2', {utcMs: at(70)}), trip = uuid(ETS2_A, '2'), mark = ns(2000);
+    const seed: TripSeed = {tripUuid: trip, pluginSessionId: ETS2_A, game: 'ets2', jobKey: jobKey(job()), startedUtcMs: at(2), recordingCompleteness: 'unknown', observedDistanceM: 500,
+      ...(resume === null ? {} : {resume: {utcMs: at(2), monotonicNs: mark, clockId: s.clockId, runClock: {clockId: s.clockId, running: true, markNs: mark, runningNs: '0'}, loadCheck: false, ...resume}})};
+    s.next = 3n;
+    return {s, trip, seed};
+  }
+  it.each([[61_999, 'complete'], [62_000, 'partial']] as const)('decides a service restart within the session like a connection loss: first reading at %d ms (REG-012)', (ms, completeness) => {
+    const {s, trip, seed} = restarted();
+    const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), reading(s, {ms, odometer: 2200, fuel: 399}), s.event(r.delivered())]);
+    expect([result.view.lastClosed?.recordingCompleteness, result.refusals]).toEqual(completeness === 'complete' ? ['complete', []] : ['partial', ['running-time']]);
+    // No reading before the restart is kept, so the recorder's own totals start again after it (docs/trips.md, cold start).
+    expect(result.intervals).toEqual([completeness === 'complete'
+      ? {tripUuid: trip, kind: 'discontinuity', startUtcMs: at(2), startMonotonicNs: ns(2000), sourceClockId: s.clockId,
+        detail: {cause: 'short-reconnect', annotation: true, restart: true, runningMs: 59_999, odometerDeltaM: null, recoveredThroughEventSeq: '2'}}
+      : {tripUuid: trip, kind: 'not-connected', detail: {cause: 'consumer-restart'}}]);
+    expect(result.view.lastClosed?.observedDistanceM).toEqual({state: 'value', value: 500});
+  });
+  it.each([[30_000, 'complete'], [62_000, 'partial']] as const)('passes an undecided restart to the next connection: first reading at %d ms (REG-012)', (ms, completeness) => {
+    const {s, trip, seed} = restarted();
+    const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s), reading(s, {ms, odometer: 2200, fuel: 399}), s.event(r.delivered())]);
+    expect([result.view.lastClosed?.recordingCompleteness, result.intervals.map(interval => [interval.kind, interval.detail])]).toEqual([completeness, [completeness === 'complete'
+      ? ['discontinuity', {cause: 'short-reconnect', annotation: true, restart: true, runningMs: ms - 2000, odometerDeltaM: null, recoveredThroughEventSeq: '2'}]
+      : ['not-connected', {cause: 'consumer-restart'}]]]);
+  });
+  it('counts only the running time of a restart: a long pause in the stored events is not driving (REG-012)', () => {
+    const {s, seed} = restarted({runClock: {clockId: SCRIPT_CLOCK, running: false, markNs: ns(3000), runningNs: '1000000000'}});
+    const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), reading(s, {ms: 600_000, simulation: 'paused'}), s.event(r.delivered())]);
+    expect([result.view.lastClosed?.recordingCompleteness, result.causes, result.intervals[0]?.detail?.runningMs]).toEqual(['complete', ['short-reconnect'], 1000]);
+  });
+  it.each([
+    ['no-earlier-reading', null], ['load-check', {loadCheck: true}], ['event-time', {runClock: null}],
+    ['source-clock-changed', {clockId: OTHER_CLOCK, runClock: {clockId: OTHER_CLOCK, running: true, markNs: ns(2000), runningNs: '0'}}]
+  ] as const)('keeps a service restart a loss when it cannot be measured: %s (REG-012)', (reason, resume) => {
+    const {s, trip, seed} = restarted(resume);
+    const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), reading(s, {ms: 3000, odometer: 1000, fuel: 400}), s.event(r.delivered())]);
+    expect([result.view.lastClosed?.recordingCompleteness, result.refusals, result.intervals]).toEqual(['partial', [reason],
+      [{tripUuid: trip, kind: 'not-connected', detail: {cause: 'consumer-restart'}}]]);
   });
 });
 

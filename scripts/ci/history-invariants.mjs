@@ -10,10 +10,11 @@
 // - I2 no acknowledged-but-lost events: docs/storage.md, "Storage API" (coverage is the contiguous committed prefix of
 //   events and gap rows; an ACK may be built only from that value) and protocol v1 §10.
 // - I3 no falsely complete trip: docs/trips.md, "What complete means (T13)": complete only when its gameplay outcome closes
-//   it after a clean window; a late attach, a replayed configuration, a reconnection or consumer restart, an event loss
-//   and every non-annotation interval make it partial, while annotations (`detail.annotation: true`) never downgrade.
-//   Protocol v1 §5: an event is `redelivered` when it was already written to an earlier connection, so a window that
-//   holds a first-stored redelivered event spans a reconnection or a replayed configuration. docs/storage.md "Overlapping
+//   it after a clean window; a late attach, an event loss and every non-annotation interval make it partial, while
+//   annotations (`detail.annotation: true`) never downgrade. A short connection loss or service restart is such an
+//   annotation (`short-reconnect`), and the events retained during it count up to its `recoveredThroughEventSeq`.
+//   Protocol v1 §5: an event is `redelivered` when it was already written to an earlier connection, so a first-stored
+//   redelivered event in the window must lie within a short loss of the trip. docs/storage.md "Overlapping
 //   gap rows": the lost eventSeqs are the gap ranges minus the eventSeqs that have an event row, so a window in which
 //   every eventSeq has an event row has no loss.
 // - I4 a sound file: docs/storage.md, durability and backups (`integrity_check` is `ok`, `foreign_key_check` is empty).
@@ -119,13 +120,15 @@ function i3(rows, add) {
     if (to < from) { fail('a complete trip closes after it opens'); continue; }
     // The walk is linear in the window and stops after four offending eventSeqs, enough to name the violation.
     const missing = [], redelivered = [];
+    const recovered = rows.intervals.filter(i => i.tripUuid === t.tripUuid && i.annotation && typeof i.recoveredThroughEventSeq === 'string')
+      .reduce((max, i) => big(i.recoveredThroughEventSeq) > max ? big(i.recoveredThroughEventSeq) : max, 0n);
     for (let seq = from; seq <= to && missing.length + redelivered.length < 4; seq++) {
       const event = events.get(eventKey(t.pluginSessionId, seq));
       if (!event) missing.push({pluginSessionId: t.pluginSessionId, eventSeq: seq.toString()});
-      else if (event.firstRedelivered) redelivered.push(event);
+      else if (event.firstRedelivered && seq > recovered) redelivered.push(event);
     }
     if (missing.length) fail('every eventSeq between the opening and the outcome of a complete trip is a stored event (no event loss)', missing);
-    if (redelivered.length) fail('no event in the window of a complete trip was first stored from a redelivery (reconnection, restart or replay)', redelivered);
+    if (redelivered.length) fail('no event in the window of a complete trip was first stored from a redelivery (reconnection, restart or replay) unless a short loss of the trip recovered it', redelivered);
   }
 }
 

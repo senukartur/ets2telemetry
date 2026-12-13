@@ -6,7 +6,7 @@ import {isJournalSnapshotCursor} from '../../../contracts/src/journal';
 import type Database from 'better-sqlite3';
 import type {GameMode} from '../../../contracts/src/protocol-v1';
 import {
-  ACCEPTED_ORIGIN, MAX_EVENT_PAGE, MAX_SAMPLE_BATCH, MAX_TRIP_PAGE, type EventRow, type Purpose, type SampleRecord, type SessionRecord, type StorageInfo, type TripList,
+  ACCEPTED_ORIGIN, MAX_EVENT_PAGE, MAX_SAMPLE_BATCH, MAX_TRIP_PAGE, RESUME_EVENT_LIMIT, type EventRow, type ResumePoint, type Purpose, type SampleRecord, type SessionRecord, type StorageInfo, type TripList,
   type TripPage, type TripRecord, type Uint64
 } from '../api';
 import {fromAvailability, fromMask, fromU64Key, isUuid, SAMPLE_FIELDS, toReal, toSafeNumber, u64Key} from '../codec';
@@ -16,6 +16,7 @@ import type {StorageConnection} from './connection';
 import {jobValues} from './journal';
 import {statement} from './writes';
 import {samplePowertrain} from './truck-energy';
+import {switchRunClock} from '../../../telemetry-core/src/trips/accounting';
 
 const U32 = 4_294_967_295;
 function limit(value: unknown, max: number): number {
@@ -125,6 +126,36 @@ export function listTrips(conn: StorageConnection, page: TripPage = {}): TripLis
   const rows = statement(db, 'SELECT * FROM trips WHERE id > ? AND (? IS NULL OR game = ?) AND (? IS NULL OR outcome = ?) ORDER BY id LIMIT ?')
     .all(BigInt(page.cursor ?? '0'), game, game, outcome, outcome, max) as Record<string, unknown>[];
   return {trips: rows.map(r => tripRecord(db, r)), nextCursor: rows.length === max ? String(rows[rows.length - 1].id) : null};
+}
+
+/**
+ * The newest sample of the trip's session and the running time since it (ResumePoint); null when the session has no
+ * sample. The stored events after the sample are the ones after the newest event on its clock at or before its source
+ * time; they are read newest first, at most RESUME_EVENT_LIMIT + 1, and stepped in stream order.
+ */
+export function resumePoint(conn: StorageConnection, tripUuid: string): ResumePoint | null {
+  const db = conn.reader();
+  if (!isUuid(tripUuid)) fail('INVALID_INPUT');
+  const trip = statement(db, 'SELECT id, plugin_session_ref FROM trips WHERE trip_uuid = ?').get(tripUuid) as {id: bigint; plugin_session_ref: bigint} | undefined;
+  if (trip === undefined) fail('UNKNOWN_TRIP');
+  const id = trip.plugin_session_ref;
+  const sample = statement(db, 'SELECT utc_ms, source_clock_ref, monotonic_ns FROM samples WHERE plugin_session_ref = ? ORDER BY plugin_session_ref DESC, id DESC LIMIT 1')
+    .get(id) as Record<string, unknown> | undefined;
+  if (sample === undefined) return null;
+  const clockRef = sample.source_clock_ref, at = String(sample.monotonic_ns), clockId = String(statement(db, 'SELECT clock_uuid FROM clocks WHERE id = ?').pluck().get(clockRef));
+  const recent = statement(db, `SELECT source_clock_ref, occurred_monotonic_ns, occurred_simulation FROM events WHERE plugin_session_id = ?
+    ORDER BY plugin_session_id DESC, event_seq DESC LIMIT ?`).all(id, RESUME_EVENT_LIMIT + 1) as Record<string, unknown>[];
+  const base = recent.findIndex(e => e.source_clock_ref === clockRef && e.occurred_monotonic_ns !== null && BigInt(e.occurred_monotonic_ns as string) <= BigInt(at));
+  const after = (base === -1 ? recent : recent.slice(0, base)).reverse();
+  let runClock: ResumePoint['runClock'] = base === -1 && recent.length > RESUME_EVENT_LIMIT ? null : {clockId, running: true, markNs: at, runningNs: '0'};
+  for (const event of after) {
+    if (runClock === null) break;
+    if (event.source_clock_ref !== clockRef || event.occurred_monotonic_ns === null) runClock = null;
+    else runClock = switchRunClock(runClock, clockId, BigInt(event.occurred_monotonic_ns as string).toString(), event.occurred_simulation as 'running' | 'paused' | 'unavailable');
+  }
+  const loadCheck = Number(statement(db, `SELECT EXISTS (SELECT 1 FROM completeness_intervals WHERE trip_ref = ?
+    AND json_extract(detail_json, '$.cause') IN ('opened-at-load', 'save-load'))`).pluck().get(trip.id)) === 1;
+  return {utcMs: toSafeNumber(sample.utc_ms), sourceClockId: clockId, monotonicNs: at, runClock, loadCheck};
 }
 
 /** Samples of one trip or one session in insertion order, at most 3,600 per page. `afterId` is the last `id` read. */

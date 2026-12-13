@@ -15,6 +15,7 @@ import type {
   TripRecord, Uint64
 } from '../api';
 import {JOURNAL_ANSWER_INVALID, MAX_RESOLVE_MEMBERSHIPS} from '../api';
+import type {ResumePoint} from '../api';
 import {ERROR_MESSAGES} from '../errors';
 import type {CargoOpening, FillCargoClassification, FillCargoResult} from '../api';
 import {isCargoOpening, isFillCargoClassification} from '../cargo-classification';
@@ -45,6 +46,7 @@ export interface StorageCommands extends UploadSyncCommands, QualificationComman
   observeHardMode: {args: {game: 'ets2' | 'ats'; observation: HardModeObservation; fresh: boolean}; value: undefined};
   committedThrough: {args: {pluginSessionId: string}; value: Uint64};
   getSession: {args: {pluginSessionId: string}; value: SessionRecord};
+  resumePoint: {args: {tripUuid: string}; value: ResumePoint | null};
   getEvent: {args: {pluginSessionId: string; eventSeq: Uint64}; value: EventRow | undefined};
   listEvents: {args: {pluginSessionId: string; page?: {afterEventSeq?: Uint64; limit?: number}}; value: EventRow[]};
   getTrip: {args: {tripUuid: string}; value: TripRecord | undefined};
@@ -79,7 +81,7 @@ export type ParsedResponse = StorageResponse | {type: 'storage.response'; id: nu
 
 export const COMMAND_NAMES: readonly CommandName[] = Object.freeze([
   ...QUALIFICATION_COMMAND_NAMES,
-  ...UPLOAD_SYNC_NAMES, 'recordTrailerBaseline', 'observeHardMode', 'open', 'upsertSession', 'commitEvent', 'commitGap', 'appendSamples', 'recordCompleteness', 'openAttachedTrip', 'fillCargoClassification', 'resolvePendingMemberships', 'committedThrough', 'getSession', 'getEvent',
+  ...UPLOAD_SYNC_NAMES, 'recordTrailerBaseline', 'observeHardMode', 'open', 'upsertSession', 'commitEvent', 'commitGap', 'appendSamples', 'recordCompleteness', 'openAttachedTrip', 'fillCargoClassification', 'resolvePendingMemberships', 'committedThrough', 'getSession', 'resumePoint', 'getEvent',
   'listEvents', 'getTrip', 'deleteTrip', 'listTrips', 'listSamples', 'storageInfo', 'beginUploadProjection', 'advanceUploadProjection', 'getUploadProjectionPreparation', 'releaseUploadProjection', 'readUploadProjectionPage', 'journalTrips', 'journalTrip', 'journalEvents', 'journalIntervals', 'close'
 ] as const);
 
@@ -213,6 +215,10 @@ function validValue(command: StorageCommand, value: unknown): boolean {
     return isRecord(value) && ['committed', 'duplicate', 'conflict', 'covered'].includes(value.status as string) && isUint64(value.committedThroughEventSeq)
       && (value.previouslyCoveredThrough === undefined || isUint64(value.previouslyCoveredThrough)) && (name === 'commitGap' || value.status !== 'covered');
   case 'committedThrough': return isUint64(value);
+  case 'resumePoint': return value === null || isRecord(value) && Object.keys(value).sort().join(',') === 'loadCheck,monotonicNs,runClock,sourceClockId,utcMs'
+    && typeof value.loadCheck === 'boolean' && typeof value.utcMs === 'number' && Number.isSafeInteger(value.utcMs) && isText(value.sourceClockId) && isUint64(value.monotonicNs)
+    && (value.runClock === null || isRecord(value.runClock) && Object.keys(value.runClock).sort().join(',') === 'clockId,markNs,running,runningNs'
+      && value.runClock.clockId === value.sourceClockId && typeof value.runClock.running === 'boolean' && isUint64(value.runClock.markNs) && isUint64(value.runClock.runningNs));
   // ET-016 PR-7: the recorder adopts a late-attach trip only on one of these two statuses (T3).
   case 'openAttachedTrip': return isRecord(value) && Object.keys(value).length === 1 && (value.status === 'committed' || value.status === 'duplicate');
   case 'fillCargoClassification': return value === 'filled' || value === 'unchanged' || value === 'retired';

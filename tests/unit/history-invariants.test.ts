@@ -165,6 +165,13 @@ describe('history invariants over hand-written rows', () => {
       const rows = changed(r => { r.events = r.events.map(e => e.pluginSessionId === S && e.eventSeq === '3' ? {...e, firstRedelivered: true} : e); });
       expect(broken(rows)).toEqual(['I3']);
     });
+    it('a redelivered event that a short loss of the trip recovered is not a violation, a later one is', () => {
+      const loss = (through: string) => changed(r => {
+        r.events = r.events.map(e => e.pluginSessionId === S && e.eventSeq === '3' ? {...e, firstRedelivered: true} : e);
+        r.intervals.push({tripUuid: A, pluginSessionId: S, kind: 'discontinuity', firstEventSeq: null, lastEventSeq: null, annotation: true, recoveredThroughEventSeq: through});
+      });
+      expect([broken(loss('3')), broken(loss('2'))]).toEqual([[], ['I3']]);
+    });
     it('a redelivered event outside the window of a complete trip is not a violation', () => {
       const rows = changed(r => { r.events = r.events.map(e => e.pluginSessionId === S && e.eventSeq === '6' ? {...e, firstRedelivered: true} : e); });
       expect(broken(rows)).toEqual([]);

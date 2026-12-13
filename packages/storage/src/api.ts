@@ -299,6 +299,19 @@ export type CommitStatus = 'committed' | 'duplicate' | 'conflict' | 'covered';
  * committing (the single writer keeps it unchanged until the commit) and check it against previouslyCoveredThrough.
  */
 export interface CommitResult {status: CommitStatus; committedThroughEventSeq: Uint64; previouslyCoveredThrough?: Uint64}
+/**
+ * Where a service that starts inside a running plugin session resumes an open trip (docs/trips.md, cold start): the
+ * newest stored sample of the trip's session and the running simulation time since it, switched by the stored events
+ * after it in stream order (T17). `runClock` is null when one of those events has no source time or another source
+ * clock, or when more than RESUME_EVENT_LIMIT of them follow the sample. `loadCheck` is true when the trip has an
+ * `opened-at-load` or `save-load` interval: the check of a loaded job at its outcome uses state that is not stored.
+ */
+export interface ResumePoint {
+  utcMs: number; sourceClockId: string; monotonicNs: Uint64;
+  runClock: {clockId: string; running: boolean; markNs: Uint64; runningNs: Uint64} | null;
+  loadCheck: boolean;
+}
+export const RESUME_EVENT_LIMIT = 256;
 /** In-process test hooks of commitEvent, commitGap and appendSamples (ET-015b); never part of a worker message. */
 export interface CommitOptions {testHooks?: {beforeCommit?: () => void}}
 

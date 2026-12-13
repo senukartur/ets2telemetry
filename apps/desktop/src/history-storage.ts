@@ -318,6 +318,7 @@ export function recorderClient(storage: {readonly client: StorageClient | undefi
     journalTrip: uuid => storage.client?.journalTrip(uuid) ?? closed(),
     upsertSession: input => storage.client?.upsertSession(input) ?? closed(),
     committedThrough: session => storage.client?.committedThrough(session) ?? closed(),
+    resumePoint: session => storage.client?.resumePoint(session) ?? closed(),
     commitEvent: input => storage.client?.commitEvent(input) ?? closed(),
     commitGap: input => storage.client?.commitGap(input) ?? closed(),
     recordCompleteness: (session, interval, options) => storage.client?.recordCompleteness(session, interval, options) ?? closed(),

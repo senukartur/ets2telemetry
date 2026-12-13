@@ -36,8 +36,12 @@ export function readHistoryRows(file: string): HistoryRows {
       .map(r => ({pluginSessionId: String(r.session), eventSeq: required(r.seq), tripUuid: r.trip === null ? null : String(r.trip), attribution: String(r.attribution)}));
     const intervals = all(`SELECT t.trip_uuid AS trip, s.plugin_session_uuid AS session, c.kind, c.first_event_seq AS first, c.last_event_seq AS last, c.detail_json AS detail
       FROM completeness_intervals c JOIN plugin_sessions s ON s.id = c.plugin_session_ref LEFT JOIN trips t ON t.id = c.trip_ref ORDER BY c.id`)
-      .map(r => ({tripUuid: r.trip === null ? null : String(r.trip), pluginSessionId: String(r.session), kind: String(r.kind), firstEventSeq: key(r.first), lastEventSeq: key(r.last),
-        annotation: r.detail !== null && (JSON.parse(String(r.detail)) as {annotation?: unknown}).annotation === true}));
+      .map(r => {
+        const detail = r.detail === null ? null : JSON.parse(String(r.detail)) as {annotation?: unknown; cause?: unknown; recoveredThroughEventSeq?: unknown};
+        return {tripUuid: r.trip === null ? null : String(r.trip), pluginSessionId: String(r.session), kind: String(r.kind), firstEventSeq: key(r.first), lastEventSeq: key(r.last),
+          annotation: detail !== null && detail.annotation === true,
+          recoveredThroughEventSeq: detail?.cause === 'short-reconnect' && typeof detail.recoveredThroughEventSeq === 'string' ? detail.recoveredThroughEventSeq : null};
+      });
     const samples = all(`SELECT s.plugin_session_uuid AS session, k.clock_uuid AS clock, m.monotonic_ns AS ns
       FROM samples m JOIN plugin_sessions s ON s.id = m.plugin_session_ref JOIN clocks k ON k.id = m.source_clock_ref ORDER BY m.id`)
       .map(r => ({pluginSessionId: String(r.session), sourceClockId: String(r.clock), monotonicNs: required(r.ns)}));
