@@ -922,3 +922,7 @@ A delivered ATS trip with a 42-second sample gap reached the Dashboard with part
 ## Reading gaps under a minute — November 28, 2026
 
 A delivered ATS trip became partial because the game stopped rendering frames for about six seconds after a menu, which the owner attributes to a graphics mod; the truck moved 13 m in that time. The owner decided that a stretch of under a minute without readings is not a loss, even when the truck moved: `READING_HOLE_SECONDS` rises from 5 s to 60 s for the trip's recording completeness and for engine-1 distance and fuel. The step across such a stretch is an ordinary step, so a jump, a truck change or a transfer inside it is still found. The 60 s value is the owner's choice, not a measurement. Refuel amounts and save-load proofs keep their 5 s rule, and stored trips are not repaired. See [readings accounting](docs/trips.md#readings-accounting-t16-t17).
+
+## Short connection losses — December 12, 2026
+
+The owner asked for fewer partial trips, even with weaker rules, after a delivered ATS trip that looked whole was recorded as partial because of a three-second connection loss in a pause. The approved first step: a connection loss within one plugin session is not a loss of coverage when no event is lost and less than 60 s of running simulation pass without a connection. This replaces the rule that required a proven unchanged pause. A lost event, a longer loss and an application restart still make the trip partial. Stored trips are not recalculated. See [short connection losses](docs/trips.md#what-complete-means-t13).

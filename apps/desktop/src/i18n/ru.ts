@@ -334,6 +334,7 @@ export const RU_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   "copy.loaded-job-unverified": "не удалось подтвердить начало загруженного заказа",
   "copy.loaded-job-coverage-confirmed": "рейс наблюдался полностью",
   "copy.paused-reconnect": "соединение восстановлено во время подтверждённой паузы",
+  "copy.short-reconnect": "короткая потеря связи, все события получены",
   "copy.telemetry-service-restarted": "сервис телеметрии перезапущен",
   "copy.readings-missing": "нет показаний",
   "copy.truck-changed": "грузовик сменён",

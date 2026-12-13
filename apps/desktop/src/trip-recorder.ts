@@ -54,7 +54,7 @@ const COUNTED: Partial<Record<CompletenessKind, 'eventLoss' | 'notConnected' | '
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** ET-015c: `onChange` is called after every change the recording status may show: trip state, losses or dropped samples. */
 export interface TripRecorderOptions {onChange?: () => void;
-  /** Diagnostics: a reconnection left the open trip with a `not-connected` interval, and why its pause was not verified. */
+  /** Diagnostics: a reconnection left the open trip with a `not-connected` interval, and why the connection loss was not a short one. */
   onReconnectRefused?: (game: TripGame, refused: RefusedReconnect) => void;
   profileEvidence?: () => ProfileObservation | undefined; profileStatus?: () => ProfileObserverStatus; hardModeEvidence?: () => HardModeObservation; onHardModeTrip?: (details: HardModeDetails | null) => void; cargoLookup?: (source: SourceIdentity, cargoId: string) => CargoLookup | undefined}
 /**
@@ -422,19 +422,16 @@ export class TripRecorderSink implements DurableSink {
       openTrips = seeds.value;
     }
     let next = this.state;
-    const ended = next.connection === null ? undefined : next.sessions[next.connection]?.game;
-    let endedRefusal: RefusedReconnect | undefined;
     // R6: the previous connection ends here. Its interval comes from the session's last item and reading, not from when
     // this input is stepped, and its queued work preceded this welcome in the FIFO.
     if (next.connection !== null) {
       const disconnected = stepTrip(next, {kind: 'disconnected'});
       if (!disconnected.ok) return refused(RECORDER_CODE[disconnected.code]);
-      next = disconnected.state; endedRefusal = disconnected.reconnectRefused;
+      next = disconnected.state;
     }
     const session = stepTrip(next, {kind: 'session', welcome, coveredThrough, openTrips});
     if (!session.ok) return refused(RECORDER_CODE[session.code]);
     this.state = session.state;
-    if (ended) this.reportReconnect(ended, endedRefusal);
     this.reportReconnect(game, session.reconnectRefused);
     // A retained failed head may retry in this session, but cannot own checks after another session supersedes it.
     // A newer boundary already accepted at intake remains the owner, including while its welcome was pending.

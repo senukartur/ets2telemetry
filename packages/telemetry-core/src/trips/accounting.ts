@@ -1,5 +1,5 @@
 import {gameDistanceStep, GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE} from './game-distance';
-export {GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE} from './game-distance';
+export {ADJACENT_READING_SECONDS, GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE} from './game-distance';
 // Readings accounting for trips (ET-014 PR-2, T16 and T17). Pure classification of one step between two readings, built
 // on the derived.ts step primitives, a sliding window of game-time advance, and the per-trip accumulation of observed
 // distance, fuel used and refuels. The reducer decides which trip a step belongs to and turns the findings into
@@ -21,16 +21,11 @@ export const CROSSING_WINDOW_SECONDS = 300;
 /** A position step longer than MAX_PLAUSIBLE_SPEED_MPS × elapsed source seconds + this margin is a jump. Provisional. */
 export const POSITION_JUMP_MARGIN_METERS = 50;
 /**
- * At least this much running simulation time between two readings of one connection is a reading hole. Provisional. A
+ * At least this much running simulation time between two readings is a reading hole, or a long connection loss. Provisional. A
  * shorter stretch without readings, such as a game that stops rendering frames for a while, is an ordinary step: its
  * jump, truck and transfer checks still apply.
  */
 export const READING_HOLE_SECONDS = 60;
-/**
- * Two readings less than this apart are adjacent: a refuel amount and a save-load or junction proof need adjacent
- * readings, and a refuel between readings that are not adjacent breaks engine-1 fuel.
- */
-export const ADJACENT_READING_SECONDS = 5;
 const NS_PER_SECOND = 1_000_000_000n;
 const READING_HOLE_NS = BigInt(READING_HOLE_SECONDS) * NS_PER_SECOND;
 const WINDOW_NS = BigInt(GAME_TIME_WINDOW_SECONDS) * NS_PER_SECOND;
@@ -87,8 +82,8 @@ export interface ReadingStep {
   /** The straight-line position step, when it exceeds the plausible speed. */
   positionJump: {meters: number} | null;
 }
-/** Classifies one step between consecutive readings of one connection. */
-export function classifyStep(prev: ReadingPoint, next: ReadingPoint, transfer: TransferMark | null = null): ReadingStep {
+/** Classifies one step between consecutive readings, with the running simulation time of a connection loss between them. */
+export function classifyStep(prev: ReadingPoint, next: ReadingPoint, transfer: TransferMark | null = null, lossNs = 0n): ReadingStep {
   const a = sampleOf(prev), b = sampleOf(next), primitive = odometerStep(a, b);
   const sameClock = prev.capture.clockId === next.capture.clockId && prev.source.pluginSessionId === next.source.pluginSessionId;
   const ns = sameClock ? BigInt(next.capture.monotonicNs) - BigInt(prev.capture.monotonicNs) : null, elapsedNs = ns !== null && ns >= 0n ? ns : null;
@@ -99,7 +94,7 @@ export function classifyStep(prev: ReadingPoint, next: ReadingPoint, transfer: T
   const fuel: FuelStep = crossing ? {kind: 'unavailable'} : fuelStep(a, b);
   const point = (p: ReadingPoint) => ({odometerM: p.odometer.state === 'value' ? p.odometer.value.meters : null,
     speedMps: p.speedMps ?? null, position: p.position, gameMinutes: p.gameTime.minutes});
-  const odometer: OdometerStep = crossing ? {kind: 'unavailable'} : boundary ? primitive : gameDistanceStep(point(prev), point(next), elapsedNs === null ? NaN : Number(elapsedNs) / 1e9);
+  const odometer: OdometerStep = crossing ? {kind: 'unavailable'} : boundary ? primitive : gameDistanceStep(point(prev), point(next), elapsedNs === null ? NaN : Number(elapsedNs) / 1e9, Number(lossNs) / 1e9);
   const step: ReadingStep = {odometer, fuel, elapsedNs, boundary, positionJump: null};
   if (elapsedNs === null || boundary) return step;
   if (prev.position !== null && next.position !== null) {
@@ -162,10 +157,15 @@ export function switchRunClock(clock: RunClock, clockId: string, atNs: string, s
 }
 /** T17: whether at least READING_HOLE_SECONDS of running simulation lie between the clock's reading and `next`. */
 export function isReadingHole(clock: RunClock, next: ReadingPoint): boolean {
-  if (clock.clockId !== next.capture.clockId) return false;
-  const end = BigInt(next.capture.monotonicNs), mark = BigInt(clock.markNs);
-  return BigInt(clock.runningNs) + (clock.running && end > mark ? end - mark : 0n) >= READING_HOLE_NS;
+  return clock.clockId === next.capture.clockId && isLongRun(runningNsAt(clock, next.capture.monotonicNs));
 }
+/** The running simulation time of the clock up to a source time of its capture clock. */
+export function runningNsAt(clock: RunClock, atNs: string): bigint {
+  const end = BigInt(atNs), mark = BigInt(clock.markNs);
+  return BigInt(clock.runningNs) + (clock.running && end > mark ? end - mark : 0n);
+}
+/** T17: whether a stretch without readings holds too much running time to be an ordinary step. */
+export const isLongRun = (runningNs: bigint): boolean => runningNs >= READING_HOLE_NS;
 
 /** Recent game-time readings of one game clock and capture clock, at most one per real second, for the jump rate. */
 export interface GameTimeWindow {gameClockId: string; captureClockId: string; points: {ns: string; minutes: string}[]}
@@ -225,7 +225,7 @@ export function jumpLabel(transfer: TransferMark | null, startNs: string, next: 
  * What one trip has accumulated from readings (T16). Observed distance is the sum of continuous odometer steps while the
  * trip is active; fuel used is the summed consumption minus the summed small increases over continuous fuel steps;
  * refuels are excluded from both and reported apart. A step counts only when both of its readings were taken while
- * the trip was active, so nothing is bridged across an opening, a clear, a disconnection or a boundary.
+ * the trip was active, so nothing is bridged across an opening, a clear, a long connection loss or a boundary.
  */
 export interface TripAccounting {
   /** Metres; null until the first continuous odometer step. */
@@ -307,7 +307,7 @@ export function accountingUpdate(tripUuid: string, acc: TripAccounting): Account
   return set.observedDistanceM === undefined && set.fuelUsedL === undefined ? null : {kind: 'trip.update', tripUuid, set};
 }
 /**
- * The odometer change across a connection hole, recorded in its not-connected interval and never added to a trip:
+ * The odometer change across a connection loss, recorded in its interval and never added to a trip from here:
  * null unless both readings have an odometer and a known truck, and it is the same truck (derived.ts truck identity:
  * brand, model and plate). An unavailable truck at either end is unknown, even when both are unavailable for the same
  * reason: no change between possibly different trucks is recorded.

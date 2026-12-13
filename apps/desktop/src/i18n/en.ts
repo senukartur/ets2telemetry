@@ -334,6 +334,7 @@ export const EN_DICTIONARY: TranslationDictionary = channelCopyTable(Object.free
   "copy.loaded-job-unverified": "the beginning of the loaded job could not be verified",
   "copy.loaded-job-coverage-confirmed": "the full job was observed",
   "copy.paused-reconnect": "reconnected during a verified pause",
+  "copy.short-reconnect": "short connection loss, all events received",
   "copy.telemetry-service-restarted": "telemetry service restarted",
   "copy.readings-missing": "readings missing",
   "copy.truck-changed": "truck changed",

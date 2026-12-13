@@ -81,17 +81,19 @@ export function soakExpectation(minutes) {
     event(e + 1, 'job.configured', b + o.job); event(e + 2, 'player.tollgate.paid', b + o.toll); event(e + 3, 'simulation.paused', b + o.paused);
     event(e + 4, 'simulation.started', b + o.started); event(e + 5, isCancel(k) ? 'job.cancelled' : 'job.delivered', b + o.outcome); event(e + 6, 'job.cleared', b + o.cleared);
     // Readings accounting (T16): steps count only while the trip is active at both readings, from the first reading after
-    // the opening (frame b + 50) to the last before the outcome (frame b + 45,000). A reconnection drops the last reading,
-    // so the steps across the offline window (frames b + 35,000 to b + 38,000) count nothing.
-    const steps = reconnect ? (35_000 - 50) / 50 + (45_000 - 38_000) / 50 : (45_000 - 50) / 50;
+    // the opening (frame b + 50) to the last before the outcome (frame b + 45,000). The offline window (frames b + 35,000
+    // to b + 38,000) is a short connection loss, so the step across it counts too.
+    const steps = (45_000 - 50) / 50;
     trips.push({trip, openedBy: 'event', openedEventSeq: String(e + 1), jobConfigurationEventSeq: String(e + 1), truckConfigurationEventSeq: '2', trailerConfigurationEventSeqs: ['3'],
-      outcome: isCancel(k) ? 'cancelled' : 'delivered', outcomeEventSeq: String(e + 5), closeReason: 'outcome', recordingCompleteness: reconnect ? 'partial' : 'complete',
+      outcome: isCancel(k) ? 'cancelled' : 'delivered', outcomeEventSeq: String(e + 5), closeReason: 'outcome', recordingCompleteness: 'complete',
       startedUtcMs: UTC_BASE_MS + b + o.job, endedUtcMs: UTC_BASE_MS + b + o.outcome,
       observedDistanceM: {available: true, value: steps * METERS_PER_FRAME}, fuelUsedL: {available: true, value: steps * LITERS_PER_FRAME}});
     attributions.push({eventSeq: String(e + 2), trip, attribution: 'trip'}, {eventSeq: String(e + 5), trip, attribution: 'trip'});
-    // The reconnection's not-connected interval, with the odometer change from the last reading before the disconnection
-    // (frame b + 35,000) to the checkpoint of the new connection (frame b + 38,000): 60 frames.
-    if (reconnect) intervals.push({trip, kind: 'not-connected', detail: {cause: 'disconnected', odometerDeltaM: 60 * METERS_PER_FRAME}});
+    // The reconnection's annotation, with the odometer change and the running time from the last reading before the
+    // disconnection (frame b + 35,000) to the checkpoint of the new connection (frame b + 38,000, sent at b + 38,025): 60 frames.
+    // Storage keeps the keys of a detail sorted, and the rows are compared as text.
+    if (reconnect) intervals.push({trip, kind: 'discontinuity', detail: {annotation: true, cause: 'short-reconnect', odometerDeltaM: 60 * METERS_PER_FRAME,
+      recoveredThroughEventSeq: String(e + 4), runningMs: 3_025 - messageDelayMs}});
     for (let s = 0; s < 60; s++) {
       // Seconds 21..29 have only paused frames; 36 and 37 of a reconnect cycle are offline.
       if ((s >= 21 && s <= 29) || (reconnect && (s === 36 || s === 37))) continue;
@@ -108,9 +110,9 @@ export function soakExpectation(minutes) {
   const r = reconnectCycles(m), connections = 1 + r;
   return {minutes: m, events, trips, attributions, intervals, cycleSamples, gaps: 0, coverage: String(3 + 6 * m),
     tailFromSecond: 1000 + 60 * m, connections, closes: [...Array(connections - 1).fill('disconnect'), 'end'],
-    /** G6: one not-connected interval per reconnection; nothing else is lost. */
-    losses: {lostEvents: 0, eventLoss: 0, notConnected: r, sampleLoss: 0, restoreLoss: 0, droppedSamples: 0},
-    counts: {events: 3 + 6 * m, trips: m, cancelled: Math.floor((m + 1) / 4), partial: r, attributions: 2 * m, intervals: r, cycleSamples: 51 * m - 2 * r}};
+    /** G6: a short connection loss is an annotation, so nothing is lost. */
+    losses: {lostEvents: 0, eventLoss: 0, notConnected: 0, sampleLoss: 0, restoreLoss: 0, droppedSamples: 0},
+    counts: {events: 3 + 6 * m, trips: m, cancelled: Math.floor((m + 1) / 4), partial: 0, attributions: 2 * m, intervals: r, cycleSamples: 51 * m - 2 * r}};
 }
 
 /**

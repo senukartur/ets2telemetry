@@ -50,7 +50,7 @@ function drive(storage: Storage, steps: Step[], state: TripState = initialTripSt
 }
 
 describe('ET-014 PR-2 readings accounting effects through real commits', () => {
-  it('persists a complete save-created job with a verified paused reconnect, then reopens the database (REG-002, REG-003)', async () => {
+  it('persists a complete save-created job with a short connection loss in a pause, then reopens the database (REG-002, REG-003)', async () => {
     const storage = await ws.open(), s = new Script(ETS2_A), t = uuid(ETS2_A, '1');
     const point = (ms: number, odometer: number, paused = false): TripInput => {
       const input = reading(s, ms, odometer, 100);
@@ -80,7 +80,7 @@ describe('ET-014 PR-2 readings accounting effects through real commits', () => {
     const intervals = readOnly(ws.database, db => (db.prepare('SELECT kind, detail_json FROM completeness_intervals ORDER BY id').all() as {kind: string; detail_json: string}[])
       .map(row => ({kind: row.kind, detail: JSON.parse(row.detail_json) as Record<string, unknown>})));
     expect(intervals.map(row => [row.kind, row.detail.cause, row.detail.annotation])).toEqual([
-      ['discontinuity', 'opened-at-load', true], ['discontinuity', 'paused-reconnect', true], ['discontinuity', 'loaded-job-coverage-confirmed', true]
+      ['discontinuity', 'opened-at-load', true], ['discontinuity', 'short-reconnect', true], ['discontinuity', 'loaded-job-coverage-confirmed', true]
     ]);
   });
   it('stores the observed distance, a reading-hole interval and reading annotations [synthetic-inference]', async () => {

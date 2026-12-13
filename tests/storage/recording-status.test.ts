@@ -106,7 +106,7 @@ const STARTED = ['opening', 'not-recorded-source', 'waiting'];
 describe('ET-015c recording status through the production wiring', () => {
   it('(a) SQLITE_FULL at job.delivered: recording, retrying DISK_FULL, recording again once the redelivery commits (G9, REG-007)', async () => {
     // normal-delivery with a second durable connection at 606 ms; the first commit of eventSeq 8 fails inside its
-    // transaction, and the redelivery on the second connection commits it with the reconnection's not-connected interval.
+    // transaction, and the redelivery on the second connection commits it with the annotation of the short connection loss.
     const input = withTransport(scenario('normal-delivery'), 'normal-delivery-disk-full-status', [connect(0), disconnect(605), connect(606), disconnect(1100)]);
     const expected = recordingExpected('normal-delivery-retry');
     expect(reactiveConflicts(input)).toEqual([]);
@@ -118,7 +118,7 @@ describe('ET-015c recording status through the production wiring', () => {
       const report = await guarded(server.done, 'the reactive server run', HANG_GUARD_MS);
       await until(() => lastState(s.statuses) === 'interrupted', 'the final interrupted status', HANG_GUARD_MS);
       expect(sequence(s.statuses)).toEqual([...STARTED, 'recording', 'retrying DISK_FULL', 'recording', 'interrupted']);
-      expect(s.statuses.at(-1)).toEqual(status('interrupted', {notConnected: 1}));
+      expect(s.statuses.at(-1)).toEqual(status('interrupted'));
       expect(durableLogs(s.logs)).toEqual([['V1_DURABLE_RETRY', {code: 'DISK_FULL', count: 1}]]);
       expect([servedAcks(report, 0), servedAcks(report, 1)]).toEqual([['1', '2', '3', '4', '5', '6', '7'], ['8', '9']]);
       await stopService(s, timeline, worker.exit);
@@ -222,7 +222,7 @@ describe('ET-015c recording status through the production wiring', () => {
 
   it('(d) a pause reads paused, a scripted disconnection interrupted, and the reconnection records again (REG-002, REG-003)', async () => {
     // one-second-samples: every frame from 6,000 to 8,750 ms reports simulation paused; connection 1 ends at 13,000 ms
-    // and connection 2 starts at 15,500 ms. Its first carrier commits the reconnection's not-connected interval of trip@3.
+    // and connection 2 starts at 15,500 ms. The loss is short, so nothing counts as lost.
     const input = samplesScenario();
     expect(reactiveConflicts(input)).toEqual([]);
     const server = await serveV1Reactive(input, {scale: 0, awaitScriptedAcks: true});
@@ -233,7 +233,7 @@ describe('ET-015c recording status through the production wiring', () => {
       const report = await guarded(server.done, 'the reactive server run', HANG_GUARD_MS);
       await until(() => lastState(s.statuses) === 'interrupted' && report.connections.length === 2, 'the final interrupted status', HANG_GUARD_MS);
       expect(sequence(s.statuses)).toEqual([...STARTED, 'recording', 'paused', 'recording', 'interrupted', 'recording', 'interrupted']);
-      expect(s.statuses.at(-1)).toEqual(status('interrupted', {notConnected: 1}));
+      expect(s.statuses.at(-1)).toEqual(status('interrupted'));
       expect(durableLogs(s.logs)).toEqual([]);
       await stopService(s, timeline, worker.exit);
       expect(existsSync(historyFile())).toBe(false);

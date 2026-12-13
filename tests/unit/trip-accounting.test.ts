@@ -12,7 +12,7 @@ import {describe, expect, it} from 'vitest';
 import {decodePayload, type ServerMessage} from '../../packages/contracts/src/protocol-v1';
 import {
   GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, MAX_PLAUSIBLE_SPEED_MPS, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, ADJACENT_READING_SECONDS, initialTripState,
-  dueAttach, jobKey, normalizeV1State, stepTrip, tripView, type NormalizedLiveState, type TripEffect, type TripInput, type TripSeed, type TripState
+  jobKey, normalizeV1State, stepTrip, tripView, type NormalizedLiveState, type TripEffect, type TripInput, type TripSeed, type TripState
 } from '../../packages/telemetry-core/src/index';
 import {BASE_UTC, ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, Script, carrier, job, otherJob, r, run, sessionInput, type Step} from '../shared/trip-messages';
 
@@ -202,112 +202,198 @@ describe('loaded-job coverage (REG-003, REG-008)', () => {
   });
 });
 
-describe('pause-only reconnection (REG-002, REG-003, REG-005, REG-008)', () => {
+describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
   const stationary = {odometer: 10_000, fuel: 100, minutes: 12345, simulation: 'paused' as const, position: {x: 1, y: 2, z: 3}};
-  function reconnect(options: {before?: Partial<At>; after?: Partial<At>; job?: ReturnType<typeof job> | null; replay?: 'paused' | 'running' | 'gap'; noReading?: boolean} = {}) {
-    const {s, rows} = opened();
-    let state = run(initialTripState(), [...rows.map(([step]) => step), s.event(r.paused(), paused), reading(s, {ms: 3000, ...stationary, ...options.before}), {kind: 'disconnected'}]).state;
-    // The checkpoint leads retained events; a resumed-and-paused episode must fail even when its final state matches.
-    const retained = options.replay === 'running' ? [s.event(r.started()), s.event(r.paused(), paused)] :
-      options.replay === 'paused' ? [s.event(r.fined(), paused)] : options.replay === 'gap' ? [s.gap(1)] : [];
-    state = run(state, [sessionInput(s.welcome(), '3'), {kind: 'checkpoint', message: s.checkpoint(options.job === undefined ? job() : options.job, retained.length, {simulation: 'paused'})}]).state;
-    if (!options.noReading) state = run(state, [reading(s, {ms: 6000, ...stationary, ...options.after})]).state;
-    const replayed=run(state,retained);state=replayed.state;
-    const attached=dueAttach(state)?run(state,[{kind:'attach',receivedUtcMs:BASE_UTC+6000}]):{state,effects:[]};
-    const result = run(attached.state, [s.event(r.started()), s.event(r.paused(), paused), s.event(r.delivered(), paused)]);
-    result.effects.unshift(...replayed.effects,...attached.effects);
-    return {view: tripView(result.state, 'ets2'), effects: result.effects.flat()};
-  }
-  it('records a pause-only reconnection as an annotation and closes complete', () => {
-    const result = reconnect();
-    expect(result.view.lastClosed?.recordingCompleteness).toBe('complete');
-    expect(result.effects).toContainEqual(expect.objectContaining({kind: 'completeness.add', interval: expect.objectContaining({
-      kind: 'discontinuity', detail: expect.objectContaining({cause: 'paused-reconnect', annotation: true})})}));
-    expect(result.effects.some(effect => effect.kind === 'trip.update' && effect.set.recordingCompleteness === 'partial')).toBe(false);
-  });
-  it('waits for retained paused events to commit before accepting the pause', () => {
-    expect(reconnect({replay: 'paused'}).view.lastClosed?.recordingCompleteness).toBe('complete');
-  });
-  it('keeps the reconnect odometer delta unknown when no new connection reading exists', () => {
-    const result = reconnect({noReading: true});
-    expect(result.effects).toContainEqual(expect.objectContaining({kind: 'completeness.add', interval: expect.objectContaining({
-      kind: 'not-connected', detail: {cause: 'disconnected', odometerDeltaM: null}})}));
-  });
-  it('does not reuse the old odometer when a second disconnect precedes the new reading', () => {
-    const {s, rows} = opened();
-    const state = run(initialTripState(), [...rows.map(([step]) => step), s.event(r.paused(), paused), reading(s, {ms: 3000, ...stationary}),
-      {kind: 'disconnected'}, sessionInput(s.welcome(), '3'), {kind: 'checkpoint', message: s.checkpoint(job(), 0, {simulation: 'paused'})},
-      {kind: 'disconnected'}, sessionInput(s.welcome(), '3')]).state;
-    const result = run(state, [s.event(r.started())]);
-    const intervals = result.effects.flat().filter(effect => effect.kind === 'completeness.add' && effect.interval.detail?.cause === 'disconnected');
-    expect(intervals).toHaveLength(2);
-    for (const effect of intervals) expect(effect).toMatchObject({interval: {kind: 'not-connected', detail: {odometerDeltaM: null}}});
-  });
-  it('drops an unsent pause annotation\'s source-clock bounds when a new plugin session starts', () => {
-    const {s, rows} = opened(), second = new Script(ETS2_B);
-    const state = run(initialTripState(), [...rows.map(([step]) => step), s.event(r.paused(), paused), reading(s, {ms: 3000, ...stationary}),
-      {kind: 'disconnected'}, sessionInput(s.welcome(), '3'), {kind: 'checkpoint', message: s.checkpoint(job(), 0, {simulation: 'paused'})},
-      reading(s, {ms: 4000, ...stationary}), {kind: 'disconnected'}, sessionInput(second.welcome())]).state;
-    const result = run(state, [second.event(r.truckConfigured(), paused)]);
-    const interval = result.effects.flat().find(effect => effect.kind === 'completeness.add' && effect.interval.detail?.cause === 'paused-reconnect');
-    expect(interval).toMatchObject({kind: 'completeness.add', interval: {kind: 'discontinuity', detail: {annotation: true}}});
-    if (interval?.kind !== 'completeness.add') throw new Error('pause annotation missing');
-    expect(interval.interval).not.toHaveProperty('sourceClockId');
-    expect(interval.interval).not.toHaveProperty('startMonotonicNs');
-    expect(interval.interval).not.toHaveProperty('endMonotonicNs');
-  });
-  it.each([
-    {after: {odometer: 10_001}}, {after: {fuel: 99}}, {after: {minutes: 12346}}, {after: {clock: GAME_CLOCK_2}},
-    {after: {position: {x: 100, y: 2, z: 3}}}, {after: {noTruck: true}}, {after: {simulation: 'running' as const}}, {before: {simulation: 'running' as const}},
-    {after: {position: undefined}}, {after: {fuel: undefined}}, {after: {odometer: undefined}},
-    {job: null}, {job: job({cargoId: {available: true, value: 'other'}})}, {job: job({cargoLoaded: {available: true, value: false}})}, {noReading: true},
-    {replay: 'running' as const}, {replay: 'gap' as const}
-  ])('keeps an unproved pause or real discontinuity partial: %j', options => {
-    expect(reconnect(options).view.lastClosed?.recordingCompleteness).toBe('partial');
-  });
-  /** The refusals of a reconnection whose steps follow a pause with one reading at 3 s and event 3 processed. */
-  function refusals(steps: (s: Script) => Step[], before: Partial<At> | null = {}) {
-    const {s, rows} = opened(), found: (string | undefined)[] = [];
-    let state = run(initialTripState(), [...rows.map(([step]) => step), s.event(r.paused(), paused),
-      ...(before === null ? [] : [reading(s, {ms: 3000, ...stationary, ...before})]), {kind: 'disconnected'}]).state;
-    for (const step of steps(s)) {
+  const welcome = (s: Script, covered = '3'): TripInput => sessionInput(s.welcome(), covered);
+  const checkpoint = (s: Script, retained = 0, value: ReturnType<typeof job> | null = job()): TripInput => ({kind: 'checkpoint', message: s.checkpoint(value, retained)});
+  /** Steps every input, also checking that a step never changes the state it is given, and collects effects and refusals. */
+  function steps(inputs: Step[], state: TripState = initialTripState()) {
+    const effects: TripEffect[] = [], refusals: string[] = [];
+    for (const step of inputs) {
       const input = 'version' in step ? carrier(state, step) : step, frozen = structuredClone(state), result = stepTrip(state, input);
       if (!result.ok) throw new Error(result.code);
       expect(state).toEqual(frozen);
       expect(JSON.stringify(result.state)).not.toContain('reconnectRefused');
-      state = result.state; found.push(result.reconnectRefused?.reason);
+      state = result.state; effects.push(...result.effects);
+      // Storage applies one commit's effects in order, so nothing may name a trip before its trip.open.
+      for (const [index, effect] of result.effects.entries()) if (effect.kind === 'trip.open') expect(JSON.stringify(result.effects.slice(0, index))).not.toContain(effect.tripUuid);
+      if (result.reconnectRefused) refusals.push(result.reconnectRefused.reason);
     }
-    return found.filter(reason => reason !== undefined);
+    const intervals = effects.flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval] : []);
+    return {state, effects, refusals, view: tripView(state, 'ets2'), intervals, causes: intervals.map(interval => interval.detail?.cause)};
   }
-  const welcome = (s: Script): TripInput => sessionInput(s.welcome(), '3');
-  const checkpoint = (s: Script, value: ReturnType<typeof job> | null = job(), replayed = 0, simulation: 'paused' | 'running' = 'paused'): TripInput =>
-    ({kind: 'checkpoint', message: s.checkpoint(value, replayed, {simulation})});
-  const after = (s: Script, change: Partial<At> = {}) => reading(s, {ms: 6000, ...stationary, ...change});
+  /** A pause (event 3), one reading in it and a disconnection. */
+  function lost(before: Partial<At> | null = {}) {
+    const {s, trip, rows} = opened();
+    const {state} = steps([...rows.map(([step]) => step), s.event(r.paused(), paused), ...(before === null ? [] : [reading(s, {ms: 3000, ...stationary, ...before})]), {kind: 'disconnected'}]);
+    return {s, trip, state};
+  }
+  /** A running reading at 2 s, a disconnection and a reconnection whose retained events and first reading follow. */
+  function driving(retained: (s: Script) => Step[], read: Partial<At> & {ms: number}) {
+    const {s, trip, rows} = opened();
+    const {state} = steps([...rows.map(([step]) => step), reading(s, {ms: 2000, odometer: 1000, fuel: 400}), {kind: 'disconnected'}]), events = retained(s);
+    return {s, trip, ...steps([welcome(s, '2'), checkpoint(s, events.length), reading(s, {odometer: 1000, fuel: 400, ...read}), ...events], state)};
+  }
+  it('records a loss during a pause as an annotation and closes complete', () => {
+    const {s, trip, state} = lost();
+    const result = steps([welcome(s), checkpoint(s), reading(s, {ms: 6000, ...stationary}), s.event(r.started()), s.event(r.delivered())], state);
+    expect(result.intervals).toEqual([{tripUuid: trip, kind: 'discontinuity', startUtcMs: at(3), startMonotonicNs: '1002999000000', endMonotonicNs: '1003000000000', sourceClockId: s.clockId,
+      detail: {cause: 'short-reconnect', annotation: true, runningMs: 0, odometerDeltaM: 0, recoveredThroughEventSeq: '3'}}]);
+    expect([result.view.lastClosed?.recordingCompleteness, result.refusals]).toEqual(['complete', []]);
+  });
   it.each([
-    ['not-paused', s => [welcome(s)], {simulation: 'running'}],
+    {after: {odometer: 10_040, position: {x: 40, y: 2, z: 3}}}, {after: {fuel: 99}}, {after: {minutes: 12346}}, {after: {position: {x: 40, y: 2, z: 3}}}, {after: {noTruck: true}}, {after: {simulation: 'running' as const}},
+    {before: {simulation: 'running' as const}}, {after: {position: undefined}}, {after: {fuel: undefined}}, {after: {odometer: undefined}}, {before: {noTruck: true}},
+    // The checkpoint's state can lag the retained events, so its job decides nothing.
+    {job: null}, {job: job({cargoLoaded: {available: true, value: false}})}
+  ])('does not need the same state on both sides of a short loss: %j', options => {
+    const {s, state} = lost(options.before);
+    const result = steps([welcome(s), checkpoint(s, 0, 'job' in options ? options.job : job()), reading(s, {ms: 6000, ...stationary, ...options.after}), s.event(r.started()), s.event(r.delivered())], state);
+    expect([result.causes, result.view.lastClosed?.recordingCompleteness]).toEqual([['short-reconnect'], 'complete']);
+  });
+  it.each([[61_999, 'complete'], [62_000, 'partial']] as const)('allows less than READING_HOLE_SECONDS of driving without a connection: first reading at %d ms', (ms, completeness) => {
+    const {s, state, trip} = driving(() => [], {ms, odometer: 2200, fuel: 399});
+    const result = steps([s.event(r.delivered())], state);
+    expect(result.view.lastClosed?.recordingCompleteness).toBe(completeness);
+    // The step across a short loss is an ordinary step; nothing is bridged across a long one.
+    expect(result.effects.filter(effect => effect.kind === 'trip.update')).toEqual(completeness === 'complete' ? [fuel(trip, 1, 1200)] : [partial(trip)]);
+    expect(result.intervals).toMatchObject([completeness === 'complete' ? {kind: 'discontinuity', detail: {cause: 'short-reconnect', runningMs: 59_999, odometerDeltaM: 1200}}
+      : {kind: 'not-connected', detail: {cause: 'disconnected', odometerDeltaM: 1200}}]);
+  });
+  it('counts only running time, split by the retained events at their source times', () => {
+    // Running from 2 s to 11.999 s and from 611.999 s to the reading at 660 s: 58 s of a 658 s loss.
+    const stop = (s: Script) => [s.event(r.paused(), {...paused, advanceMs: 10_000}), s.event(r.started(), {advanceMs: 600_000})];
+    expect(driving(stop, {ms: 660_000}).refusals).toEqual([]);
+    expect(driving(stop, {ms: 662_001}).refusals).toEqual(['running-time']);
+    expect(driving(s => [...stop(s), s.event(r.paused(), {...paused, advanceMs: 10_000})], {ms: 2_000_000}).refusals).toEqual([]);
+  });
+  it('waits for every retained event before it decides', () => {
+    const {s, rows} = opened(), events = [s.event(r.fined()), s.event(r.toll())];
+    const before = steps([...rows.map(([step]) => step), reading(s, {ms: 2000}), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s, 2), reading(s, {ms: 5000}), events[0]]);
+    expect([before.causes, before.refusals, before.view.current?.recordingCompleteness]).toEqual([[], [], 'unknown']);
+    expect(steps([events[1]], before.state).causes).toEqual(['short-reconnect']);
+  });
+  it('counts a drive between two stops during a short loss', () => {
+    const {s, state} = lost({speed: 0, simulation: 'running'});
+    const result = steps([welcome(s), checkpoint(s), reading(s, {ms: 30_000, ...stationary, speed: 0, odometer: 10_300, position: {x: 301, y: 2, z: 3}}), s.event(r.started())], state);
+    expect([result.causes, result.view.current?.observedDistanceM]).toEqual([['short-reconnect'], {state: 'value', value: 300}]);
+  });
+  it('finds an odometer jump in a loss that was paused throughout', () => {
+    const {s, state} = lost({speed: 0});
+    const result = steps([welcome(s), checkpoint(s), reading(s, {ms: 30_000, ...stationary, speed: 0, odometer: 10_300, position: {x: 301, y: 2, z: 3}}), s.event(r.started())], state);
+    expect(result.causes).toEqual(['short-reconnect', 'odometer-jump']);
+  });
+  it('measures a loss from the events when the last reading still shows the pause before them', () => {
+    // The checkpoint lags the retained start, and the connection ends before the next snapshot.
+    const {s, rows} = opened(), started = s.event(r.started());
+    const result = steps([...rows.map(([step]) => step), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s, 1), reading(s, {ms: 3000, simulation: 'paused'}), started, {kind: 'disconnected'},
+      welcome(s), checkpoint(s), reading(s, {ms: 600_000, odometer: 10_000})]);
+    expect(result.refusals).toEqual(['no-earlier-reading', 'running-time']);
+  });
+  it('knows a loss that ends before the first event of the service', () => {
+    const s = new Script(ETS2_A), configured = s.event(r.jobConfigured());
+    const result = steps([sessionInput(s.welcome()), checkpoint(s, 0, null), reading(s, {ms: 0}), {kind: 'disconnected'}, welcome(s, '0'), checkpoint(s, 1, null), reading(s, {ms: 2500}), configured, s.event(r.started())]);
+    expect(result.causes).toEqual(['opened-at-load', 'short-reconnect']);
+    expect(result.view.current?.recordingCompleteness).toBe('unknown');
+  });
+  it('takes the bounds of a loss from the last reading when no event of the trip is known', () => {
+    const s = new Script(ETS2_A), trip = uuid(ETS2_A, '2');
+    s.next = 3n;
+    const seed: TripSeed = {tripUuid: trip, pluginSessionId: ETS2_A, game: 'ets2', jobKey: jobKey(job()), startedUtcMs: at(2), recordingCompleteness: 'unknown'};
+    const result = steps([sessionInput(s.welcome(), '2', [seed]), checkpoint(s), reading(s, {ms: 1000}), {kind: 'disconnected'}, welcome(s, '2'), checkpoint(s), reading(s, {ms: 4000}), s.event(r.fined())]);
+    expect(result.intervals.at(-1)).toMatchObject({kind: 'discontinuity', startMonotonicNs: ns(1000), detail: {cause: 'short-reconnect', runningMs: 3000}});
+  });
+  it.each([4000, 6000])('finds an odometer jump between two stops of one connection %d ms apart', gap => {
+    const {s, rows} = opened(), stop = {speed: 0, minutes: 12345};
+    const result = steps([...rows.map(([step]) => step), reading(s, {...stop, ms: 1000, odometer: 1000, position: {x: 0, y: 0, z: 0}}),
+      reading(s, {...stop, ms: 1000 + gap, odometer: 1040, position: {x: 40, y: 0, z: 0}}), s.event(r.fined())]);
+    expect([result.causes, result.view.current?.observedDistanceM.state]).toEqual([['odometer-jump'], 'missing']);
+  });
+  it('still finds a jump inside a short loss, and counts a refuel in it once', () => {
+    const jump = driving(s => [s.event(r.paused(), paused)], {ms: 10_000, odometer: 1000, minutes: 12_945, position: {x: 9000, y: 0, z: 0}});
+    expect(jump.causes).toEqual(['short-reconnect', 'game-time-jump', 'position-jump']);
+    const {s, state} = driving(() => [], {ms: 10_000, fuel: 450});
+    const refuel = steps([reading(s, {ms: 11_000, odometer: 1010, fuel: 450}), s.event(r.paused(), paused)], state);
+    expect(refuel.intervals.filter(interval => interval.detail?.cause === 'refuel').map(interval => interval.detail?.addedLiters)).toEqual([50]);
+  });
+  it.each([[0, 'complete'], [60_000, 'partial']] as const)('decides at an outcome retained from the loss, %d ms after the last reading at the earliest', (advanceMs, completeness) => {
+    const result = driving(s => [s.event(r.delivered(), {advanceMs: 1000 + advanceMs}), s.event(r.jobCleared())], {ms: 90_000});
+    expect([result.view.lastClosed?.outcome, result.view.lastClosed?.recordingCompleteness]).toEqual(['delivered', completeness]);
+    expect(result.causes).toEqual([completeness === 'complete' ? 'short-reconnect' : 'disconnected']);
+  });
+  it('leaves the distance and fuel after the last reading out of a trip that closes during the loss', () => {
+    const {s, rows, trip} = opened();
+    const before = [reading(s, {ms: 1000, odometer: 1000, fuel: 400}), reading(s, {ms: 2000, odometer: 1020, fuel: 399.5}), {kind: 'disconnected'} as const];
+    const {state} = steps([...rows.map(([step]) => step), ...before]), events = [s.event(r.delivered(), {advanceMs: 1000}), s.event(r.jobCleared())];
+    const result = steps([welcome(s, '2'), checkpoint(s, 2), reading(s, {ms: 9000, odometer: 1120, fuel: 397}), ...events], state);
+    expect(result.effects.filter(effect => effect.kind === 'trip.update')).toEqual([fuel(trip, 0.5, 20)]);
+    expect([result.view.lastClosed?.recordingCompleteness, result.causes]).toEqual(['complete', ['short-reconnect']]);
+  });
+  it.each([[0, 'complete', ['short-reconnect']], [60_000, 'partial', ['opened-before-attach']]] as const)(
+    'keeps a trip that opens during a loss when less than a minute of it is driven without a connection: %d ms', (advanceMs, completeness, causes) => {
+      const {s, rows} = opened(), first = steps([...rows.map(([step]) => step), s.event(r.delivered()), s.event(r.jobCleared()), reading(s, {ms: 4000}), {kind: 'disconnected'}]);
+      // Two minutes of free driving before the configuration belong to no trip.
+      const events = [s.event(r.jobConfigured(otherJob()), {advanceMs: 120_000})], readAt = 124_500 + advanceMs;
+      const result = steps([welcome(s, '4'), checkpoint(s, 1, otherJob()), reading(s, {ms: readAt}), ...events, s.event(r.delivered(), {advanceMs: 1000 + advanceMs})], first.state);
+      expect(result.view.lastClosed).toMatchObject({tripUuid: uuid(s.session, '5'), recordingCompleteness: completeness});
+      expect(result.causes).toEqual(causes);
+    });
+  it('closes one trip and opens the next during the same loss without making either partial', () => {
+    const loss = driving(s => [s.event(r.delivered()), s.event(r.jobCleared()), s.event(r.jobConfigured(otherJob()))], {ms: 8000});
+    // The last retained event opens the trip, so its loss waits for the next input.
+    expect(loss.causes).toEqual(['short-reconnect']);
+    const result = {view: loss.view, causes: [...loss.causes, ...steps([loss.s.event(r.fined())], loss.state).causes]};
+    expect([result.view.lastClosed?.recordingCompleteness, result.view.current?.recordingCompleteness, result.causes]).toEqual(['complete', 'unknown', ['short-reconnect', 'short-reconnect']]);
+  });
+  it('leaves a retained save load and a retained gap as losses', () => {
+    const load = driving(s => [s.event(r.timersRestart())], {ms: 6000});
+    expect(load.view.lastClosed).toMatchObject({closeReason: 'discontinuity', recordingCompleteness: 'partial'});
+    const gap = driving(s => [s.gap(1)], {ms: 6000});
+    expect([gap.refusals, gap.causes.includes('disconnected')]).toEqual([['event-gap'], true]);
+    expect([gap.view.lastClosed ?? gap.view.current]).toMatchObject([{recordingCompleteness: 'partial'}]);
+  });
+  it('goes on with an undecided loss when the next connection ends early', () => {
+    const twice = (ms: number) => {
+      const {s, state} = lost({simulation: 'running'});
+      return steps([welcome(s), checkpoint(s), {kind: 'disconnected'}, welcome(s), checkpoint(s), reading(s, {...stationary, ms}), s.event(r.started())], state);
+    };
+    const short = twice(60_000);
+    expect(short.intervals).toMatchObject([{kind: 'discontinuity', startMonotonicNs: '1002999000000', detail: {cause: 'short-reconnect', runningMs: 57_000}}]);
+    expect(twice(63_000).refusals).toEqual(['running-time']);
+  });
+  it('records an undecided loss as one when the game restarts', () => {
+    const {s, trip, state} = lost(), second = new Script(ETS2_B);
+    const result = steps([welcome(s), checkpoint(s), {kind: 'disconnected'}, sessionInput(second.welcome()), second.event(r.truckConfigured(), paused)], state);
+    expect(result.intervals).toEqual([{tripUuid: trip, kind: 'not-connected', startUtcMs: at(3), detail: {cause: 'disconnected', odometerDeltaM: null}}]);
+  });
+  it('drops an unsent annotation\'s source-clock bounds when a new plugin session starts', () => {
+    const {s, trip, state} = lost(), second = new Script(ETS2_B);
+    const result = steps([welcome(s), checkpoint(s), reading(s, {ms: 4000, ...stationary}), {kind: 'disconnected'}, sessionInput(second.welcome()), second.event(r.truckConfigured(), paused)], state);
+    expect(result.intervals).toEqual([{tripUuid: trip, kind: 'discontinuity', startUtcMs: at(3),
+      detail: {cause: 'short-reconnect', annotation: true, runningMs: 0, odometerDeltaM: 0, recoveredThroughEventSeq: '3'}}]);
+  });
+  it.each([
     ['no-earlier-reading', s => [welcome(s)], null],
     ['source-clock-changed', s => { const other = s.welcome(); return [sessionInput({...other, capture: {...other.capture, clockId: GAME_CLOCK_2}}, '3')]; }],
-    ['event-before-checkpoint', s => [welcome(s), s.event(r.started())]],
-    ['checkpoint-coverage', s => { const stale = s.checkpoint(job(), 0, {simulation: 'paused'}), {status} = stale.data;
-      return [welcome(s), {kind: 'checkpoint', message: {...stale, data: {...stale.data, status: {...status, delivery: {...status.delivery, nextEventSeq: '3'}}}}}]; }],
-    ['reading-source', s => [welcome(s), checkpoint(s), after(s, {ms: 2000})]],
-    ['checkpoint-job', s => [welcome(s), checkpoint(s, null), after(s)]],
-    ['checkpoint-not-paused', s => [welcome(s), checkpoint(s, job(), 0, 'running'), after(s)]],
-    ['reading-not-paused', s => [welcome(s), checkpoint(s), after(s, {simulation: 'running'})]],
-    ['reading-truck', s => [welcome(s), checkpoint(s), after(s, {noTruck: true})]],
-    ['reading-odometer', s => [welcome(s), checkpoint(s), after(s, {odometer: 10_001})]],
-    ['reading-fuel', s => [welcome(s), checkpoint(s), after(s, {fuel: 99})]],
-    ['reading-game-time', s => [welcome(s), checkpoint(s), after(s, {minutes: 12346})]],
-    ['reading-position', s => [welcome(s), checkpoint(s), after(s, {position: {x: 100, y: 2, z: 3}})]],
+    ['source-clock-changed', s => [welcome(s), checkpoint(s), reading(s, {ms: 6000, ...stationary, captureClock: GAME_CLOCK_2})]],
+    ['event-before-reading', s => [welcome(s), s.event(r.started())]],
     ['event-before-reading', s => [welcome(s), checkpoint(s), s.event(r.started())]],
-    ['disconnected-again', s => [welcome(s), checkpoint(s), {kind: 'disconnected'}]]
-  ] as [string, (s: Script) => Step[], (Partial<At> | null)?][])('names the first condition that refuses the pause, once: %s', (reason, steps, before) => {
-    expect(refusals(steps, before)).toEqual([reason]);
+    ['event-time', s => { const event = s.event(r.fined()); event.data.occurred.monotonicNs = {available: false, reason: 'not-observed'}; return [welcome(s), checkpoint(s, 1), event]; }],
+    ['checkpoint-coverage', s => { const stale = s.checkpoint(job()), {status} = stale.data;
+      return [welcome(s), {kind: 'checkpoint', message: {...stale, data: {...stale.data, status: {...status, delivery: {...status.delivery, nextEventSeq: '3'}}}}}]; }],
+    ['event-gap', s => { const gap = s.gap(1); return [welcome(s), checkpoint(s, 1), reading(s, {ms: 6000, ...stationary}), gap]; }]
+  ] as [string, (s: Script) => Step[], null?][])('names why a loss is not known to be short, once: %s', (reason, inputs, before) => {
+    const {s, state} = lost(before);
+    const result = steps(inputs(s), state);
+    expect(result.refusals).toEqual([reason]);
+    expect((result.view.current ?? result.view.lastClosed)?.recordingCompleteness).toBe('partial');
   });
-  it('names a retained event or gap that refuses the pause, and nothing for a verified one', () => {
-    expect(refusals(s => { const resumed = s.event(r.started()); return [welcome(s), checkpoint(s, job(), 1), after(s), resumed]; })).toEqual(['event-not-allowed']);
-    expect(refusals(s => { const lost = s.gap(1); return [welcome(s), checkpoint(s, job(), 1), after(s), lost]; })).toEqual(['event-gap']);
-    expect(refusals(s => [welcome(s), checkpoint(s), after(s), s.event(r.started())])).toEqual([]);
+  it('records the odometer change of a refused loss once the first reading arrives', () => {
+    const {s, state} = lost({simulation: 'running'});
+    const stale = s.checkpoint(job());
+    stale.data.status.delivery.nextEventSeq = '3';
+    const result = steps([welcome(s), {kind: 'checkpoint', message: stale}, reading(s, {ms: 6000, ...stationary, odometer: 10_300}), s.event(r.started())], state);
+    expect(result.intervals).toMatchObject([{kind: 'not-connected', detail: {cause: 'disconnected', odometerDeltaM: 300}}]);
   });
 });
 
@@ -411,9 +497,11 @@ describe('connection holes (T16)', () => {
     play([...rows, [reading(s, {ms: 2000, odometer: 1000})], [{kind: 'disconnected'}], [sessionInput(s.welcome(), '2')],
       // Only the plate country differs: the same truck, so the change is recorded.
       [reading(s, {ms: 60_000, odometer: 1300, country: 'elsewhere'})],
+      [s.event(r.paused(), paused), [partial(trip), notConnected(300)]],
       // A connection without any reading still records the key, as null.
-      [{kind: 'disconnected'}], [sessionInput(s.welcome(), '2')], [{kind: 'disconnected'}], [sessionInput(s.welcome(), '2')],
-      [s.event(r.paused(), paused), [partial(trip), notConnected(300), notConnected(null), notConnected(null)]]]);
+      [{kind: 'disconnected'}], [sessionInput(s.welcome(), '3')], [{kind: 'disconnected'}], [sessionInput(s.welcome(), '3')],
+      [s.event(r.started()), [{kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', startUtcMs: at(3), startMonotonicNs: '1002999000000', endMonotonicNs: '1003000000000',
+        sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: null}}}]]]);
   });
   it('bridges nothing across a reconnection and records the odometer change in its not-connected interval [synthetic-inference]', () => {
     const {s, trip, rows} = opened();
@@ -803,9 +891,9 @@ describe('fix round 2', () => {
     for (let i = 0; i < 4; i++) separated.push([reading(s, {ms: 62_000 + i * 61_000})], [reading(s, {ms: 63_000 + i * 61_000})]);
     // Four holes wait (the last reading, at 246,000 ms, is no hole); the fifth, after a reconnection, is its own interval.
     play([...rows, ...separated, [{kind: 'disconnected'}], [sessionInput(s.welcome(), '2')], [reading(s, {ms: 300_000})], [reading(s, {ms: 360_000})],
-      [s.event(r.paused(), {...paused, advanceMs: 359_000}), [partial(trip), hole(2000, 62_000), hole(63_000, 123_000), hole(124_000, 184_000), hole(185_000, 245_000),
+      [s.event(r.paused(), {...paused, advanceMs: 359_000}), [partial(trip), hole(2000, 62_000), hole(63_000, 123_000), hole(124_000, 184_000), hole(185_000, 245_000), hole(300_000, 360_000),
         {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', startUtcMs: at(2), startMonotonicNs: '1001999000000', endMonotonicNs: '1002000000000',
-          sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: null}}}, hole(300_000, 360_000)]]]);
+          sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: null}}}]]]);
   });
 });
 

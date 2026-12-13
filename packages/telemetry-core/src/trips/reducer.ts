@@ -5,17 +5,17 @@ import type {JobConfiguration} from '../../../contracts/src/protocol-v1';
 // caller contract are in docs/trips.md; readings accounting (T16, T17, PR-2) builds on accounting.ts.
 import type {Available, EventRecord, Money, Uint64} from '../../../contracts/src/protocol-v1';
 import type {CompletenessInterval} from '../../../storage/src/api';
-import {truckKey, type StepSample} from '../derived';
+import type {StepSample} from '../derived';
 import {liveTruckPowertrain} from '../truck-powertrain';
 import {
-  accumulate, advanceGameTime, classifyStep, accountingUpdate, isFastAdvance, isReadingHole, jumpLabel, newAccounting, odometerDeltaM, readingPoint, REFUEL_READING_LIMIT,
-  roadsideRelocation, startRunClock, switchRunClock,
+  accumulate, advanceGameTime, classifyStep, accountingUpdate, isFastAdvance, isLongRun, isReadingHole, jumpLabel, newAccounting, odometerDeltaM, readingPoint, REFUEL_READING_LIMIT,
+  roadsideRelocation, runningNsAt, startRunClock, switchRunClock,
   type GameTimeJump, type ReadingPoint, type ReadingStep
 } from './accounting';
 import {attachTripUuidFor, canonicalJson, jobKey, tripUuidFor} from './identity';
 import {
   MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, type AttachRequest, type ClosedTrip, type ContinuationCandidate, type EventMessage, type GameModeEvidence, type GameSlot, type GapMessage,
-  type MoneyTotals, type OpenTrip, type ReconnectRefusal, type RecordingCompleteness, type SessionState, type TripEffect, type TripGame, type TripInput, type TripSeed, type TripState,
+  type ConnectionLoss, type MoneyTotals, type OpenTrip, type PendingReconnect, type ReconnectRefusal, type RecordingCompleteness, type SessionState, type TripEffect, type TripGame, type TripInput, type TripSeed, type TripState,
   type TripStepResult, type WelcomeMessage, type CheckpointMessage
 } from './types';
 
@@ -107,7 +107,7 @@ function annotation(tripUuid: string, detail: Record<string, unknown>): TripEffe
 /**
  * Queues annotations; consecutive ones of the same trip, cause and label merge into one with a count (T18). The first
  * keeps its values; the merged one adds the last position (`lastAtEventSeq`, or `lastAtMonotonicNs` for a reading).
- * Refuels, game-time jumps and roadside relocations keep their own amount or range. Refuels and jumps may still grow
+ * Reconnections, refuels, game-time jumps and roadside relocations keep their own amount or range. Refuels and jumps may still grow
  * in place, so merging would lend one episode's growth to another. This only lengthens the waiting queue; the
  * per-carrier cap of MAX_ANNOTATIONS_PER_COMMIT still holds, and episodes are bounded by real refuels and jumps.
  */
@@ -117,7 +117,7 @@ function queueAnnotations(slot: GameSlot, annotations: TripEffect[]) {
     if (last?.kind === 'completeness.add' && effect.kind === 'completeness.add' && last.interval.tripUuid === effect.interval.tripUuid &&
       last.interval.detail?.cause === effect.interval.detail?.cause && last.interval.detail?.label === effect.interval.detail?.label &&
       effect.interval.detail?.cause !== 'refuel' && effect.interval.detail?.cause !== 'game-time-jump' &&
-      effect.interval.detail?.cause !== 'paused-reconnect' && effect.interval.detail?.cause !== 'possible-roadside-assistance') {
+      effect.interval.detail?.cause !== 'short-reconnect' && effect.interval.detail?.cause !== 'possible-roadside-assistance') {
       const detail = last.interval.detail!, next = effect.interval.detail!;
       last.interval.detail = {...detail, count: (typeof detail.count === 'number' ? detail.count : 1) + 1,
         ...(next.atMonotonicNs !== undefined ? {lastAtMonotonicNs: next.atMonotonicNs} : {lastAtEventSeq: next.atEventSeq})};
@@ -149,7 +149,9 @@ interface Carrier {
 
 /** Closes the open trip of the carrier's game. A non-outcome close is always partial; an outcome close is complete only after a clean window (T13). */
 function closeTrip(c: Carrier, outcome: ClosedTrip['outcome'], closeReason: ClosedTrip['closeReason'], extra: Partial<Pick<ClosedTrip, 'revenue' | 'penalty' | 'deliveredDistance'>> = {}) {
-  const trip = c.slot.trip!;
+  const trip = c.slot.trip!, lost = c.session.reconnect;
+  // A retained event closes the trip during a connection loss, which then ends here for this trip.
+  if (lost !== null && lost.tripUuid === trip.tripUuid && c.monotonicNs !== null) { decideReconnect(c.session, c.slot, lost, c.monotonicNs, null); lost.tripUuid = null; }
   // The observed distance and fuel used are persisted before every close (T16, J8).
   const totals = accountingUpdate(trip.tripUuid, trip.accounting);
   if (totals !== null) c.own.push(totals);
@@ -196,9 +198,10 @@ function openTrip(c: Carrier, o: OpenOptions) {
     if (s.load === 'loading' && !menuAcceptance) causes.push({kind: 'discontinuity', detail: {cause: 'opened-at-load', annotation: true}});
     if (menuAcceptance) causes.push({kind: 'discontinuity', detail: {cause: 'menu-job-acceptance', version: 1, annotation: true}});
     // A configuration replayed from before the checkpoint is a real start, but the consumer was not attached then and has
-    // no readings for that time. A checkpoint job without its configuration event is a late attach (T9).
+    // no readings for that time; after a connection loss, the loss is decided first. A checkpoint job without its
+    // configuration event is a late attach (T9).
     const untracked = untrackedFor(c);
-    if (replayed(c)) causes.push({kind: 'not-connected', detail: {cause: 'opened-before-attach'}});
+    if (replayed(c)) { if (s.reconnect === null) causes.push({kind: 'not-connected', detail: {cause: 'opened-before-attach'}}); }
     else if (untracked?.source === 'checkpoint' && untracked.key === o.key) causes.push({kind: 'not-connected', detail: {cause: 'late-attach'}});
     if (continuation !== null && continuation.jobKey !== null && continuation.jobKey === o.key) {
       causes.push({kind: 'discontinuity', detail: {cause: continuation.cause, continuationOf: continuation.tripUuid, decision: 'not-merged'}});
@@ -221,6 +224,9 @@ function openTrip(c: Carrier, o: OpenOptions) {
     ...o.job, truckKey: s.truck?.key ?? null, trailerKeys: s.trailers.map(t => t?.key ?? null),
     fines: emptyMoney(), finesBeforeLoaded: emptyMoney(), tolls: emptyMoney(), transfers: emptyMoney(), accounting: newAccounting()
   };
+  // The trip opened during a connection loss: for this trip the loss starts here.
+  if (s.reconnect !== null && c.monotonicNs !== null) Object.assign(s.reconnect, {utcMs: c.label, monotonicNs: c.monotonicNs, tripUuid: uuid, openedEventSeq: o.jobEventSeq, reading: null, active: false,
+    runClock: {clockId: s.reconnect.runClock.clockId, running: c.simulation === 'running', markNs: c.monotonicNs, runningNs: '0'}} satisfies Partial<PendingReconnect>);
 }
 const jobFields = (record: Extract<EventRecord, {type: 'job.configured'}>): OpenOptions['job'] => ({
   market: plain(record.market), cargoLoaded: plain(record.cargoLoaded), plannedDistance: plain(record.plannedDistance), expectedIncome: plain(record.expectedIncome)
@@ -426,18 +432,9 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
   const c = carrierFor(draft, session, label, occurred.monotonicNs.available ? occurred.monotonicNs.value : null, message.data.eventSeq, occurred.simulation);
   c.gameTime = occurred.gameTime.minutes.available ? {minutes: occurred.gameTime.minutes.value, clockId: occurred.gameTime.clockId} : null;
   updateRoadsidePause(c, message);
-  if (session.reconnect !== null) {
-    const pending = session.reconnect;
-    const safeEvent = pending.through !== null && seq <= BigInt(pending.through) && occurred.simulation === 'paused' &&
-      occurred.monotonicNs.available && message.capture.clockId === pending.before.capture.clockId &&
-      BigInt(occurred.monotonicNs.value) >= BigInt(pending.before.capture.monotonicNs) &&
-      (record.type === 'simulation.paused' || record.type === 'player.fined' || record.type === 'player.tollgate.paid') &&
-      c.gameTime !== null && c.gameTime.clockId === pending.before.gameTime.clockId && c.gameTime.minutes === pending.before.gameTime.minutes;
-    if (!safeEvent) {
-      finishReconnect(session, c.slot, pending.through === null ? 'event-before-checkpoint'
-        : seq > BigInt(pending.through) && !pending.read ? 'event-before-reading' : 'event-not-allowed');
-    }
-  }
+  // A trip that the last retained event opened is stored by now.
+  settleReconnect(session, c.slot);
+  if (session.reconnect !== null) stepReconnect(session, c.slot, session.reconnect, message);
   // The next non-mode-metadata event after the first start may still be the load's regression (O10).
   // Cached source evidence does not consume the load window; other events keep their existing decisive behavior.
   if (c.slot.trip?.loadCheck === 'after-start' && record.type !== 'gameTime.regression' && record.type !== 'source.gameMode') c.slot.trip.loadCheck = null;
@@ -489,10 +486,11 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
     }
   }
   const coverage = c.slot.trip?.loadCoverage;
-  if (coverage && coverage.start === null && !replayed(c)) coverage.start = c.gameTime;
+  if (coverage && coverage.start === null) coverage.start = c.gameTime;
   session.processedThrough = message.data.eventSeq; session.lastUtcMs = label; session.clockId = message.capture.clockId;
   session.simulation = occurred.simulation;
-  settleReconnect(session, c.slot);
+  // Queued effects precede the event's own, so a trip that this event opens waits for the next input.
+  if (!c.own.some(effect => effect.kind === 'trip.open')) settleReconnect(session, c.slot);
   if (c.monotonicNs !== null) session.lastMonotonicNs = c.monotonicNs;
   // T17: each live event's simulation state splits the running time since the last reading. A replayed event happened
   // before the connection's first reading.
@@ -533,7 +531,9 @@ function stepGap(state: TripState, message: GapMessage, coveredThrough: Uint64, 
   session.emptyJobObserved=false;
   if(first!==1n || last>2n)session.prestartBlocked=true;
   const c = carrierFor(draft, session, session.lastUtcMs ?? receivedUtcMs, null, null, null);
-  finishReconnect(session, c.slot, 'event-gap');
+  settleReconnect(session, c.slot);
+  // Events after the gap can still open the next trip during the same connection loss.
+  if (session.reconnect !== null) { recordLoss(session, c.slot, session.reconnect, 'event-gap'); session.reconnect.tripUuid = null; }
   const d = message.data, whole = first === suffixFirst;
   // Monotonic bounds describe the whole record, so they are kept only when the suffix is the whole record.
   const bounds = whole ? {
@@ -581,46 +581,58 @@ function queueNotConnected(slot: GameSlot, trip: OpenTrip, interval: Omit<Comple
   queueDowngrade(slot, trip, {kind: 'not-connected', ...interval});
 }
 
-/**
- * Equal, available stationary state is evidence only together with a gap-free paused event history. Returns the first
- * condition that does not hold, or null for the same paused state.
- */
-function pausedStateMismatch(before: ReadingPoint, after: ReadingPoint): ReconnectRefusal | null {
-  if (before.simulation !== 'paused' || after.simulation !== 'paused') return 'reading-not-paused';
-  if (before.capture.clockId !== after.capture.clockId || canonicalJson(before.source) !== canonicalJson(after.source) ||
-    BigInt(after.capture.monotonicNs) < BigInt(before.capture.monotonicNs)) return 'reading-source';
-  if (before.truck.state !== 'value' || before.truck.value.brand.id.state !== 'value' || before.truck.value.model.id.state !== 'value' ||
-    before.truck.value.licensePlate.state !== 'value' || after.truck.state !== 'value' || truckKey(before) !== truckKey(after)) return 'reading-truck';
-  if (odometerDeltaM(before, after) !== 0) return 'reading-odometer';
-  if (before.fuel.state !== 'value' || after.fuel.state !== 'value' || before.fuel.value !== after.fuel.value) return 'reading-fuel';
-  if (before.gameTime.minutes === null || after.gameTime.minutes !== before.gameTime.minutes || after.gameTime.clockId !== before.gameTime.clockId) return 'reading-game-time';
-  if (before.position === null || after.position === null || canonicalJson(before.position) !== canonicalJson(after.position)) return 'reading-position';
-  return null;
+/** The not-connected interval of a connection loss; `odometerDeltaM` is null while no reading after it is known. */
+function queueLoss(slot: GameSlot, trip: OpenTrip, loss: ConnectionLoss, endNs: Uint64 | null, delta: number | null) {
+  queueNotConnected(slot, trip, loss.openedEventSeq !== null ? {detail: {cause: 'opened-before-attach', atEventSeq: loss.openedEventSeq}}
+    : {...lossBounds(loss, endNs), detail: {cause: 'disconnected', odometerDeltaM: delta}});
 }
-
-/** Materialize the deferred connection decision before any terminal event or another disconnect; `refusal` is null for a verified pause. */
-function finishReconnect(session: SessionState, slot: GameSlot, refusal: ReconnectRefusal | null) {
-  const pending = session.reconnect;
-  if (pending === null) return;
-  session.reconnect = null;
+function lossBounds(loss: ConnectionLoss, endNs: Uint64 | null): Pick<CompletenessInterval, 'startUtcMs' | 'startMonotonicNs' | 'endMonotonicNs' | 'sourceClockId'> {
+  return {...(loss.utcMs !== null ? {startUtcMs: loss.utcMs} : {}),
+    ...(loss.monotonicNs !== null && loss.clockId !== null ? {startMonotonicNs: loss.monotonicNs, sourceClockId: loss.clockId,
+      ...(endNs !== null && BigInt(endNs) >= BigInt(loss.monotonicNs) ? {endMonotonicNs: endNs} : {})} : {})};
+}
+/** Records a connection loss that is not known to be short and complete: its trip becomes partial. */
+function recordLoss(session: SessionState, slot: GameSlot, loss: ConnectionLoss & Pick<PendingReconnect, 'endNs' | 'read'>, reason: ReconnectRefusal) {
   const trip = slot.trip;
-  if (trip === null || trip.tripUuid !== pending.tripUuid) return;
-  if (refusal === null) {
-    queueAnnotations(slot, [{kind: 'completeness.add', interval: {tripUuid: trip.tripUuid, kind: 'discontinuity', ...pending.interval,
-      detail: {cause: 'paused-reconnect', annotation: true, odometerDeltaM: 0, recoveredThroughEventSeq: pending.through}}}]);
-  } else {
-    session.reconnectRefused = {reason: refusal, connection: `${session.pluginSessionId}:${pending.interval.endMonotonicNs ?? ''}`};
-    queueNotConnected(slot, trip, {...pending.interval, detail: {cause: 'disconnected',
-      odometerDeltaM: session.lastReading === null ? null : odometerDeltaM(pending.before, session.lastReading)}});
-  }
+  if (trip === null || trip.tripUuid !== loss.tripUuid) return;
+  session.reconnectRefused = {reason, connection: `${session.pluginSessionId}:${loss.endNs}`};
+  queueLoss(slot, trip, loss, loss.endNs, loss.read === null ? null : odometerDeltaM(loss.reading, loss.read));
+  if (loss.read === null && loss.openedEventSeq === null) session.bridge = {tripUuid: trip.tripUuid, before: loss.reading};
 }
-
-function settleReconnect(session: SessionState, slot: GameSlot) {
-  const pending = session.reconnect;
-  // A first reading that does not match decides the refusal at once, so a pending one that was read matches.
-  if (pending !== null && pending.through !== null && pending.read && BigInt(session.processedThrough) >= BigInt(pending.through)) {
-    finishReconnect(session, slot, null);
+/**
+ * Decides a connection loss whose events were all retained, at the source time where it ends for its trip. Below
+ * READING_HOLE_SECONDS of running simulation it is an annotation, and the step across it, up to the reading `end`, is an
+ * ordinary step: its distance and fuel count, and a jump inside it is still found (T16, T17). `end` is null when an event
+ * closes the trip during the loss.
+ */
+function decideReconnect(session: SessionState, slot: GameSlot, loss: PendingReconnect, atNs: Uint64, end: ReadingPoint | null) {
+  const trip = slot.trip, runningNs = runningNsAt(loss.runClock, atNs), before = loss.reading;
+  if (trip === null || trip.tripUuid !== loss.tripUuid) return;
+  if (isLongRun(runningNs)) { recordLoss(session, slot, loss, 'running-time'); return; }
+  queueAnnotations(slot, [{kind: 'completeness.add', interval: {tripUuid: trip.tripUuid, kind: 'discontinuity', ...lossBounds(loss, loss.endNs),
+    detail: {cause: 'short-reconnect', annotation: true, runningMs: Number(runningNs / 1_000_000n), odometerDeltaM: end === null ? null : odometerDeltaM(before, end), recoveredThroughEventSeq: loss.through}}}]);
+  if (before === null || end === null || !loss.active || trip.phase !== 'active') return;
+  const jump = advanceGameTime(null, before, end).jump;
+  // Readings after `end` may have been counted already, so a refuel across the loss is an episode of its own.
+  trip.accounting.refuelling = false;
+  accountStep(slot, trip, session, before, end, classifyStep(before, end, session.lastTransfer, runningNs), jump === null ? null : {...jump, grows: 'new'});
+  trip.accounting.refuelling = false;
+}
+/** A retained event moves the running time of the undecided connection loss on. */
+function stepReconnect(session: SessionState, slot: GameSlot, loss: PendingReconnect, message: EventMessage) {
+  const {eventSeq, record, occurred} = message.data, inside = loss.through !== null && BigInt(eventSeq) <= BigInt(loss.through);
+  if (!inside || !occurred.monotonicNs.available || message.capture.clockId !== loss.runClock.clockId) {
+    recordLoss(session, slot, loss, inside ? 'event-time' : 'event-before-reading'); session.reconnect = null; return;
   }
+  loss.runClock = switchRunClock(loss.runClock, message.capture.clockId, occurred.monotonicNs.value, occurred.simulation);
+  if (record.type === 'job.cleared') loss.active = false;
+}
+/** Decides the connection loss once the first reading after it and every event retained during it were stepped. */
+function settleReconnect(session: SessionState, slot: GameSlot) {
+  const loss = session.reconnect;
+  if (loss === null || loss.through === null || loss.read === null || BigInt(session.processedThrough) < BigInt(loss.through)) return;
+  session.reconnect = null;
+  decideReconnect(session, slot, loss, loss.read.capture.monotonicNs, loss.read);
 }
 
 function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: Uint64, seeds: TripSeed[]): TripStepResult {
@@ -632,24 +644,10 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
     if (coveredThrough !== known.processedThrough) return {ok: false, code: 'COVERAGE_MISMATCH'};
     const draft = structuredClone(state), session = draft.sessions[id], slot = draft.games[game], gone = session.disconnected;
     draft.connection = id; session.disconnected = null;
-    if (gone !== null && slot.trip !== null && slot.trip.pluginSessionId === id) {
-      // The consumer was not connected for part of the trip; nothing is bridged across that interval (T13).
-      const sameClock = gone.clockId !== null && gone.clockId === welcome.capture.clockId && gone.monotonicNs !== null;
-      const end = welcome.capture.monotonicNs;
-      const interval = {
-        ...(gone.utcMs !== null ? {startUtcMs: gone.utcMs} : {}),
-        ...(sameClock ? {startMonotonicNs: gone.monotonicNs!, ...(BigInt(end) >= BigInt(gone.monotonicNs!) ? {endMonotonicNs: end} : {}), sourceClockId: gone.clockId!} : {}),
-        detail: {cause: 'disconnected', odometerDeltaM: null}
-      };
-      if (session.simulation === 'paused' && gone.reading !== null && sameClock) {
-        session.reconnect = {tripUuid: slot.trip.tripUuid, before: gone.reading, interval, through: null, read: false};
-      } else {
-        session.reconnectRefused = {reason: session.simulation !== 'paused' ? 'not-paused' : gone.reading === null ? 'no-earlier-reading' : 'source-clock-changed',
-          connection: `${id}:${end}`};
-        queueNotConnected(slot, slot.trip, interval);
-      }
-      // Nothing is bridged across the hole (T16); the first reading of this connection records the odometer change.
-      session.bridge = {tripUuid: slot.trip.tripUuid, before: gone.reading};
+    if (gone !== null) {
+      const loss = {...gone, ...(gone.clockId === welcome.capture.clockId ? {} : {monotonicNs: null}), endNs: welcome.capture.monotonicNs, through: null, read: null};
+      if (gone.runClock !== null && gone.runClock.clockId === welcome.capture.clockId) session.reconnect = {...loss, runClock: gone.runClock};
+      else recordLoss(session, slot, loss, gone.runClock === null ? 'no-earlier-reading' : 'source-clock-changed');
     }
     return {ok: true, state: draft, effects: []};
   }
@@ -658,7 +656,12 @@ function stepSession(state: TripState, welcome: WelcomeMessage, coveredThrough: 
   if (slot.continuation !== null) slot.continuation = {...slot.continuation, cause: 'restart'};
   // An earlier plugin session of this game has ended: its open trip closes at the new session's first carrier (T11).
   const previous = slot.trip !== null && has(draft.sessions, slot.trip.pluginSessionId) ? draft.sessions[slot.trip.pluginSessionId] : null;
-  if (slot.trip !== null) { restartClose(slot, slot.trip, previous?.lastUtcMs ?? null); slot.trip = null; }
+  if (slot.trip !== null) {
+    // A connection loss that the last connection left undecided is not known to be free of losses.
+    const lost = previous?.disconnected;
+    if (lost?.undecided && lost.tripUuid === slot.trip.tripUuid) queueLoss(slot, slot.trip, lost, null, null);
+    restartClose(slot, slot.trip, previous?.lastUtcMs ?? null); slot.trip = null;
+  }
   for (const other of Object.keys(draft.sessions)) if (draft.sessions[other].game === game) delete draft.sessions[other];
   // Storage scopes source clocks to the committing session, so a queued interval of an earlier session drops its
   // monotonic bounds before a carrier of this session commits it (T11).
@@ -705,9 +708,7 @@ function stepCheckpoint(state: TripState, message: CheckpointMessage, receivedUt
   const next = message.data.status.delivery.nextEventSeq;
   if (session.reconnect !== null) {
     session.reconnect.through = (BigInt(next) - 1n).toString();
-    if (staleJob || !job.available || jobKey(job.value) !== slot.trip?.jobKey || canonicalJson(plain(job.value.cargoLoaded)) !== canonicalJson(slot.trip.cargoLoaded)) finishReconnect(session, slot, 'checkpoint-job');
-    else if (message.data.state.simulation !== 'paused') finishReconnect(session, slot, 'checkpoint-not-paused');
-    else if (BigInt(next) <= BigInt(session.processedThrough)) finishReconnect(session, slot, 'checkpoint-coverage');
+    if (BigInt(next) <= BigInt(session.processedThrough)) { recordLoss(session, slot, session.reconnect, 'checkpoint-coverage'); session.reconnect = null; }
   }
   session.attachedFromEventSeq = next;
   session.pendingAttach = null;
@@ -836,12 +837,22 @@ function stepDisconnected(state: TripState): TripStepResult {
   if (session !== undefined) {
     session.emptyJobObserved=false;
     session.prestartBlocked=true;
-    finishReconnect(session, draft.games[session.game], 'disconnected-again');
     // A pending late-attach trip belongs to this connection's checkpoint; the next connection's checkpoint decides again.
     // The checkpoint's untracked job is kept: the job is still likely active, and the next checkpoint replaces or clears it.
     session.pendingAttach = null; session.checkpointJob = null;
-    session.disconnected = {utcMs: session.lastUtcMs, monotonicNs: session.lastMonotonicNs, clockId: session.clockId, reading: session.lastReading};
-    // The next connection starts its own readings: no step crosses a connection hole (T16).
+    settleReconnect(session, draft.games[session.game]);
+    const undecided = session.reconnect, trip = draft.games[session.game].trip, last = session.lastReading, run = session.runClock;
+    session.reconnect = null;
+    if (undecided !== null) {
+      const {endNs: _endNs, through: _through, read, ...loss} = undecided;
+      void _endNs; void _through;
+      // Readings taken meanwhile were counted on their own, so the step across the whole loss is not (docs/trips.md).
+      session.disconnected = {...loss, undecided: true, active: loss.active && read === null};
+    } else session.disconnected = {utcMs: session.lastUtcMs, ...(session.lastMonotonicNs === null && last !== null ? last.capture : {monotonicNs: session.lastMonotonicNs, clockId: session.clockId}),
+      tripUuid: trip?.tripUuid ?? null, openedEventSeq: null, reading: last, active: trip !== null && trip.phase === 'active' && trip.accounting.lastReading === 'active',
+      // A reading can lag the events, so the time runs when either of them says so.
+      runClock: run === null ? null : {...run, running: run.running || session.simulation === 'running'}, undecided: false};
+    // The next connection starts its own readings; only a short connection loss is bridged (T16).
     session.lastReading = null; session.connectionSinceNs = null; session.runClock = null; session.gameTimeWindow = null; session.jumpEpisode = null; session.bridge = null;
     delete session.roadsidePause;
   }
@@ -879,10 +890,9 @@ function stepReading(state: TripState, sample: StepSample & {utcMs?: number}, cu
       else session.untrackedJob = {key: jobKey(currentJob), source: 'checkpoint'};
     }
   }
-  if (session.reconnect !== null) {
-    const mismatch = pausedStateMismatch(session.reconnect.before, next);
-    session.reconnect.read = true;
-    if (mismatch !== null) finishReconnect(session, slot, mismatch);
+  if (session.reconnect !== null && session.reconnect.read === null) {
+    if (session.reconnect.runClock.clockId === next.capture.clockId) session.reconnect.read = next;
+    else { recordLoss(session, slot, session.reconnect, 'source-clock-changed'); session.reconnect = null; }
   }
   if (session.bridge !== null) { recordBridge(slot, session.bridge, next); session.bridge = null; }
   session.connectionSinceNs ??= next.capture.monotonicNs;
