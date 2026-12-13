@@ -1,12 +1,12 @@
 import React from 'react';
-import {Banknote, Check, ChevronRight, CircleHelp, Minus, Route, ShieldCheck, Truck, Weight, X} from 'lucide-react';
+import {Banknote, Check, ChevronRight, Minus, Route, ShieldCheck, Truck, Weight, X} from 'lucide-react';
 import type {AppLanguage, CargoClassification, JournalGame, JournalQualificationDetailRow} from '../../../packages/contracts/src';
 import type {JournalSyncRow} from '../../../packages/contracts/src/journal';
 import type {QualificationResult} from '../../../packages/contracts/src/qualification';
 // Relative imports, so that renderer tests load the page without the '@' alias (like journal-table.tsx).
 import {Badge} from './components/ui/badge';
 import {JournalSyncBadge} from './dashboard-upload/journal-sync';
-import {JournalQualificationResult, qualificationResultLabel} from './qualification/journal-result';
+import {qualificationResultLabel} from './qualification/journal-result';
 import {qualificationCopy, qualificationRuleRows} from './qualification/view';
 import {journalSyncView} from './dashboard-upload/view';
 import {HardModeBadge} from './hard-mode/card';
@@ -18,9 +18,9 @@ import {CargoBadges, hasCargoBadges, CompletenessBadge, JobTypeBadge, ModeBadge,
 
 /**
  * The trip page (ET-077; redesigned after the Dashboard's trip page). These components only present text that
- * journal-view.ts and journal-tiles.ts built. The first screen keeps what a driver reads: the route, the site's decision,
- * four totals, the cargo, the conditions, the money and a short history. Charts, samples, completeness intervals, the
- * full timeline and every recorded field stay under Technical details. journal.tsx owns the reads and the actions.
+ * journal-view.ts and journal-tiles.ts built. The first screen keeps the route, four totals, the cargo, the conditions,
+ * the money and a short history. The full qualification assessment, charts, samples, completeness intervals, the full
+ * timeline and every recorded field stay under Technical details. journal.tsx owns the reads and the actions.
  */
 
 /** The route as the heading, with the chips. The accessible trip title stays for readers that name the trip by its game. */
@@ -50,32 +50,6 @@ const verdictTone = (result: QualificationResult | null): TripHistoryItem['tone'
   const assessment = result?.assessment;
   return assessment?.availability !== 'retained' ? 'neutral' : assessment.outcome === 'pass' ? 'ok' : assessment.outcome === 'fail' ? 'error' : 'neutral';
 };
-/**
- * The site's decision on the trip, as on the Dashboard: the verdict, the requirements it failed and when it was made. The
- * rules, the company decision and the credit stay one click away; a decision never reads as company acceptance.
- */
-export function TripQualificationBanner({row, language, timeZone}: {row: JournalQualificationDetailRow; language: AppLanguage; timeZone?: string}) {
-  const decoration = row.qualification;
-  if (!decoration) return null;
-  // The verdict is the current assessment; the latest metadata only carries the company decision and the credit.
-  const result = decoration.current, assessment = result?.assessment ?? null, tone = verdictTone(result);
-  const failed = assessment?.availability === 'retained' && assessment.limits
-    ? qualificationRuleRows(assessment.limits, assessment.rules, assessment.trailerDisplay, language).filter(rule => rule.result === 'fail').map(rule => rule.label) : [];
-  const Icon = tone === 'ok' ? Check : tone === 'error' ? X : CircleHelp;
-  return <section className="yu-trip-verdict-banner" data-tone={tone} data-testid="trip.qualification" aria-label={t('tr.site', undefined, language)}>
-    <span className="yu-trip-verdict-icon"><Icon aria-hidden="true" /></span>
-    <div className="yu-trip-verdict-body">
-      <strong data-testid="trip.qualification.verdict">{qualificationResultLabel(result, language)}</strong>
-      {failed.length ? <p data-testid="trip.qualification.failed">{t('tr.qualFailed', {v: failed.join(', ')}, language)}</p> : null}
-      {assessment ? <p className="yu-trip-note"><time dateTime={assessment.decidedAt}>{localTime(Date.parse(assessment.decidedAt), timeZone)}</time></p> : null}
-      <details className="yu-trip-verdict-rules" data-testid="trip.qualification.rules">
-        <summary><ChevronRight aria-hidden="true" />{t('tr.qualRules', undefined, language)}</summary>
-        <JournalQualificationResult row={row} language={language} />
-      </details>
-    </div>
-  </section>;
-}
-
 const KPI_ICONS: Record<TripKpiId, typeof Route> = {distance: Route, money: Banknote, mass: Weight, damage: ShieldCheck};
 
 /** The route card: where the job started and ended, the leg between them and the four totals without explanations. */
@@ -139,7 +113,7 @@ function TripQualificationCondition({qualification, language}: {qualification: J
   const copy = qualificationCopy[language], subject = t('tr.qualification', undefined, language);
   const label = result || qualification?.awaiting ? qualificationResultLabel(result, language) : copy.unavailable;
   const rules = assessment?.availability === 'retained' && assessment.limits && assessment.rules.length
-    ? qualificationRuleRows(assessment.limits, assessment.rules, assessment.trailerDisplay, language) : [];
+    ? qualificationRuleRows(assessment.limits, assessment.rules, assessment.trailerDisplay, language, {roundToTenths: true}) : [];
   const summary = rules.length > 0
     ? t('tr.qualMet', {n: rules.filter(rule => rule.result === 'pass').length, total: rules.length}, language) : label;
   return <div className="yu-trip-row">
@@ -154,7 +128,7 @@ function TripQualificationCondition({qualification, language}: {qualification: J
             return <span className="yu-trip-qualification-rule" data-state={state} role="listitem" key={rule.id}>
               <Icon aria-hidden="true" />
               <span>{rule.label}<span className="sr-only"> · {copy[state]}</span>
-                <span className="block text-xs text-muted-foreground">{rule.observed ? `${copy.observed} ${rule.observed} · ` : ''}{copy.limits} ${rule.limit}</span>
+                <span className="block text-xs text-muted-foreground">{rule.observed ? `${copy.observed} ${rule.observed} · ` : ''}{copy.limits}{' '}{rule.limit}</span>
               </span>
             </span>;
           })}

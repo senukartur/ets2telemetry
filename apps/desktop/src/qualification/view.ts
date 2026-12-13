@@ -28,8 +28,21 @@ export function qualificationDistanceProgress(credited: string, required: string
   return {credited: format(creditedKm), required: requiredKm === null ? null : format(requiredKm), remaining: remainingText};
 }
 export interface QualificationRuleRow {id:QualificationWire['Rule']['rule'];label:string;limit:string;observed:string|null;result:'pass'|'fail'|'unknown'|null;reasons:string[]}
-export function qualificationRuleRows(limits:QualificationWire['Limits'],rules:QualificationWire['Rule'][]|null,display:QualificationWire['TrailerDisplay'][],language:AppLanguage,currentHardMode?:'pass'|'fail'):QualificationRuleRow[]{
-  const c=qualificationCopy[language],number=(v:string)=>qualificationNumber(v,language),kg=language==='ru'?'кг':'kg',km=language==='ru'?'км':'km';
+function roundedTenths(value: string): string {
+  const [whole, fraction = ''] = value.split('.');
+  // The wire quantities are nonnegative decimals. Round without losing digits through Number conversion.
+  const hundredths = BigInt(whole + fraction.padEnd(2, '0').slice(0, 2));
+  const tenths = (hundredths + 5n) / 10n;
+  const digit = tenths % 10n;
+  return digit === 0n ? String(tenths / 10n) : `${tenths / 10n}.${digit}`;
+}
+
+export function qualificationRuleRows(limits: QualificationWire['Limits'], rules: QualificationWire['Rule'][] | null,
+  display: QualificationWire['TrailerDisplay'][], language: AppLanguage,
+  {currentHardMode, roundToTenths = false}: {currentHardMode?: 'pass' | 'fail' | undefined; roundToTenths?: boolean} = {}
+): QualificationRuleRow[] {
+  const c = qualificationCopy[language], kg = language === 'ru' ? 'кг' : 'kg', km = language === 'ru' ? 'км' : 'km';
+  const number = (value: string) => qualificationNumber(roundToTenths ? roundedTenths(value) : value, language);
   const range=(min:string|null,max:string|null,unit:string,convert:(value:string)=>string=(value)=>value)=>min===null&&max===null?c.any:min===null?`≤ ${number(convert(max!))} ${unit}`:max===null?`≥ ${number(convert(min))} ${unit}`:`${number(convert(min))}–${number(convert(max))} ${unit}`;
   const trailer=(ids:string[])=>ids.map(id=>{const item=display.find(row=>row.id===id);return (language==='ru'?item?.nameRu:item?.nameEn)??item?.nameEn??item?.code??c.unavailable;}).join(', ')||c.unavailable;
   const adrLimit = limits.adr.mode === 'any' ? c.any : limits.adr.mode === 'forbidden' ? c.forbidden

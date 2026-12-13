@@ -23,7 +23,8 @@ import {copyTable} from './screens/app-copy';
 import {ACTIVE_CHANNEL} from './channel';
 import {ShellSlot} from './shell/shell-slots';
 import {TripTable, type JournalOpenTrip} from './journal-table';
-import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripQualificationBanner, TripRoute, TripSite, TripTechnical, TripTimelineList} from './trip-details';
+import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripRoute, TripSite, TripTechnical, TripTimelineList} from './trip-details';
+import {JournalQualificationResult} from './qualification/journal-result';
 const JournalLanguage = React.createContext<AppLanguage>('en');
 const baseCopy = {JOURNAL_COMPLETENESS_TEXT, JOURNAL_EXPORT_STRINGS, JOURNAL_GAME_MODE_TEXT, JOURNAL_GAME_TEXT, JOURNAL_LABEL_TEXT, JOURNAL_OUTCOME_TEXT, JOURNAL_STRINGS};
 const journalCopy = {en: baseCopy, ru: copyTable(baseCopy, 'ru')};
@@ -364,8 +365,8 @@ function TripTechnicalTabs({trip, detail, options, onDatabase}: {trip: Selected;
 }
 
 /**
- * One trip's page: the route heading, the site's decision, the route card with four totals and the cards of one detail
- * read. Technical details hold the charts, the timeline, the completeness intervals, the Hard Mode checks and every field;
+ * One trip's page: the route heading, the route card with four totals and the cards of one detail read. Technical
+ * details hold the charts, the timeline, the completeness intervals, the Hard Mode and qualification checks and every field;
  * their tabs mount only while the section is open, so the first screen reads nothing more than the detail.
  */
 function TripDetail({trip, uploadStatus, options, onDatabase, onBack, onDeleted}: {trip: Selected; uploadStatus: DashboardUploadStatus | null | undefined; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; onBack: () => void; onDeleted?: () => void}) {
@@ -378,7 +379,7 @@ function TripDetail({trip, uploadStatus, options, onDatabase, onBack, onDeleted}
   const site = journalSiteRow(trip.site, uploadStatus);
   const qualification = detail?.qualification;
   const currentQualification = qualification && journalSyncOwnerCurrent(qualification.owner, uploadStatus) ? qualification.row : null;
-  // The banner and history only show a decision with validated sync facts of the current owner.
+  // The full assessment and history only show a decision with validated sync facts of the current owner.
   const decision = site ? currentQualification : null;
   return <div className="yu-trip" data-testid="journal-detail" data-trip={trip.tripUuid}>
     <ShellSlot name="actions"><Button size="sm" variant="outline" disabled={paged.loaded.state === 'loading'} onClick={paged.refresh} data-testid="journal-summary-refresh"><RefreshCw aria-hidden="true" />{JOURNAL_STRINGS.refresh}</Button></ShellSlot>
@@ -390,7 +391,6 @@ function TripDetail({trip, uploadStatus, options, onDatabase, onBack, onDeleted}
       <ExportTrip tripUuid={trip.tripUuid}><DeleteTrip tripUuid={trip.tripUuid} onDeleted={onDeleted} /></ExportTrip>
     </header>
     {detail && text && page ? <>
-      {decision ? <TripQualificationBanner row={decision} language={language} {...(options.timeZone ? {timeZone: options.timeZone} : {})} /> : null}
       <TripRoute page={page} language={language} />
       <div className="yu-trip-grid">
         <TripCargo page={page} {...(detail.trip.cargoClassification ? {classification: detail.trip.cargoClassification} : {})} language={language} />
@@ -402,6 +402,7 @@ function TripDetail({trip, uploadStatus, options, onDatabase, onBack, onDeleted}
       <TripTechnical language={language} always={<>
         <div data-testid="trip.hardMode"><HardModeTrip qualified={detail.trip.isHardMode} details={detail.trip.hardModeDetails} delivered={detail.trip.outcome === 'delivered'} language={language} /></div>
         {site ? <TripSite row={site} language={language} options={options} /> : null}
+        {decision ? <JournalQualificationResult row={decision} language={language} /> : null}
         <TripFields sections={text.sections} language={language} />
       </>}>{open => open ? <TripTechnicalTabs trip={trip} detail={detail} options={options} onDatabase={onDatabase} /> : null}</TripTechnical>
     </> : null}
