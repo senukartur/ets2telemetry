@@ -303,6 +303,8 @@ An `elapsedMs` far above the deadline means the service thread was late too. `qu
 
 ## Journal reads (ET-016)
 
+For an offline report, choose **Exit** in the tray before running `npm run --silent history:partial-report -- --db <path> [--since YYYY-MM-DD] [--json]`. Supply a current-schema database outside the checkout. The command copies it and any adjacent WAL to a temporary directory, opens only the copy read-only and removes it afterwards. Concurrent writes can make the copy inconsistent. The inclusive filter uses the logical trip's UTC start date. The report counts game trips by recording completeness, lists loss intervals for partial finished trips and shows distance and fuel breaks separately for every finished trip.
+
 ET-016 PR-2 adds four read commands for the [trip journal](journal.md) (J5). Each reads on the writer connection like every other read, through [sqlite/journal.ts](../packages/storage/src/sqlite/journal.ts); the shapes are [the journal contract](../packages/contracts/src/journal.ts). [Journal](journal.md#read-commands-and-bounds-j5) describes the fields, money totals and the timeline window in full. Trip details project confirmed replenishment from at most 5,000 raw refuel annotations and the snapshot's retained accounting spans. The projection adds no table or index.
 
 | Command | Bound | Order and cursor |
