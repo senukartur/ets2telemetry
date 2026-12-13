@@ -1280,7 +1280,7 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
         .toEqual([{available: true, value: ledger}, 'complete', restart === 'a minute of driving' ? 'partial' : 'complete']);
       expect(await client.close()).toEqual({clean: true});
     });
-  it.each(['a hole after the last event', 'a hole across the last event', 'a pause across the last event'] as const)(
+  it.each(['a hole after the last event', 'a hole across the last event', 'a hole before the first sample', 'a pause across the last event'] as const)(
     'keeps a restart a loss when the stopped service may have decided a loss it had not stored (REG-012): %s', async held => {
       const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
       ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
@@ -1297,8 +1297,9 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       await commit(s.event(r.started()), s.event(r.paused(), paused));
       const configured = s.event(r.jobConfigured(), paused), uuid = tripUuidFor(s.session, configured.data.eventSeq);
       await commit(configured, s.event(r.truckConfigured(), paused), s.event(r.trailerConfigured(), paused), s.event(r.started()));
-      observe(s.snapshot(state(0)));
+      if (held !== 'a hole before the first sample') observe(s.snapshot(state(0)));
       // A reading hole of 70 s is decided at its second reading, and its effects wait for the next event.
+      if (held === 'a hole before the first sample') { void s.snapshot({}, 40_000); await commit(s.event(r.fined())); observe(s.snapshot(state(1400), 35_000)); }
       if (held === 'a hole after the last event') observe(s.snapshot(state(1400), 70_000));
       if (held === 'a hole across the last event') { void s.snapshot({}, 50_000); await commit(s.event(r.fined())); observe(s.snapshot(state(1400), 20_000)); }
       // Paused time is not driving, so a pause across the last event holds no loss.

@@ -169,27 +169,27 @@ export function resumePoint(conn: StorageConnection, tripUuid: string): ResumePo
     later.push(ns);
   }
   later.reverse();
-  // Without a sample at or before the last event, the running time counts from that event, or from the oldest sample.
-  const start = base ?? lastNs ?? later[0];
-  let clock: ResumePoint['runClock'] = {clockId, running: true, markNs: start.toString(), runningNs: '0'};
-  if (base !== null) {
+  // The running time of the first step starts at the base sample. Without one, the stopped service saw no running sample
+  // before the last event, so it starts, running, at the oldest event read; without events, at the oldest sample.
+  let clock: ResumePoint['runClock'] = lastNs === null ? {clockId, running: true, markNs: later[0].toString(), runningNs: '0'} : null;
+  if (lastNs !== null) {
     const recent = statement(db, `SELECT source_clock_ref, occurred_monotonic_ns, occurred_simulation FROM events WHERE plugin_session_id = ?
       ORDER BY plugin_session_id DESC, event_seq DESC LIMIT ?`).all(id, RESUME_EVENT_LIMIT + 1) as Record<string, unknown>[];
-    const before = recent.findIndex(e => e.source_clock_ref === clockRef && e.occurred_monotonic_ns !== null && nsOf(e.occurred_monotonic_ns) <= base);
-    if (before === -1 && recent.length > RESUME_EVENT_LIMIT) clock = null;
-    for (const event of (before === -1 ? recent : recent.slice(0, before)).reverse()) {
+    const before = base === null ? -1 : recent.findIndex(e => e.source_clock_ref === clockRef && e.occurred_monotonic_ns !== null && nsOf(e.occurred_monotonic_ns) <= base);
+    const walked = (before === -1 ? recent : recent.slice(0, before)).reverse(), oldest = walked[0];
+    const start = base ?? (oldest?.source_clock_ref === clockRef && oldest.occurred_monotonic_ns !== null ? nsOf(oldest.occurred_monotonic_ns) : null);
+    if (start !== null && !(before === -1 && recent.length > RESUME_EVENT_LIMIT)) clock = {clockId, running: true, markNs: start.toString(), runningNs: '0'};
+    for (const event of walked) {
       if (clock === null) break;
       if (event.source_clock_ref !== clockRef || event.occurred_monotonic_ns === null) clock = null;
       else clock = switchRunClock(clock, clockId, nsOf(event.occurred_monotonic_ns).toString(), event.occurred_simulation as 'running' | 'paused' | 'unavailable');
     }
   }
   if (clock === null) return point(null, false);
-  let pendingLoss = !bounded, previous = 0n;
-  for (const ns of later) {
-    const running = runningNsAt(clock, ns.toString());
-    if (isLongRun(running - previous)) pendingLoss = true;
-    previous = running;
-  }
+  // Every stored sample was taken while the simulation ran, so the steps between the samples after the last event are
+  // plain time differences.
+  let pendingLoss = !bounded;
+  later.forEach((ns, index) => { if (isLongRun(index === 0 ? runningNsAt(clock, ns.toString()) : ns - later[index - 1])) pendingLoss = true; });
   // A stored sample is taken while the simulation runs, so the time since the newest one runs until an event says otherwise.
   return point(later.length === 0 ? clock : {clockId, running: true, markNs: String(newest.monotonic_ns), runningNs: '0'}, pendingLoss);
 }
