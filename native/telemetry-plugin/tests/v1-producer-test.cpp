@@ -257,6 +257,38 @@ void store_case() {
   check(fresh.entries() == 0 && fresh.next_event_seq() == 1 && same(fresh.status().event_loss, {}), "rejection has no effect");
   check(fresh.lose(1, 2, LossCause::offline, 5, 6, 7) && fresh.entries() == 1 && fresh.status().event_loss.offline == 2, "offline run before the first connection");
   check_store(fresh);
+  {
+    EventStore mixed;
+    mixed.connect();
+    check(mixed.admit(make_event(1, records::SimulationPaused{}, 1), 800, 1) == EventStore::Admission::retained, "small durable prefix");
+    mixed.disconnect(2);
+    for (std::uint64_t seq = 2; seq <= 175; ++seq)
+      check(mixed.admit(make_event(seq, records::SimulationPaused{}, 10), 6000, 10, LossCause::offline) == EventStore::Admission::retained, "fill temporary tail");
+    check(mixed.admit(make_event(176, records::SimulationPaused{}, 10), 2752, 10, LossCause::offline) == EventStore::Admission::lost_queue_bytes, "reserve prefix and trailing gaps");
+    mixed.expire(300'000'000'002ULL);
+    check(mixed.entry(0).gap && !mixed.entry(1).gap && mixed.entry(175).gap, "two separate gaps fit after expiry");
+    check_store(mixed);
+  }
+  {
+    EventStore pending;
+    const auto window = 300'000'000'000ULL;
+    for (std::uint64_t seq = 1; seq <= 3; ++seq)
+      check(pending.admit(make_event(seq, records::SimulationPaused{}, seq * 10), 80, 31, LossCause::offline) == EventStore::Admission::retained, "temporary event before first connection");
+    pending.expire(window + 9);
+    check(pending.status().event_loss.retention_expired == 0, "age below limit");
+    pending.expire(window + 10);
+    check(pending.entry(0).gap && !pending.entry(1).gap && pending.entries() == 3, "expire by occurrence, not drain time");
+    pending.connect();
+    pending.disconnect(window + 20);
+    pending.expire(window + 30);
+    check(!pending.entry(1).gap, "promoted entries have a new disconnect deadline");
+    check(pending.admit(make_event(4, records::SimulationPaused{}, window + 50), 80, window + 51, LossCause::no_durable_consumer) == EventStore::Admission::retained, "temporary tail after disconnect");
+    pending.expire(2 * window + 20);
+    check(pending.entries() == 2 && pending.entry(0).causes.retention_expired == 3 && !pending.entry(1).gap, "old prefix expires without newer tail");
+    pending.expire(2 * window + 21, true);
+    check(pending.entries() == 1 && pending.entry(0).causes.no_durable_consumer == 1, "legacy loss merges with expired gap");
+    check_store(pending);
+  }
 
   EventStore store; store.connect(); Monotone m;
   for (std::uint64_t seq = 1; seq <= 3; ++seq) check(store.admit(make_event(seq, records::SimulationPaused{}, seq * 10), seq * 100, seq * 10 + 1) == EventStore::Admission::retained, "retained");

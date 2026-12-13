@@ -859,7 +859,32 @@ void cargo_damage() {
   require(current->read_until([&] { return current->count("clock.reply") == 1; }), "minor-6 probe receives its reply");
 }
 
+void offline_retention() {
+  Fixture f;
+  f.host.event(SCS_TELEMETRY_EVENT_started); f.host.frame(); f.start();
+  auto live = f.client(false, 7); live->handshake();
+  require(live->messages[0].minor == 7, "negotiated 1.7");
+  f.host.event(SCS_TELEMETRY_EVENT_paused); f.host.frame();
+  require(live->status_until(f.host, [](const v1::StateView& s) {
+    return s.status.delivery.next_event_seq == 3 && s.status.event_loss.no_durable_consumer == 0;
+  }), "live-only buffers without reporting loss");
+  require(!live->count("event") && !live->count("gap"), "live-only has no durable stream");
+  live.reset(); require(f.listening(), "relisten after live-only");
+  auto first = f.client(true, 7); first->handshake();
+  require(first->read_until([&] { return first->covered() == 2; }) && first->count("event") == 2 &&
+    !first->last("event").event->redelivered, "initial replay contains two first transmissions");
+  first.reset(); require(f.listening(), "relisten after missing ACK");
+  f.host.event(SCS_TELEMETRY_EVENT_started); f.host.frame();
+  auto second = f.client(true, 7); second->handshake();
+  require(second->read_until([&] { return second->covered() == 3; }) && !second->count("gap"), "no offline holes");
+  for (const auto& m : second->messages) if (m.event)
+    require(m.event->redelivered == (m.event->event_seq < 3), "only previous writes are duplicates");
+  send(second->pipe.get(), framed(ack_payload(second->session(), 3, 7)));
+  require(second->status_until(f.host, [](const v1::StateView& s) { return s.status.delivery.acked_through_event_seq == 3; }), "minor 7 ACK");
+}
+
 void live_only() {
+  offline_retention();
   Fixture f; Penalty penalty(7);
   scs_named_value_t job[]{named("cargo.id", text("synthetic_cargo")), named("planned_distance.km", u32(700)), scs_named_value_t{}};
   // Without a client: three events become offline loss; only state and counters are kept.

@@ -1373,6 +1373,18 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
     const reopened = ok(await openStorage(ws.options()));
     try { expect(ok(reopened.resumePoint(second))?.loadCheck).toBe(true); } finally { reopened.close(); }
   });
+  it.each([[10_000, 'complete'], [60_000, 'partial']] as const)('records a first v1.7 attachment after %i ms of running simulation (REG-003)', async (elapsed, expected) => {
+    const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
+    ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), recorder = new TripRecorderSink(client);
+    const started = s.event(r.started()), configured = s.event(r.jobConfigured()), uuid = tripUuidFor(s.session, configured.data.eventSeq);
+    void s.snapshot({}, elapsed - 1);
+    succeeded(await recorder.openSession(s.welcome()));
+    succeeded(recorder.observe(s.checkpoint(job(), 2), context));
+    for (const event of [started, configured, s.event(r.fined()), s.event(r.delivered())]) succeeded(await recorder.commit(event, context));
+    expect(ok(await client.journalTrip(uuid)).trip).toMatchObject({outcome: 'delivered', recordingCompleteness: expected});
+    expect(await client.close()).toEqual({clean: true});
+  });
   it('stores the long loss of a trip that the last retained event opened (REG-003)', async () => {
     const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
     ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));

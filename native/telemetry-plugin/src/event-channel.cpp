@@ -13,7 +13,8 @@ void count(LossCounts& c, LossCause cause) noexcept {
 }
 }
 
-bool EventChannel::prepare() noexcept {
+bool EventChannel::prepare(bool retain_offline) noexcept {
+  retain_offline_ = retain_offline;
   if (!slots_) slots_.reset(new (std::nothrow) ChannelSlot[channel_slots]);
   if (!slots_) return false;
   head_.store(0, std::memory_order_relaxed); tail_.store(0, std::memory_order_relaxed);
@@ -29,22 +30,22 @@ std::uint64_t EventChannel::observe(const EventRecord& record) noexcept {
   if (!slots_ || event_seq > max_event_seq) return 0;
   assigned_next_.store(event_seq + 1, std::memory_order_release);
   const auto gate = gate_.load(std::memory_order_acquire);
-  if (gate == Gate::durable) {
-    if (push(&record, event_seq)) return event_seq;
+  if (gate == Gate::durable || (retain_offline_ && gate != Gate::legacy_live)) {
+    if (push(&record, event_seq, gate)) return event_seq;
     lose(event_seq, LossCause::queue_count, record.occurred.monotonic_ns);
-  } else lose(event_seq, gate == Gate::live ? LossCause::no_durable_consumer : LossCause::offline, record.occurred.monotonic_ns);
+  } else lose(event_seq, gate == Gate::none ? LossCause::offline : LossCause::no_durable_consumer, record.occurred.monotonic_ns);
   return event_seq;
 }
 
 void EventChannel::flush_loss() noexcept { if (has_open_) push(nullptr, 0); }
 
-bool EventChannel::push(const EventRecord* record, std::uint64_t event_seq) noexcept {
+bool EventChannel::push(const EventRecord* record, std::uint64_t event_seq, Gate gate) noexcept {
   if (!slots_) return false;
   // The acquire load pairs with pop(): the worker has finished reading a slot before the producer reuses it.
   const auto tail = tail_.load(std::memory_order_relaxed);
   if (tail - head_.load(std::memory_order_acquire) >= channel_slots) return false;
   auto& slot = slots_[tail % channel_slots];
-  slot.has_loss = has_open_;
+  slot.gate = gate; slot.has_loss = has_open_;
   if (has_open_) slot.loss_before = open_;
   slot.has_record = record != nullptr;
   if (record) {

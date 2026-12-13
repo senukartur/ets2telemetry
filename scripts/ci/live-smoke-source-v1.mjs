@@ -81,7 +81,7 @@ export async function startLiveSmokeSourceV1(checkout) {
       if (!started) {
         assert.equal(value.kind, 'hello'); assert.deepEqual(value.version, {major: 1, minor: 0});
         // The service offers the current minor in a {1,0} hello, and the source selects it.
-        assert.deepEqual({minMinor: value.data.minMinor, maxMinor: value.data.maxMinor, durableEvents: value.data.durableEvents}, {minMinor: 0, maxMinor: MINOR, durableEvents: false});
+        assert.deepEqual({minMinor: value.data.minMinor, maxMinor: value.data.maxMinor, durableEvents: value.data.durableEvents}, {minMinor: 0, maxMinor: 7, durableEvents: false});
         started = true; clearTimeout(deadline);
         send(welcome, () => send(checkpoint, loop));
       } else {

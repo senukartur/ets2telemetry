@@ -225,6 +225,38 @@ describe('short connection losses (REG-002, REG-003, REG-005, REG-008)', () => {
     const intervals = effects.flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval] : []);
     return {state, effects, refusals, view: tripView(state, 'ets2'), intervals, causes: intervals.map(interval => interval.detail?.cause)};
   }
+  it.each([[59_999, 'complete'], [60_000, 'partial']] as const)('checks a proven offline start from its own occurrence, %d ms', (ms, expected) => {
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), events = [s.event(r.started()), s.event(r.jobConfigured(job()))];
+    const message = s.checkpoint(job(), 2);
+    const result = steps([welcome(s, '0'), {kind: 'checkpoint', message}, reading(s, {ms: 1999 + ms}), ...events, s.event(r.delivered(), {advanceMs: ms + 100})]);
+    expect(result.view.lastClosed?.recordingCompleteness).toBe(expected);
+    expect(result.causes).toEqual([ms < 60_000 ? 'short-reconnect' : 'opened-before-attach']);
+  });
+  it.each(['gap', 'delivery', 'clear'])('checks the next offline job independently after a %s', boundary => {
+    const s = new Script(ETS2_A, 'ets2', {minor: 7});
+    const events = [s.event(r.started()), s.event(r.jobConfigured(job())),
+      boundary === 'gap' ? s.gap(1) : s.event(boundary === 'delivery' ? r.delivered() : r.jobCleared()),
+      s.event(r.jobConfigured(otherJob()))];
+    const result = steps([welcome(s, '0'), checkpoint(s, 4, otherJob()), reading(s, {ms: 5000}), ...events, s.event(r.delivered())]);
+    expect(result.view.lastClosed?.recordingCompleteness).toBe(boundary === 'clear' ? 'complete' : 'partial');
+  });
+  it('cannot convert an interrupted first replay to an ordinary reconnect', () => {
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), started = s.event(r.started()), configured = s.event(r.jobConfigured());
+    const result = steps([welcome(s, '0'), checkpoint(s, 2), reading(s, {ms: 2000}), {kind: 'disconnected'},
+      welcome(s, '0'), checkpoint(s, 2), reading(s, {ms: 3000}), s.redeliver(started), s.redeliver(configured), s.event(r.delivered())]);
+    expect(result.view.lastClosed?.recordingCompleteness).toBe('partial');
+  });
+  it('excludes a retained pause from first-attachment running time', () => {
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), events = [s.event(r.started()), s.event(r.jobConfigured()),
+      s.event(r.paused(), {simulation: 'paused'}), s.event(r.started(), {advanceMs: 200_000})];
+    const result = steps([welcome(s, '0'), checkpoint(s, 4), reading(s, {ms: 205_000}), ...events, s.event(r.delivered(), {advanceMs: 3000})]);
+    expect(result.view.lastClosed?.recordingCompleteness).toBe('complete');
+  });
+  it('does not infer an observed start from an isolated offline configuration', () => {
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), config = s.event(r.jobConfigured(job())), message = s.checkpoint(job(), 1);
+    const result = steps([welcome(s, '0'), {kind: 'checkpoint', message}, config, reading(s, {ms: 2000})]);
+    expect(result.causes).toContain('opened-before-attach');
+  });
   /** A pause (event 3), one reading in it and a disconnection. */
   function lost(before: Partial<At> | null = {}) {
     const {s, trip, rows} = opened();

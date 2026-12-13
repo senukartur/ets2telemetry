@@ -308,7 +308,8 @@ WelcomeView welcome(const Json& d, unsigned envelope_minor) {
     {"eventBytes", static_cast<double>(limits.event_bytes)}, {"retainedEntries", static_cast<double>(limits.retained_entries)}, {"retainedBytes", static_cast<double>(limits.retained_bytes)},
     {"disconnectRetentionMs", limits.disconnect_retention_ms}, {"helloTimeoutMs", limits.hello_timeout_ms}, {"writeDeadlineMs", limits.write_deadline_ms},
     {"snapshotIntervalMs", limits.snapshot_interval_ms}, {"trailerSlots", limits.trailer_slots}};
-  const auto& l = at(d, "limits"); const auto& lo = object(l); if (lo.size() != std::size(expected)) fail();
+  const auto& l = at(d, "limits"); const auto& lo = object(l); if (lo.size() != std::size(expected) + (envelope_minor >= 7 ? 1u : 0u)) fail();
+  if (envelope_minor >= 7) num(at(l, "offlineRetentionMs"), offline_retention_ms, offline_retention_ms, true);
   for (const auto& entry : expected) if (!lo.count(entry.first)) fail();
   for (const auto& entry : expected) { const auto n = std::get_if<double>(&lo.at(entry.first).value); if (!n || *n != entry.second) fail("Unsupported protocol v1 limits"); }
   const auto& c = at(d, "capabilities"); record(c, {"gameplayEvents", "eventTypes"});

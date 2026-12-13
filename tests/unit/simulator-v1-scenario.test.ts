@@ -120,9 +120,9 @@ describe('simulator v1 mandatory break scenarios (ET-052)', () => {
     expect(() => validateScenario(withBreak(value))).toThrow(/Invalid simulator v1 scenario/);
   });
   // ET-084 widened the offer to 4; 5 is the first rejected maximum.
-  it.each([[0], [1], [2], [3], [4], [5], [6]])('accepts the client offer maxMinor %d and rejects 7 and a fraction', maxMinor => {
+  it.each([[0], [1], [2], [3], [4], [5], [6], [7]])('accepts the client offer maxMinor %d and rejects 8 and a fraction', maxMinor => {
     expect(validateScenario(variant(clientMinor(maxMinor))).transport[0]).toMatchObject({client: {maxMinor}});
-    expect(() => validateScenario(variant(clientMinor(7)))).toThrow(/maxMinor/);
+    expect(() => validateScenario(variant(clientMinor(8)))).toThrow(/maxMinor/);
     expect(() => validateScenario(variant(s => { (transport(s)[0].client as Json).maxMinor = 1.5; }))).toThrow(/maxMinor/);
     expect(() => validateScenario(variant(s => { (transport(s)[0].client as Json).maxMinor = '2'; }))).toThrow(/maxMinor/);
   });
@@ -175,8 +175,8 @@ describe('simulator v1 mandatory break scenarios (ET-052)', () => {
     expect(older.ledger).toEqual(full.ledger);
     expect(older.transcript.flatMap(l => l.message.kind === 'event' ? [l.message.data.record] : [])).toEqual(full.transcript.flatMap(l => l.message.kind === 'event' ? [l.message.data.record] : []));
   });
-  it('rejects a highest minor above 6, a fraction and a string', () => {
-    for (const value of [7, 1.5, '1', -1]) expect(() => validateScenario(variant(s => { source(s).highestMinor = value; }))).toThrow(/highestMinor/);
+  it('rejects a highest minor above 7, a fraction and a string', () => {
+    for (const value of [8, 1.5, '1', -1]) expect(() => validateScenario(variant(s => { source(s).highestMinor = value; }))).toThrow(/highestMinor/);
   });
   it('gives the same events and the same boundary orders whether or not the game provides the break channel', () => {
     const plain = replayV1(base()), withChannel = replayV1(withBreak(95, 0));

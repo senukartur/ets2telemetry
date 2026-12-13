@@ -95,6 +95,7 @@ class Server final {
   sdk::Adapter& adapter_; const Origin origin_;
   DWORD outbound_bytes_ = 1024 * 1024;
   std::unique_ptr<EventChannel> channel_; std::unique_ptr<EventStore> store_; std::optional<Encoder> encoder_;
+  bool legacy_client_ = false;
   WelcomeInfo welcome_{};
   std::string plugin_session_id_;
   std::thread worker_; transport::Handle stop_event_;

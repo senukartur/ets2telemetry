@@ -87,6 +87,7 @@ export interface EventOptions {
  */
 export class Script {
   next = 1n;
+  readonly minor: 0 | 7;
   private seq = 2n;
   private ns = 1_000_000_000_000n;
   private utc: number;
@@ -95,7 +96,8 @@ export class Script {
   private acked = '0';
   readonly clockId: string;
   /** `utcMs` is the label before the first item; each session of a test gets its own source clock. */
-  constructor(readonly session: string, readonly game: 'ets2' | 'ats' = 'ets2', options: {utcMs?: number; clockId?: string} = {}) {
+  constructor(readonly session: string, readonly game: 'ets2' | 'ats' = 'ets2', options: {utcMs?: number; clockId?: string; minor?: 0 | 7} = {}) {
+    this.minor = options.minor ?? 0;
     this.utc = options.utcMs ?? BASE_UTC;
     this.clockId = options.clockId ?? `30000000${session.slice(8)}`;
   }
@@ -105,11 +107,12 @@ export class Script {
     return {game: this.game, pluginSessionId: this.session, processInstanceId: `20000000${this.session.slice(8)}`, processId: 4242, windowsSessionId: 1, origin: 'synthetic' as const};
   }
   private envelope<K extends ServerMessage['kind']>(kind: K, data: Of<K>['data']): Of<K> {
-    return validateServerMessage({version: {major: 1, minor: 0}, kind, source: this.source, seq: (this.seq++).toString(), capture: {clockId: this.clockId, monotonicNs: this.ns.toString()}, data}) as Of<K>;
+    if (this.minor === 7 && 'state' in data) data.state = {...fixture<CheckpointMessage>('minor6/checkpoint').data.state, ...data.state};
+    return validateServerMessage({version: {major: 1, minor: this.minor}, kind, source: this.source, seq: (this.seq++).toString(), capture: {clockId: this.clockId, monotonicNs: this.ns.toString()}, data}, {maxMinor: this.minor}) as Of<K>;
   }
   private advance(ms: number) { this.ns += BigInt(ms) * 1_000_000n; this.utc += ms; }
   welcome(gameMode: GameMode = {mode: 'unknown', method: 'none', confidence: 'none', module: {available: false, reason: 'not-observed'}}): WelcomeMessage {
-    const data = fixture<Of<'welcome'>>('welcome').data;
+    const data = fixture<Of<'welcome'>>(this.minor === 7 ? 'minor7/welcome' : 'welcome').data;
     return this.envelope('welcome', {...data, gameMode});
   }
   /**

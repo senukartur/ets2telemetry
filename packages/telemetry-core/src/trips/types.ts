@@ -145,6 +145,8 @@ export interface PendingAttach {
 /** What an `attach` input will store: openAttachedTrip's session, checkpoint key and job (docs/storage.md). */
 export interface AttachRequest {pluginSessionId: string; nextEventSeq: Uint64; job: JobConfiguration; profileChange?:boolean}
 export interface SessionState {
+  /** Before the first v1.7 checkpoint's replay drains, track evidence of a new job, never a loaded one. */
+  firstReplay?: {through: Uint64; interrupted?: boolean; started: boolean; idle: boolean; endNs: Uint64; read: ReadingPoint | null};
   emptyJobObserved?: boolean; hasStarted?: boolean; prestartBlocked?: boolean; initialTimerSeen?: boolean;
   profileScope?:string; profileChangePending?:boolean;
   pluginSessionId: string; game: TripGame; processedThrough: Uint64; load: LoadState; gameMode: GameModeEvidence;
