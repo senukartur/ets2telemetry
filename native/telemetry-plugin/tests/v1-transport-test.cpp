@@ -1009,7 +1009,7 @@ void capture_clamp(Fixture& f) {
 // 1 s, and the store, the ring and private memory stay bounded.
 void stalled_reader() {
   {
-    Fixture f; f.start(); auto client = f.client(true); client->handshake();
+    Fixture f; f.start(); auto client = f.client(true, 2); client->handshake();
     DWORD quota = 0;
     require(GetNamedPipeInfo(client->pipe.get(), nullptr, &quota, nullptr, nullptr) && quota >= 1024 * 1024, "1 MiB server output quota");
     scs_named_value_t job[]{named("cargo", text(long_name_n.c_str())), named("source.city", text(long_name_s.c_str())), scs_named_value_t{}};
@@ -1018,35 +1018,35 @@ void stalled_reader() {
     require(until([&] { DWORD bytes = 0; return PeekNamedPipe(client->pipe.get(), nullptr, 0, nullptr, &bytes, nullptr) && bytes > 65540; }),
       "an unread burst exceeds the old quota without blocking");
     require(client->read_until([&] { return client->covered() == 80; }) && client->count("event") == 80, "resume in order without gaps");
-    client->ack(80);
-    require(client->status_until(f.host, [](const v1::StateView& state) { return state.status.delivery.acked_through_event_seq == 80; }),
+    f.host.break_minutes = 87; f.host.frame(); send(client->pipe.get(), framed(ack_payload(client->session(), 80, 2)));
+    require(client->status_until(f.host, [](const v1::StateView& state) { return state.status.delivery.acked_through_event_seq == 80 &&
+      state.next_mandatory_break && state.next_mandatory_break->reading.value == 87; }),
       "fresh snapshots after draining the backlog");
   }
-  Fixture f; f.server->small_pipe_for_test(); f.start(); auto client = f.client(true); client->handshake();
+  Fixture f; f.start(); auto client = f.client(true); client->handshake();
   // The worker marks the connection connected only after it has issued the checkpoint, which the client may already
   // have read; the loop below relies on that state, so it is awaited first.
   require(until([&] { return f.server->status() == v1::ServerStatus::connected; }), "connection established");
   PROCESS_MEMORY_COUNTERS_EX before{}; require(GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&before), sizeof(before)), "memory before");
-  scs_named_value_t big[]{named("cargo.id", text(long_id.c_str())), named("cargo", text(long_name_n.c_str())), named("source.city", text(long_name_s.c_str())),
-    named("destination.city", text(long_name_d.c_str())), named("source.company", text(long_name_o.c_str())), scs_named_value_t{}};
-  // Kernel backpressure is observed from the client side, not by sampling the worker: the bytes waiting in the client's
-  // pipe reach 48 KiB of the 65,540-byte quota and nothing reads them. Callbacks keep producing, so a later server write
-  // stays pending, and only the 1 s write deadline can then close the connection of a client that is alive and silent.
-  constexpr DWORD backpressure_bytes = 48 * 1024;
+  const std::string escaped(256, '"');
+  scs_named_value_t big[]{named("cargo", text(escaped.c_str())), named("source.city", text(escaped.c_str())),
+    named("destination.city", text(escaped.c_str())), named("source.company", text(escaped.c_str())),
+    named("destination.company", text(escaped.c_str())), scs_named_value_t{}};
+  constexpr DWORD backpressure_bytes = 1024 * 1024 - 16384;
   auto buffered = [&] { DWORD n = 0; return PeekNamedPipe(client->pipe.get(), nullptr, 0, nullptr, &n, nullptr) ? n : 0ul; };
   ULONGLONG slowest = 0, full_at = 0; DWORD peak = 0; unsigned frames = 0; bool pending_seen = false;
   const auto end = GetTickCount64() + 6000 * timing_scale;
   while (GetTickCount64() < end && f.server->status() == v1::ServerStatus::connected) {
     const auto t = GetTickCount64();
-    for (int i = 0; i < 4; ++i) f.host.config("job", big);
-    cancelled(f.host, 20); f.host.frame(static_cast<float>(frames++ % 50));
+    for (int i = 0; i < 10; ++i) f.host.config("job", big);
+    f.host.frame(static_cast<float>(frames++ % 50));
     slowest = (std::max)(slowest, GetTickCount64() - t);
     const auto bytes = buffered(); peak = (std::max)(peak, bytes);
     if (!full_at && bytes >= backpressure_bytes) full_at = GetTickCount64();
     pending_seen = pending_seen || f.server->write_pending();
     Sleep(1);
   }
-  require(full_at != 0, "actual kernel backpressure: 48 KiB wait unread in the client's pipe");
+  require(full_at != 0, "actual kernel backpressure: at least 1008 KiB wait unread in the client's pipe");
   require(f.listening(), "the write deadline closes the stalled connection");
   f.host.frame();
   require(!f.host.logs.empty() && f.host.logs.back().find("V1_CONNECTION_CLOSED reason=WRITE_TIMEOUT phase=live") != std::string::npos &&
@@ -1532,13 +1532,16 @@ void shutdown() {
     require(f.server->shutdown_ms() < 1000 && !f.server->shutdown_deadline_exceeded(), "pending hello read cancelled and joined");
   }
   {
-    Fixture f; f.server->small_pipe_for_test(); f.start(); auto client = f.client(true); client->handshake();
-    scs_named_value_t big[]{named("cargo", text(long_name_n.c_str())), named("source.city", text(long_name_s.c_str())), scs_named_value_t{}};
+    Fixture f; f.start(); auto client = f.client(true); client->handshake();
+    const std::string escaped(256, '"');
+    scs_named_value_t big[]{named("cargo", text(escaped.c_str())), named("source.city", text(escaped.c_str())),
+      named("destination.city", text(escaped.c_str())), named("source.company", text(escaped.c_str())),
+      named("destination.company", text(escaped.c_str())), scs_named_value_t{}};
     const auto end = GetTickCount64() + 5000 * timing_scale;
-    // The client's pipe holds its whole 65,540-byte quota unread, so no further write, `end` included, can complete: the
+    // The client's pipe holds its whole 1 MiB quota unread, so no further write, `end` included, can complete: the
     // in-flight write at the stop is cancelled at the budget, or the write deadline has already closed the connection.
-    auto full = [&] { DWORD n = 0; return PeekNamedPipe(client->pipe.get(), nullptr, 0, nullptr, &n, nullptr) && n >= 65540; };
-    while (!full() && GetTickCount64() < end) { f.host.config("job", big); cancelled(f.host, 10); f.host.frame(); Sleep(1); }
+    auto full = [&] { DWORD n = 0; return PeekNamedPipe(client->pipe.get(), nullptr, 0, nullptr, &n, nullptr) && n >= 1024 * 1024; };
+    while (!full() && GetTickCount64() < end) { for (int i = 0; i < 10; ++i) f.host.config("job", big); f.host.frame(); Sleep(1); }
     require(full(), "kernel-backpressured connection before the stop");
     f.server->stop(); std::cout << "stalledWriteShutdownMs=" << f.server->shutdown_ms() << '\n';
     require(f.server->shutdown_ms() < 1000 && !f.server->shutdown_deadline_exceeded() && f.server->ends() == 0, "a stalled write is cancelled, observed and joined; no end after a cut frame");
