@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import {setTimeout as nativeSetTimeout,clearTimeout as nativeClearTimeout} from 'node:timers';
 import {performance as nativePerformance} from 'node:perf_hooks';
 import {snapshot as logicalSnapshot} from '../../packages/storage/src/sqlite/logical-snapshot';
+import {menuReload} from '../../packages/storage/src/sqlite/logical-coverage';
 import net from 'node:net';
 import {EventEmitter} from 'node:events';
 import {mkdir,writeFile,rename,symlink,opendir,appendFile,realpath,stat,utimes,rm} from 'node:fs/promises';
@@ -1242,22 +1243,17 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
   // 40,084 m plus the rollback; a negative rollback is a save from 500 m after the last reading. The save is 84 m and
   // 4.86 m of position past the 40 km reading, one game minute later and 0.1 L below it. The new proof arrives 1 s after
   // the first reading, while the truck stands.
-  it.each([
-    ['after a game crash', -500, 'complete'], ['after a game crash', 0, 'complete'], ['after a game crash', 30_000, 'complete'], ['after a game crash', 100_000, 'complete'], ['after a game crash', 100_001, 'partial'],
-    ['inside the game', 30_000, 'complete'], ['inside the game', 100_000, 'complete'], ['inside the game', 100_001, 'partial'],
-    ['through the main menu', -500, 'complete'], ['through the main menu', 0, 'complete'], ['through the main menu', 30_000, 'complete'], ['through the main menu', 100_000, 'complete'], ['through the main menu', 100_001, 'partial'],
-    ['through the main menu with a fine in the menu', 0, 'partial'], ['through the main menu with a lost event', 30_000, 'partial'],
-    ['through the main menu with a proof from before the load', 30_000, 'partial']
-  ] as const)('a load %s that goes %i m back keeps the trip %s', async (way, rollbackM, completeness) => {
+  type Load = 'after a game crash' | 'inside the game' | `through the main menu${'' | ` with ${'a fine in the menu' | 'a lost event' | 'a proof from before the load' | 'a delivery before a complete reading'}`}`;
+  async function recordLoad(way: Load, rollbackM: number) {
     const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
     ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
     let s = new Script(ETS2_A, 'ets2', {minor: 7}), clockId: string = GAME_CLOCK_1;
     let profile: ProfileObservation | undefined = proof(s);
     const recorder = new TripRecorderSink(client, {profileEvidence: () => profile}), paused = {simulation: 'paused'} as const;
     const commit = async (...records: Parameters<Script['event']>[0][]) => {for (const record of records) succeeded(await recorder.commit(s.event(record, paused), context));};
-    const read = async (distance: number, x: number, fuel: number, minutes: number, speed: number, advanceMs = 1000, simulation: 'running' | 'paused' = 'running') => {
+    const read = async (distance: number, x: number, fuel: number | null, minutes: number, speed: number, advanceMs = 1000, simulation: 'running' | 'paused' = 'running') => {
       const {configuration} = s.checkpoint(job()).data.state, message = s.snapshot({configuration, simulation, odometer: {available: true, value: 1_000_000 + distance, unit: 'm'},
-        fuel: {available: true, value: fuel, unit: 'L'}, speed: {available: true, value: speed, unit: 'm/s'}, gameTime: {available: true, value: minutes.toString(), unit: 'min', clockId},
+        fuel: fuel === null ? {available: false, reason: 'not-observed', unit: 'L'} : {available: true, value: fuel, unit: 'L'}, speed: {available: true, value: speed, unit: 'm/s'}, gameTime: {available: true, value: minutes.toString(), unit: 'min', clockId},
         worldPlacement: {available: true, value: {position: {x, y: 0, z: 0}, orientation: {heading: 0, pitch: 0, roll: 0}}}}, advanceMs);
       succeeded(recorder.observe(message, context));
       if (recorder.attach.due()) succeeded(await recorder.attach.open(context));
@@ -1296,25 +1292,87 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       if (way === 'through the main menu with a lost event') succeeded(await recorder.commit(s.gap(1), context));
       await commit(...load.slice(3), ...way === 'inside the game' ? [] : [r.timersRestart()]);
     }
-    succeeded(await recorder.commit(s.event(r.started()), context));
+    const started = s.event(r.started());
+    succeeded(await recorder.commit(started, context));
     if (way !== 'after a game crash' && rollbackM > 0) {
       succeeded(await recorder.commit(s.event(r.regression(String(minuteAt(end)), String(save.minutes)), {advanceMs: 0}), context));
       clockId = GAME_CLOCK_2;
     }
-    const loadedNs = await read(save.distance, save.x, save.fuel, save.minutes, 0, 250);
-    profile ??= {...proof(s), loadGeneration: 2, afterMonotonicNs: loadedNs};
-    await read(save.distance, save.x, save.fuel, save.minutes, 0, 1000);
-    await read(save.distance + 5000, save.x + 20, save.fuel - 0.5, save.minutes + 1, 20);
-    succeeded(await recorder.samples.write(3600, true));
+    if (way === 'through the main menu with a delivery before a complete reading') {
+      profile = {...proof(s), loadGeneration: 2, afterMonotonicNs: started.capture.monotonicNs};
+      await read(save.distance, save.x, null, save.minutes, 0, 250);
+      succeeded(await recorder.samples.write(3600, true));
+    } else {
+      const loadedNs = await read(save.distance, save.x, save.fuel, save.minutes, 0, 250);
+      profile ??= {...proof(s), loadGeneration: 2, afterMonotonicNs: loadedNs};
+      await read(save.distance, save.x, save.fuel, save.minutes, 0, 1000);
+      await read(save.distance + 5000, save.x + 20, save.fuel - 0.5, save.minutes + 1, 20);
+      succeeded(await recorder.samples.write(3600, true));
+    }
     succeeded(await recorder.commit(s.event(r.delivered()), context));
-    expect([ok(await client.listTrips()).trips.length, ok(await client.journalTrips()).trips.length]).toEqual([way === 'inside the game' ? 1 : 2, 1]);
-    const {trip} = ok(await client.journalTrip(uuid));
+    const trips = ok(await client.listTrips()).trips.length, journal = ok(await client.journalTrips()).trips.map(trip => trip.tripUuid), {trip} = ok(await client.journalTrip(uuid));
+    expect(await client.close()).toEqual({clean: true});
+    return {uuid, trips, journal, trip};
+  }
+  it.each([
+    ['after a game crash', -500, 'complete'], ['after a game crash', 0, 'complete'], ['after a game crash', 30_000, 'complete'], ['after a game crash', 100_000, 'complete'], ['after a game crash', 100_001, 'partial'],
+    ['inside the game', 30_000, 'complete'], ['inside the game', 100_000, 'complete'], ['inside the game', 100_001, 'partial'],
+    ['through the main menu', -500, 'complete'], ['through the main menu', 0, 'complete'], ['through the main menu', 30_000, 'complete'], ['through the main menu', 100_000, 'complete'], ['through the main menu', 100_001, 'partial'],
+    ['through the main menu with a fine in the menu', 0, 'partial'], ['through the main menu with a lost event', 30_000, 'partial'],
+    ['through the main menu with a proof from before the load', 30_000, 'partial']
+  ] as const)('a load %s that goes %i m back keeps the trip %s', async (way, rollbackM, completeness) => {
+    const {uuid, trips, journal, trip} = await recordLoad(way, rollbackM);
+    expect([trips, journal]).toEqual([way === 'inside the game' ? 1 : 2, [uuid]]);
     expect(trip).toMatchObject({outcome: 'delivered', recordingCompleteness: completeness});
     // 40,084 m to the save and 5 km after it; 4.1 L and 0.5 L.
     expect(trip.observedDistanceM).toEqual({available: true, value: 45_084});
     expect(trip.fuelUsedL).toEqual({available: true, value: expect.closeTo(4.6, 8)});
     expect([trip.accounting?.distance.status, trip.accounting?.fuel.status]).toEqual(['complete', 'complete']);
-    expect(await client.close()).toEqual({clean: true});
+  });
+  it('a load through the main menu with a delivery before its first complete reading leaves the trip partial', async () => {
+    const {uuid, trips, journal, trip} = await recordLoad('through the main menu with a delivery before a complete reading', 30_000);
+    expect([trips, journal, trip.outcome, trip.recordingCompleteness]).toEqual([2, [uuid], 'delivered', 'partial']);
+  });
+  // Each case changes one stored fact of the clean load, which menuReload must then refuse.
+  it('keeps the coverage across a main-menu load only while every stored fact of the load holds', async () => {
+    const {uuid} = await recordLoad('through the main menu', 30_000), db = new Database(ws.database);
+    try {
+      db.defaultSafeIntegers(true);
+      db.pragma('foreign_keys = OFF');
+      for (const name of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").pluck().all() as string[]) db.exec(`DROP TRIGGER ${name}`);
+      const load = () => db.prepare("SELECT * FROM trips WHERE trip_uuid<>?").get(uuid) as Record<string, unknown>;
+      const reset = db.prepare('SELECT * FROM events WHERE id=?').get(load().opened_event_ref) as Record<string, unknown>, seq = (n: bigint) => n.toString().padStart(20, '0');
+      const at = BigInt(reset.event_seq as string), run = (sql: string, ...values: unknown[]) => { expect(db.prepare(sql).run(...values).changes).toBe(1); };
+      const setEvent = (change: string, n: bigint) => () => run(`UPDATE events SET ${change} WHERE event_seq=?`, seq(n));
+      /** Stores `count` more truck configurations just before the reset; the load already has six events in its pause. */
+      const longer = (count: bigint) => () => {
+        db.prepare("UPDATE events SET event_seq=printf('%020d',CAST(event_seq AS INTEGER)+?) WHERE event_seq>=?").run(count, seq(at));
+        run("UPDATE trips SET closed_by_event_seq=? WHERE trip_uuid=?", seq(at + count), uuid);
+        const row = db.prepare('SELECT * FROM events WHERE event_seq=?').get(seq(at - 1n)) as Record<string, unknown>, columns = Object.keys(row).filter(name => name !== 'id');
+        const insert = db.prepare(`INSERT INTO events (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`);
+        for (let n = 0n; n < count; n++) insert.run(...columns.map(name => name === 'event_seq' ? seq(at + n) : row[name]));
+      };
+      const kept = {continuationOf: uuid, regression: (at + 2n).toString()};
+      const cases: [string, () => void, ReturnType<typeof menuReload>][] = [
+        ['the clean load', () => undefined, kept],
+        ['64 events in the pause', longer(58n), {...kept, regression: (at + 60n).toString()}],
+        ['65 events in the pause', longer(59n), null],
+        ...(['job.delivered', 'job.cancelled', 'player.use.ferry', 'player.use.train'] as const).map((type): [string, () => void, null] => [`${type} in the pause`, setEvent(`type='${type}'`, at - 1n), null]),
+        ['a proof on another clock', () => run("UPDATE logical_memberships SET proof_json=json_set(proof_json,'$.sourceClockId',?) WHERE trip_ref=?", GAME_CLOCK_2, load().id), null],
+        ['a running timer reset', setEvent("occurred_simulation='running'", at), null],
+        ['a redelivered timer reset', setEvent('first_redelivered=1', at), null],
+        ['an opening event that is no timer reset', setEvent("type='truck.configured'", at), null],
+        ['a previous recording closed for another reason', () => run("UPDATE trips SET close_reason='restart' WHERE trip_uuid=?", uuid), null],
+        ['a previous recording closed by another event', () => run('UPDATE trips SET closed_by_event_seq=? WHERE trip_uuid=?', seq(at - 1n), uuid), null],
+        ['a previous recording of another plugin session', () => run('UPDATE trips SET plugin_session_ref=plugin_session_ref+1 WHERE trip_uuid=?', uuid), null],
+        ['another event before the start', setEvent("type='player.fined'", at + 1n), null],
+        ['a redelivered start', setEvent('first_redelivered=1', at + 1n), null]
+      ];
+      for (const [name, change, expected] of cases) {
+        db.exec('BEGIN');
+        try { change(); expect(menuReload(db, load()), name).toEqual(expected); } finally { db.exec('ROLLBACK'); }
+      }
+    } finally { db.close(); }
   });
   it.each(['a short drive', 'a long pause', 'a minute of driving', 'no stored reading', 'opened at load'] as const)(
     'keeps a trip complete across a service restart only below a minute of driving (REG-003, REG-012): %s', async restart => {
