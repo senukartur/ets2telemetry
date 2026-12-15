@@ -4,6 +4,29 @@ export interface SavedEndpoint {
   position?: {x: number; y: number; z: number} | null;
 }
 export const SAVED_POSITION_METERS = 0.005, SAVED_STATIONARY_POSITION_METERS = 0.05, SAVED_FUEL_LITERS = 0.020;
+/** The longest way back, by odometer, that loading an earlier save may take without making the recording partial. */
+export const EARLIER_SAVE_ROLLBACK_METERS = 100_000;
+/**
+ * How far past the last reading, by odometer, a save may be. A fast truck covers about 600 m of the map-scaled odometer
+ * between two one-second readings, and a game can save a moment after its last one.
+ */
+export const UNREAD_DRIVE_METERS = 2_000;
+/** How far a loaded save may be from the recorded reading before it, besides the odometer distance between them. */
+export const LOADED_POSITION_METERS = 250, LOADED_FUEL_LITERS = 10;
+/**
+ * Whether `loaded` continues the recorded path at or after the reading `point`: the same truck, an odometer not below the
+ * reading's, a position no farther than the odometer advanced and a similar tank. A save seldom falls on a one-second
+ * reading, and the game restores its odometer, position, clock and tank from slightly different moments, so most loads do
+ * not meet matchesSavedEndpoint. The caller chooses the last retained reading at or before the loaded odometer and bounds
+ * the odometer distance.
+ */
+export function continuesReading(point: SavedEndpoint, loaded: SavedEndpoint): boolean {
+  if (!point.truck || point.truck !== loaded.truck || point.odometerM === null || loaded.odometerM === null || point.fuelL === null || loaded.fuelL === null
+    || !point.position || !loaded.position) return false;
+  const ahead = loaded.odometerM - point.odometerM, a = point.position, b = loaded.position;
+  return ahead >= 0 && Math.abs(point.fuelL - loaded.fuelL) <= LOADED_FUEL_LITERS
+    && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= ahead + LOADED_POSITION_METERS;
+}
 /** Covers subtraction round-off at the recorded magnitude, not an additional physical allowance. */
 export function savedEndpointLimits(point: SavedEndpoint): {position: number; fuel: number} {
   return {position: (point.speedMps!==null && point.speedMps!==undefined && Math.abs(point.speedMps)<=0.05 ? SAVED_STATIONARY_POSITION_METERS : SAVED_POSITION_METERS) + 2 * Number.EPSILON * Math.max(1, ...Object.values(point.position ?? {}).map(Math.abs)),

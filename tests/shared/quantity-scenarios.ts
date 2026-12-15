@@ -55,8 +55,8 @@ function rollback(load: {member?: string; fuel: [number, number, number]; stops?
 /** Q11: A on T1 to 1060 at minute 600, then B on T2 from 50,000 m at `minutes`, driving 40 m. */
 /** Binary-exact stop fuels 1/128 L apart (fuel used 0.03125 and 0.0390625 L), so that equal fuel distances are exact. */
 const EXACT_STOPS: [number, number] = [399.96875, 399.9609375];
-/** k0-k3, then member B starting a new run at 1100 m (a forward gap) and driving to 1140 m. */
-const forwardGap = () => [...base(4), ...[0, 1, 2].map(k => s(k, {member: 'B', odometerM: 1100 + 20 * k, fuelL: 399.96 - 0.01 * k, x: 100 + 20 * k, linked: k > 0}))];
+/** k0-k3, then member B starting a new run at 3100 m (a forward gap of more than 2 km) and driving to 3140 m. */
+const forwardGap = () => [...base(4), ...[0, 1, 2].map(k => s(k, {member: 'B', odometerM: 3100 + 20 * k, fuelL: 399.96 - 0.01 * k, x: 100 + 20 * k, linked: k > 0}))];
 function otherTruck(minutes: number): QuantityReading[] {
   return [...base(4), ...[0, 1, 2].map(k => s(k, {member: 'B', odometerM: 50_000 + 20 * k, fuelL: 300 - 0.01 * k, x: 5_000 + 20 * k, minutes, truck: T2, linked: k > 0}))];
 }
@@ -123,9 +123,19 @@ export const QUANTITY_SCENARIOS: readonly QuantityScenario[] = [
   {id: 'Q8-member', description: 'the same load as the first reading of the next member searches the whole trip',
     readings: rollback({member: 'B', fuel: [399.9692, 399.9592, 399.9492]}),
     expected: {distanceM: 100, distance: 'complete', fuelUsedL: 0.051, fuel: 'complete', flags: ['distanceRestored'], cut: true}},
-  {id: 'Q8-fuel', description: 'a load whose fuel matches no retained save point keeps the newest retained fuel with the boundary bit',
-    readings: rollback({fuel: [399.90, 399.89, 399.88]}),
+  {id: 'Q8-fuel', description: 'a load whose tank is more than 10 L from every reading at its odometer keeps the newest retained fuel with the boundary bit',
+    readings: rollback({fuel: [389.90, 389.89, 389.88]}),
     expected: {distanceM: 100, distance: 'complete', fuelUsedL: 0.051, fuel: 'partial', flags: ['distanceRestored', 'fuelBoundary'], cut: true}},
+  // The load shows a tank 69 ml below k4: those count from k4's 0.031 L, then 0.02 L after the load.
+  {id: 'Q8-tank', description: 'an earlier save whose tank is not a recorded level continues fuel by the tank difference',
+    readings: rollback({fuel: [399.90, 399.89, 399.88]}),
+    expected: {distanceM: 100, distance: 'complete', fuelUsedL: 0.12, fuel: 'complete', flags: ['distanceRestored'], cut: true}},
+  // The load is between k2 (1040 m, 399.98 L) and k3: 10 m past k2, 4 m of position away, 5 ml below its tank and at a
+  // later minute. Distance: 50 m to the load and 20 m after it. Fuel: k2's 0.02 L, 5 ml to the load and 10 ml after it.
+  ...(['A', 'B'] as const).map((member): QuantityScenario => ({id: `Q8-between-${member}`, description: `an earlier save between two readings continues both quantities (member ${member})`,
+    readings: [...base(5), s(5, {member, t: 5, odometerM: 1050, fuelL: 399.975, x: 44, minutes: 603, speedMps: 0, gameClock: CLOCK_B, linked: false}),
+      s(6, {member, t: 6, odometerM: 1070, fuelL: 399.965, x: 64, minutes: 603, gameClock: CLOCK_B})],
+    expected: {distanceM: 70, distance: 'complete', fuelUsedL: 0.035, fuel: 'complete', flags: ['distanceRestored'], cut: true}})),
   // Load fuel 399.96875 equals the older stop k3 (0.03125 L used) and is 7.8 ml from k4: the closer, older k3 is kept.
   {id: 'Q8-closest', description: 'a load matching two stopped save points keeps the closer fuel even when it is the older point',
     readings: rollback({stops: EXACT_STOPS, fuel: [399.96875, 399.95875, 399.94875]}),
@@ -157,7 +167,11 @@ export const QUANTITY_SCENARIOS: readonly QuantityScenario[] = [
   // B's own fuel starts at 399.96 (any start: nothing is credited across the junction) and drops 0.01 L per reading.
   {id: 'Q10', description: 'a forward member gap keeps both subtotals and breaks both',
     readings: forwardGap(),
-    expected: {distanceM: 100, distance: 'partial', fuelUsedL: 0.05, fuel: 'partial', flags: ['distanceGap', 'fuelBoundary'], cut: false, trip: {distanceM: 140, distance: 'complete'}}},
+    expected: {distanceM: 100, distance: 'partial', fuelUsedL: 0.05, fuel: 'partial', flags: ['distanceGap', 'fuelBoundary'], cut: false, trip: {distanceM: 2140, distance: 'complete'}}},
+  // A leaves the game 40 m after its last reading: the odometer and the tank measure the unread drive (10 ml).
+  {id: 'Q10-unread', description: 'a save just after the last reading continues both quantities',
+    readings: [...base(4), ...[0, 1, 2].map(k => s(k, {member: 'B', odometerM: 1100 + 20 * k, fuelL: 399.96 - 0.01 * k, x: 100 + 20 * k, linked: k > 0}))],
+    expected: {distanceM: 140, distance: 'complete', fuelUsedL: 0.06, fuel: 'complete', flags: ['distanceBridged'], cut: false}},
   {id: 'Q11', description: 'a different truck at a later game minute is a member gap',
     readings: otherTruck(610),
     expected: {distanceM: 100, distance: 'partial', fuelUsedL: 0.05, fuel: 'partial', flags: ['distanceTruck', 'fuelTruck'], cut: false}},
@@ -178,6 +192,6 @@ export function incidentReadings(fuelShiftL = 0): QuantityReading[] {
 }
 /** 40 m + 40 m + 100 m and 0.02 L + 0.02 L + 0.05 L; both junctions are the same save point (equal minute, 4.5 ml and 2 mm at the second). */
 export const INCIDENT_QUANTITIES: QuantityExpectation = {distanceM: 180, distance: 'complete', fuelUsedL: 0.09, fuel: 'complete', flags: none, cut: false};
-/** The last process starts 25 ml below the save point: fuel continues with the boundary bit, distance is unchanged. */
-export const INCIDENT_25ML_QUANTITIES: QuantityExpectation = {distanceM: 180, distance: 'complete', fuelUsedL: 0.09, fuel: 'partial', flags: ['fuelBoundary'], cut: false};
+/** The last process starts 25 ml below the last reading at the same place: the tank difference is fuel used, distance is unchanged. */
+export const INCIDENT_25ML_QUANTITIES: QuantityExpectation = {distanceM: 180, distance: 'complete', fuelUsedL: 0.115, fuel: 'complete', flags: [], cut: false};
 export const INCIDENT_25ML_SHIFT_L = -0.0205;

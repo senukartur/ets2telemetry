@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import {matchesSavedEndpoint, type SavedEndpoint} from '../../../telemetry-core/src/trips/saved-endpoint';
+import {continuesReading, matchesSavedEndpoint, type SavedEndpoint} from '../../../telemetry-core/src/trips/saved-endpoint';
 import {QUANTITY_POINT_LIMIT} from '../../../telemetry-core/src/trips/quantities';
 import {ACCOUNTING_PATH} from './logical-trips';
 import type {LogicalSnapshot} from './logical-snapshot';
@@ -45,14 +45,14 @@ function prefixPoint(db: Database.Database, cut: Cut, loaded: Sample): Sample | 
   const candidates = statement(db, `SELECT ${SAMPLE_FIELDS} ${RUN_POINTS}
     AND p.odometer_m=? AND p.bound_sample_ref<? ORDER BY p.id ASC LIMIT ?`)
     .all(...run, cut.cut_odometer_m, loaded.id, QUANTITY_POINT_LIMIT + 1) as SampleRow[];
-  if (candidates.length > QUANTITY_POINT_LIMIT) return undefined;
-  const saved = candidates.find(row => row.gameMinutes === loaded.gameMinutes && matchesSavedEndpoint(point(row, cut.truck_ref), loaded));
-  if (!saved) return undefined;
+  const saved = candidates.length > QUANTITY_POINT_LIMIT ? undefined
+    : candidates.find(row => row.gameMinutes === loaded.gameMinutes && matchesSavedEndpoint(point(row, cut.truck_ref), loaded));
   // At the saved odometer the truck may already have been stopped for several events. Use a sample strictly before it.
-  const earlier = statement(db, `SELECT ${SAMPLE_FIELDS} ${RUN_POINTS}
+  const row = statement(db, `SELECT ${SAMPLE_FIELDS} ${RUN_POINTS}
     AND p.odometer_m<? AND p.bound_sample_ref<? ORDER BY p.odometer_m DESC,p.id DESC LIMIT 1`)
-    .get(...run, cut.cut_odometer_m, saved.id) as SampleRow | undefined;
-  return earlier ? point(earlier, cut.truck_ref) : undefined;
+    .get(...run, cut.cut_odometer_m, saved?.id ?? loaded.id) as SampleRow | undefined;
+  const earlier = row && point(row, cut.truck_ref);
+  return earlier && (saved || continuesReading(earlier, loaded)) ? earlier : undefined;
 }
 
 function compareOccurrence(a: MoneyOccurrence, b: MoneyOccurrence): number {
@@ -73,8 +73,8 @@ function selectedOccurrence(db: Database.Database, snap: LogicalSnapshot, point:
 }
 
 /**
- * A cut proves the new suffix from its loaded sample. A physical match and a lower odometer sample also prove an
- * earlier prefix. The area between these bounds is excluded from the subtotal; every selected cut must agree.
+ * A cut proves the new suffix from its loaded sample. A physical match or an earlier save and a lower odometer sample
+ * also prove an earlier prefix. The area between these bounds is excluded from the subtotal; every selected cut must agree.
  */
 export function moneyPath(db: Database.Database, snap: LogicalSnapshot): {incomplete: boolean; includes?: (event: MoneyOccurrence) => boolean} {
   const cuts = statement(db, `${ACCOUNTING_PATH} SELECT depth,prefix_ref,logical_ref,start_ref,truck_ref,start_odometer_m,

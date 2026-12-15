@@ -934,3 +934,7 @@ The owner approved the second step of the same request: an application restart w
 ## Offline event retention — December 13, 2026
 
 The owner approved amending ET-002b for protocol 1.7. Retain each event for up to 300 seconds from game startup and during live-only or disconnected periods within the existing shared limits. A proven start before first attachment can qualify under the same loss-free, strictly under 60 seconds of running simulation rule. Earlier minors keep their original limits and gap behavior. See [protocol v1](docs/protocol/v1.md) and [trip coverage](docs/trips.md#what-complete-means-t13).
+
+## Loads of earlier saves — December 15, 2026
+
+A delivered ETS2 trip became partial after the game crashed and an earlier save was loaded. The owner decided that a game restart during a delivery must not make the trip partial by itself, and that a load which takes the truck back at most 100 km keeps it complete; a longer rollback makes it partial. This replaces the rule that a load must match a recorded save point exactly. Stored trips are not recalculated. See [logical completeness](docs/trips.md#trip-lifecycle-and-completeness).
