@@ -93,7 +93,7 @@ export interface SourceConfig {
   restState?: 'registered' | 'not-supported';
   cargoDamage?: 'registered' | 'not-supported';
   /**
-   * The highest protocol v1 minor this simulated plugin serves, 0 to 6 (default 6). A lower value
+   * The highest protocol v1 minor this simulated plugin serves, 0 to 7 (default 6 for existing scenarios). A lower value
    * models a plugin from before ET-084 (3), ET-071 (2), ET-052 (1) or ET-050b (0), which answers a higher offer with its
    * own highest minor.
    */
@@ -209,15 +209,15 @@ export function hshifterLayout(attributes: readonly SdkAttribute[], list: Attrib
 function gearCount(a: Available<number>): Available<number> { return a.available && a.value > V1_GEARBOX.maxGears ? invalid : a; }
 
 /** The SDK-thread side of the event channel: eventSeq assignment, the capture gate and open loss runs (OD-4, OD-5 S4). */
-export type Gate = 'none' | 'live' | 'durable';
+export type Gate = 'none' | 'live' | 'legacy-live' | 'durable';
 export interface LossRun {first: bigint; last: bigint; counts: {offline: bigint; noDurableConsumer: bigint; queueCount: bigint}; firstNs?: bigint; lastNs?: bigint}
-export interface ChannelSlot {lossBefore?: LossRun; event?: Observed & {eventSeq: bigint}}
+export interface ChannelSlot {temporary?: 'offline' | 'noDurableConsumer'; lossBefore?: LossRun; event?: Observed & {eventSeq: bigint}}
 export class EventChannel {
   gate: Gate = 'none';
   /** A full handoff ring: every event the durable gate would copy is lost as queueCount until it drains. */
   full = false;
   private nextSeq: bigint; private run?: LossRun; private slots: ChannelSlot[] = [];
-  constructor(start: bigint) { this.nextSeq = start; }
+  constructor(start: bigint, readonly retainOffline = false) { this.nextSeq = start; }
   get exhausted(): boolean { return this.nextSeq > MAX_SEQ; }
   /** The eventSeq the next observed record receives. */
   get nextEventSeq(): bigint { return this.nextSeq; }
@@ -225,8 +225,12 @@ export class EventChannel {
   observe(o: Observed): void {
     if (this.exhausted) return;
     const eventSeq = this.nextSeq++;
-    if (this.gate === 'durable' && !this.full) { this.slots.push({lossBefore: this.close(), event: {...o, eventSeq}}); return; }
-    const cause = this.gate === 'none' ? 'offline' : this.gate === 'live' ? 'noDurableConsumer' : 'queueCount';
+    const temporary = this.gate === 'none' ? 'offline' : this.gate !== 'durable' ? 'noDurableConsumer' : undefined;
+    const retain = this.retainOffline && this.gate !== 'legacy-live';
+    if ((!temporary || retain) && !this.full) {
+      this.slots.push({lossBefore: this.close(), event: {...o, eventSeq}, ...(temporary ? {temporary} : {})}); return;
+    }
+    const cause = retain || !temporary ? 'queueCount' : temporary;
     const m = o.occurred.monotonicNs, ns = m.available ? BigInt(m.value) : undefined;
     this.run ??= {first: eventSeq, last: eventSeq, counts: {offline: 0n, noDurableConsumer: 0n, queueCount: 0n}};
     this.run.last = eventSeq; this.run.counts[cause]++;
@@ -268,7 +272,7 @@ export class AdapterModel {
   private captureContext?: CaptureStep['data'];
   private captureGameClock?: string;
   constructor(readonly config: SourceConfig, private readonly clock: ScenarioClock) {
-    this.channel = new EventChannel(config.startEventSeq);
+    this.channel = new EventChannel(config.startEventSeq, config.highestMinor === 7);
     this.currency = config.currency === 'unknown' ? {status: 'unknown'} : {status: 'sdk-documented', ...CURRENCY_SOURCE[config.game]};
     this.publishedSlot = this.copyState(0);
   }

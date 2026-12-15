@@ -135,8 +135,8 @@ export type ShellRoute = 'live' | 'hardMode' | 'journal' | 'settings' | 'account
 /** The sidebar groups in order (ET-074); the top bar's breadcrumb names the group of the current route. */
 export const NAV_GROUPS = [
   {id: 'drive', routes: ['live', 'hardMode', 'journal']},
-  {id: 'app', routes: ['settings']},
-  {id: 'company', routes: ['account','qualification']}
+  {id: 'company', routes: ['account','qualification']},
+  {id: 'app', routes: ['settings']}
 ] as const satisfies readonly {id: string; routes: readonly ShellRoute[]}[];
 export type NavGroupId = typeof NAV_GROUPS[number]['id'];
 export function routeGroup(route: ShellRoute): NavGroupId {
@@ -178,8 +178,8 @@ export function hardModeChip(status: Pick<HardModeStatus, 'assessment' | 'trip'>
 
 /**
  * One telemetry stream current and the other not, in either direction, exactly when gameConnectionText shows its
- * "connection is incomplete" text: an incompatible v1 source is not partial, because the banner names the version
- * mismatch instead (a parity test in desktop-ui-view.test.ts keeps the two rules equal).
+ * "connection is incomplete" text. The banner explains a rejected v1 connection separately.
+ * A parity test in desktop-ui-view.test.ts keeps the two rules equal.
  */
 export function liveSourcesPartial(live: LiveTelemetry | undefined): boolean {
   if (!live?.v1 || live.v1.status === 'incompatible') return false;

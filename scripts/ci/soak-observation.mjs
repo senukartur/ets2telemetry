@@ -166,7 +166,7 @@ export async function runSoakSmoke({application, dashboard, source, config, reco
   record.tailReached = await runUntil(plannedMs, true, 'SOAK_TAIL_NOT_REACHED');
   record.tailReachedMs = elapsed();
   phase('soak-tail-reached');
-  // G6: one not-connected interval per reconnection and nothing else lost. G2: `trip` describes the game of the latest v1
+  // G6: nothing lost, reconnections included. G2: `trip` describes the game of the latest v1
   // observation, which is idle in the trip-free tail: no open trip and no untracked job.
   // Each read is bounded like a probe's, so one hung evaluation cannot hold the run until the Job's deadline.
   const health = await until(async () => (await bounded(lifecycleState(application), 'SOAK_STATE_PROBE_TIMEOUT')).health.recording, value => value.state === 'recording',
@@ -224,11 +224,15 @@ async function logUse(file, fromUtc, toUtc) {
     const time = Date.parse(JSON.parse(line).time);
     if (time >= from && time <= to) {soakBytes += Buffer.byteLength(line); soakRecords++;}
   }
-  return logBudget({bytes: Buffer.byteLength(text), records: lines.length, soakBytes, soakRecords, soakMs: to - from});
+  const budget = logBudget({bytes: Buffer.byteLength(text), records: lines.length, soakBytes, soakRecords, soakMs: to - from});
+  // Invoke-RuntimeSmoke.ps1 creates the diagnostics directory empty in a new <mode>-<GUID> output directory, and the soak
+  // launches the application once, so a `.1` file means the log was renamed during the run and the rows the later checks
+  // read are no longer all in this file.
+  return existsSync(`${file}.1`) ? {...budget, reached: true} : budget;
 }
 /**
- * The budget of main's and the service's log (256 KiB and 2,000 records each). A log that reached it may have dropped
- * rows, so the run fails with LOG_BUDGET_REACHED before any check that reads those rows. The projection to 90 minutes is
+ * The budget of main's and the service's log (256 KiB and 2,000 records each). A log that reached it, or that was renamed
+ * to `.1` during the run, may have moved rows out of `startup.jsonl`, so the run fails with LOG_BUDGET_REACHED before any check that reads those rows. The projection to 90 minutes is
  * evidence only.
  */
 export async function verifySoakLogs({config, record}) {

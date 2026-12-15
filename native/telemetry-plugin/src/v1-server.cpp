@@ -20,7 +20,7 @@ constexpr ULONGLONG end_budget_ms = 250, end_items_ms = 150, end_reserve_ms = 10
 // After the channel's last eventSeq, its open loss run reaches the worker with the next frame_end flush.
 constexpr ULONGLONG exhaustion_flush_ms = 250;
 // The endpoint selects min(hello maxMinor, endpoint_max_minor). Each connection carries the fields of its negotiated minor.
-constexpr unsigned endpoint_max_minor = 6;
+constexpr unsigned endpoint_max_minor = 7;
 // Static notices and bounded connection diagnostics are handed to the SDK thread.
 const sdk::DeferredLog invariant_log{SCS_LOG_TYPE_error, ETS2TELEMETRY_GAME_LOG_PREFIX " protocol v1 endpoint retired: invariant violation"};
 const sdk::DeferredLog close_overflow_log{SCS_LOG_TYPE_message, ETS2TELEMETRY_GAME_LOG_PREFIX " V1_CLOSE_DIAGNOSTICS_DROPPED"};
@@ -146,11 +146,13 @@ struct Server::Connection {
 Server::Outcome Server::Connection::run() {
   // OD-5 S6: the inbound read is posted at once, so a client byte sent before the checkpoint is observed.
   if (!inbound.read(input.data(), static_cast<DWORD>(input.size()))) { server.close_reason("READ_FAILED", inbound.error()); return Outcome::reset; }
-  // Caller sequence step 2: connect the store before the gate opens, so every record copied for this consumer is
-  // retained. A live-only client never connects the store; its events become noDurableConsumer coverage (OD-4).
+  // Resolve the backlog before the checkpoint. Slots published across the gate change still carry
+  // their original capture mode and are handled by drain under the negotiated minor.
+  server.store_->expire(server.now_ns(), minor < 7);
+  server.legacy_client_ = minor < 7;
   if (durable) server.store_->connect();
   server.close_diagnostic_.durable = durable;
-  server.channel_->set_gate(durable ? Gate::durable : Gate::live); gate_open = true;
+  server.channel_->set_gate(durable ? Gate::durable : (server.legacy_client_ ? Gate::legacy_live : Gate::live)); gate_open = true;
   try { return loop(); }
   catch (const Retire& retire) {
     const auto* reason = server.close_diagnostic_.reason;
@@ -391,7 +393,7 @@ void Server::Connection::close() noexcept {
   // Caller sequence step 2: the gate closes first, then the durable consumer's retention window starts, then the pipe
   // is reset by the run loop.
   if (gate_open) {
-    server.channel_->set_gate(Gate::none); gate_open = false;
+    server.channel_->set_gate(Gate::none); gate_open = false; server.legacy_client_ = false;
     if (durable) {
       std::uint64_t now = capture.last();
       try { now = server.now_ns(); } catch (...) {}
@@ -409,7 +411,7 @@ EventChannel* Server::prepare() noexcept {
     if (!channel_) channel_ = std::make_unique<EventChannel>();
     // A fresh store per plugin session: its coverage restarts at eventSeq 1 with the channel (§9).
     store_ = std::make_unique<EventStore>(); encoder_.reset();
-    if (!channel_->prepare()) return nullptr;
+    if (!channel_->prepare(true)) return nullptr;
     seq_ = 0; coalesced_ = 0; exhausted_since_ = 0; connections_ = 0; close_logs_ = 0; rejected_close_logs_ = 0;
     return channel_.get();
   } catch (...) { return nullptr; }
@@ -500,7 +502,15 @@ void Server::drain(std::uint64_t now, ULONGLONG until, bool yield_to_stop) {
         first += part.second;
       }
     }
-    if (slot->has_record && ingest_event(*store_, *encoder_, slot->record, now) == Ingest::rejected) throw Retire(EndReason::source_retired, true);
+    if (slot->has_record) {
+      std::optional<LossCause> temporary;
+      if (slot->gate != Gate::durable) temporary = slot->gate == Gate::live ? LossCause::no_durable_consumer : LossCause::offline;
+      if (legacy_client_ && temporary) {
+        const auto& time = slot->record.occurred.monotonic_ns;
+        const auto observed = time.available() ? std::optional<std::uint64_t>(time.value) : std::nullopt;
+        if (!store_->lose(slot->record.event_seq, slot->record.event_seq, *temporary, observed, observed, now)) throw Retire(EndReason::source_retired, true);
+      } else if (ingest_event(*store_, *encoder_, slot->record, now, temporary) == Ingest::rejected) throw Retire(EndReason::source_retired, true);
+    }
     channel_->pop();
   }
 }
@@ -511,8 +521,8 @@ void Server::tick() {
   transport::transport_test_hook("v1-tick", nullptr, stop_event_.get());
 #endif
   const auto now = now_ns();
-  drain(now, UINT64_MAX, true);
   store_->expire(now);
+  drain(now, UINT64_MAX, true);
   if (channel_->exhausted()) {
     // §9: after the last eventSeq the session ends with sequence-exhausted. The store is given a short time to record the
     // channel's last loss run, which the next frame_end flushes.
@@ -623,9 +633,10 @@ void Server::run(std::wstring directory) noexcept {
     encoder_.emplace(session_identity(current->identity, origin_)); welcome_ = welcome_info(*current, false);
     plugin_session_id_ = current->identity.plugin_session_id.c_str();
     const auto name = transport::endpoint_name(*source, user, protocol_major);
+    // The kernel quota absorbs short reader stalls independently of the negotiated frame limit.
     // One instance, remote clients rejected, an explicit protected current-user DACL; a pre-existing endpoint is never adopted.
     Handle pipe(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65540, 65540, 0, security.attributes()));
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, outbound_bytes_, 65540, 0, security.attributes()));
     if (!pipe) throw std::runtime_error("v1-endpoint-collision");
     // A foreign record is never overwritten: publication fails and the endpoint closes.
     transport::Discovery discovery(directory, security, user, *source, name, protocol_major);

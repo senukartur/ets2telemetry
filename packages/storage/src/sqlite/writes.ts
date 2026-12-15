@@ -19,6 +19,7 @@ import {
   specColumns, specValues, TRAILER_FIELDS, TRUCK_FIELDS, u64Key, type FieldSpec
 } from '../codec';
 import {fail} from '../errors';
+import {writeTransaction} from '../worker/progress';
 import type {StorageConnection} from './connection';
 import {newHardModeDetails, unknownHardMode} from '../../../telemetry-core/src/hard-mode';
 import {applyEventHardMode, checkHardModeObservation, recordGapHardMode, updateOpenHardMode} from './hard-mode';
@@ -67,7 +68,7 @@ function clockRef(db: Database.Database, session: bigint, kind: 'source-monotoni
   return statement(db, 'SELECT id FROM clocks WHERE plugin_session_ref = ? AND kind = ? AND clock_uuid = ?').pluck().get(session, kind, uuid) as bigint;
 }
 // Each write transaction starts its own engine-1 replay budget (docs/storage.md, Schema version 10).
-const transact = <T>(conn: StorageConnection, body: (db: Database.Database) => T): T => { const db = conn.writer(); return db.transaction(() => { startReplayBudget(db); return body(db); }).immediate(); };
+const transact = <T>(conn: StorageConnection, body: (db: Database.Database) => T): T => { const db = conn.writer(); return writeTransaction(db, () => { startReplayBudget(db); return body(db); }); };
 
 /**
  * Stores the plugin session from its welcome, idempotently: a repeated welcome of the same session changes nothing, and

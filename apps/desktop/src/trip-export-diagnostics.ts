@@ -14,7 +14,7 @@ export function emptyTripDiagnostics(detail: JournalTripDetail): TripExportDiagn
 const BROKER_OUTCOMES = new Set(['ended', 'rejected', 'startup-deadline', 'control-closed', 'start-failed', 'incomplete-frame', 'busy',
   'relay-rejected', 'hello-rejected', 'duplicate-credit', 'client-frame-rejected']);
 // Every stage is a fixed, bounded code from the broker parser, never raw stderr.
-const BROKER_STAGE = /^(arguments|identity|directory|own-image|policy-(lock|image|existing|json|current|write|publish)|discovery|server-(process|image)|connected-peer|authority-receipt|hello|relay|retained-(authority|process|identity|pipe)|wire-(frame|payload)|client-(frame|write)|unreported|unrecognized)$/;
+const BROKER_STAGE = /^(arguments|identity|directory|own-image|policy-(lock|image|existing|json|current|write|publish)|discovery|server-(process|image)|connected-peer|authority-receipt|hello|relay|credit-timeout|retained-(authority|process|identity|pipe)|wire-(frame|payload)|client-(frame|write)|unreported|unrecognized)$/;
 const safeInteger = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 function brokerRow(row: DiagnosticLogRow): DiagnosticLogRow | undefined {

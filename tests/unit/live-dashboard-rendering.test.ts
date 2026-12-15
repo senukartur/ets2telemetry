@@ -166,7 +166,14 @@ describe('partial', () => {
   });
 });
 
-it('beside an incompatible v1 source stays connected and the banner names the version mismatch', () => {
+it('the held dashboard shows automatic discovery recovery with no previous readings after losing a game', () => {
+  const live: LiveTelemetry = {...smokeV0(), selection: 'game', status: 'waiting', reason: 'Game discovery failed; retrying', fresh: false, observation: undefined};
+  const html = render(live, 'ru', undefined, 'dashboard');
+  expect(state(html)).toBe('waiting');
+  expect(between(html, 'live.waiting', 'live.instrument')).toContain('<strong>Ожидание игры</strong><p>Не удалось проверить источник телеметрии. Повторяем поиск игры автоматически.</p>');
+  expect(html).toContain('data-testid="live-speed-number">—</text>');
+});
+it('keeps current v0 data and explains the v1 source mismatch in the banner', () => {
   const live = smokePair(); live.v1 = {selection: 'synthetic', status: 'incompatible', reason: 'Game protocol target mismatch', fresh: false};
   const html = render(live, 'en');
   expect(state(html)).toBe('connected');
@@ -294,6 +301,8 @@ describe('placeholder', () => {
       [without('service-failed', FAILED), FAILED],
       [without('waiting', 'Multiple game instances are ambiguous'), AMBIGUOUS[language]],
       [without('waiting', 'Native source authority or transport failed'), REJECTED[language]],
+      [without('incompatible', 'Game discovery rejected'), REJECTED[language]],
+      [without('incompatible', 'Game attachment failed'), REJECTED[language]],
       [without('disconnected', 'Verified native game pipe client is not configured'), REJECTED[language]]
     ];
     for (const [live, expected] of cases) {
@@ -303,7 +312,7 @@ describe('placeholder', () => {
     }
   });
   it.each(['en', 'ru'] as const)('a passing connection step keeps the one caption in %s', language => {
-    for (const reason of ['Waiting for game', 'Discovering selected game process', 'Game protocol targets changed; retrying discovery', 'Main has no recent SDK capture']) {
+    for (const reason of ['Waiting for game', 'Discovering selected game process', 'Game protocol targets changed; retrying discovery', 'Game discovery failed; retrying', 'Main has no recent SDK capture']) {
       expect(caption(render(without(reason === 'Main has no recent SDK capture' ? 'stale' : 'waiting', reason), language)), reason).toBe(CAPTION[language]);
     }
   });

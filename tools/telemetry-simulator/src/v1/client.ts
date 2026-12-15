@@ -12,7 +12,7 @@ export type CommitPolicy = {kind: 'each'} | {kind: 'none'} | {kind: 'failAt'; ev
 /** `each` delivers every cursor ACK; `withhold` never asks the cursor; `dropAfter` delivers the first n ACKs and loses the rest. */
 export type AckPolicy = {kind: 'each'} | {kind: 'withhold'} | {kind: 'dropAfter'; count: number};
 /**
- * `maxMinor` is the hello's offer, 6 when omitted: the highest minor the simulator's client reads.
+ * `maxMinor` is the hello's offer, 6 when omitted to preserve existing scenario transcripts.
  */
 export interface ClientPolicy {durable: boolean; commit: CommitPolicy; ack: AckPolicy; maxMinor?: V1Minor}
 

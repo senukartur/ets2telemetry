@@ -12,6 +12,7 @@ import {StorageClient} from '../../packages/storage/src/client';
 import type {SampleInput, TripEffect} from '../../packages/storage/src/api';
 import {mapUploadProjection, UPLOAD_PAGE_KINDS, type UploadProjection, type UploadProjectionPage} from '../../packages/storage/src/upload-projection';
 import {recheckUploadProjection} from '../../packages/storage/src/sqlite/upload-projection';
+import {reportProgress,WorkerProgress,writeTransaction} from '../../packages/storage/src/worker/progress';
 import {attachTripUuidFor, tripUuidFor, type ProfileObservation} from '../../packages/telemetry-core/src';
 import {ETS2_A, ETS2_B, job, r, Script, trailer, truck} from '../shared/trip-messages';
 import {failed, ok, readOnly, TEST_CLOSE_GRACE_MS, withEventSeq, workspace} from './helpers';
@@ -106,6 +107,23 @@ describe('immutable private upload projections through the SQLite worker', () =>
     // Group deletion removes membership first, so interval cleanup must not reference a deleted logical root.
     ok(storage.deleteTrip('70000000-0000-4000-8000-000000000002'));
     expect(db.pragma('foreign_key_check')).toEqual([]);storage.close();
+  });
+  it('reports the phases of every projection write around its real transaction, once when nested',async()=>{
+    const file=ws.copyFixture('schema-v4-representative.sqlite'),conn=await openConnection(ws.options({path:file})),storage=tracked(conn),db=conn.writer();
+    const tripUuid='70000000-0000-4000-8000-000000000001',pinId=randomUUID();
+    ok(storage.commitEvent({message:withEventSeq('event-trailer-configured',7n)}));revise(db,1n);
+    const progress=new WorkerProgress(),seen:string[]=[];
+    vi.spyOn(progress,'enter').mockImplementation(phase=>{seen.push(`${phase}:${db.inTransaction?'open':'none'}`);});
+    const phases=(write:()=>unknown)=>{seen.length=0;write();return [...seen];};
+    // SQLite commits between the last two entries.
+    const once=['begin:none','statements:open','commit:open','execute:none'];
+    reportProgress(progress);
+    try {
+      expect(phases(()=>ok(storage.beginUploadProjection({pinId,tripUuid})))).toEqual(once);
+      expect(phases(()=>ok(storage.advanceUploadProjection(pinId)))).toEqual(once);
+      expect(phases(()=>writeTransaction(db,()=>ok(storage.releaseUploadProjection(pinId))))).toEqual(once);
+      expect(phases(()=>ok(storage.releaseUploadProjection(pinId)))).toEqual(once);
+    } finally {reportProgress(undefined);}
   });
   it.each([false,true])('never resurrects a released handle when caller UUID/root/revision repeat (changed old link: %s)',async changed=>{
     const file=ws.copyFixture('schema-v4-representative.sqlite'),conn=await openConnection(ws.options({path:file})),storage=tracked(conn),db=conn.writer();

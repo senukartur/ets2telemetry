@@ -9,7 +9,7 @@
 #include <variant>
 #include <vector>
 
-// Durable telemetry protocol 1.0 to 1.6, the C++17 counterpart of packages/contracts/src/protocol-v1.ts. It is a separate major
+// Durable telemetry protocol 1.0 to 1.7, the C++17 counterpart of packages/contracts/src/protocol-v1.ts. It is a separate major
 // from the frozen v0 live protocol and from CAP0, and reuses only the bounded strict JSON layer (v0::Json, the parser
 // and the serializer). The wire format is specified in docs/protocol/v1.md.
 namespace ets2telemetry::v1 {
@@ -22,7 +22,8 @@ constexpr unsigned protocol_major = 1, protocol_minor = 0;
 // stateless entry point below takes a `max_minor` that defaults to 0, so a caller accepts or writes a message above
 // minor 0 only when it opts in; a maximum above `highest_minor` is a caller error and throws ProtocolError. The plugin
 // endpoint serves up to this minor (v1-server.cpp) and the broker accepts up to it.
-constexpr unsigned highest_minor = 6;
+constexpr unsigned highest_minor = 7;
+constexpr std::uint32_t offline_retention_ms = 300000;
 // Gearbox bounds of minor 1 (ET-050b B2). A producer marks a reading outside them `invalid`, never truncated.
 struct GearboxLimits { unsigned max_gears, max_selector_count, max_slots, max_handle_position; };
 constexpr GearboxLimits gearbox_limits{100, 6, 64, 255};

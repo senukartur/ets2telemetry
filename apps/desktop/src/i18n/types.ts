@@ -286,7 +286,6 @@ export type I18nKey =
   | "copy.the-journal-could-not-be-read"
   | "copy.export-json"
   | "copy.exporting"
-  | "copy.uninstalling-ets2telemetry-removes-its-local-trip-history-and-settin"
   | "copy.saved-the-trip-as-json-events-events-intervals-completeness-interval"
   | "copy.export-cancelled-nothing-was-written"
   | "copy.the-export-request-was-refused"
@@ -336,6 +335,7 @@ export type I18nKey =
   | "copy.loaded-job-unverified"
   | "copy.loaded-job-coverage-confirmed"
   | "copy.paused-reconnect"
+  | "copy.short-reconnect"
   | "copy.telemetry-service-restarted"
   | "copy.readings-missing"
   | "copy.truck-changed"
@@ -593,13 +593,14 @@ export type I18nKey =
   | 'j.title' | 'j.all' | 'j.outcome' | 'j.recording' | 'j.anyOutcome' | 'j.anyRecording' | 'j.search' | 'j.otherJobType' | 'j.unknownJobType' | 'j.export' | 'j.refresh'
   | 'cargo.fragile' | 'cargo.valuable' | 'cargo.adr' | 'cargo.heavy' | 'cargo.unknown' | `cargo.adrClass.${AdrClass}`
   | 'col.started' | 'col.game' | 'col.cargo' | 'col.route' | 'col.distance' | 'col.money' | 'col.outcome' | 'col.recording' | 'col.sync'
-  | 'col.gameMode' | 'col.jobType' | 'col.open' | 'col.income' | 'j.filters' | 'j.tripsTable' | 'j.mode' | 'j.anyMode' | 'j.anyJobType' | 'j.jobOther' | 'j.modeUnknown'
+  | 'col.jobType' | 'col.jobShort' | 'col.income' | 'j.filters' | 'j.tripsTable' | 'j.mode' | 'j.anyMode' | 'j.anyJobType' | 'j.jobOther' | 'j.modeUnknown'
   | 'j.openTrip' | 'j.showing' | 'j.syncNote' | 'j.trips.one' | 'j.trips.few' | 'j.trips.many' | 'j.trips.other' | 'j.hours'
   | 'j.clearFilter' | 'j.reset' | 'j.found' | 'j.range' | 'j.pages' | 'j.previousPage' | 'j.nextPage' | 'j.retry'
   | 'j.of' | 'j.expected' | 'j.page' | 'j.prev' | 'j.next' | 'j.count'
   | 'out.open' | 'out.delivered' | 'out.late' | 'out.cancelled' | 'out.none'
   | 'sync.sent' | 'sync.queued' | 'sync.error' | 'sync.none'
   | 'j.emptyTitle' | 'j.emptyText' | 'j.specialTransport' | 'j.worldOfTrucks'
+  | 'tr.mileage' | 'tr.cargoMass' | 'tr.damage' | 'tr.cargoCard' | 'tr.cargo' | 'tr.properties' | 'tr.conditions' | 'tr.gameMode' | 'tr.jobType' | 'tr.recording' | 'tr.moneyFuel' | 'tr.expectedIncome' | 'tr.history' | 'tr.hJob' | 'tr.hRecording' | 'tr.hDelivered' | 'tr.hCancelled' | 'tr.hEnded' | 'tr.hOpen' | 'tr.hSite' | 'tr.hmYes' | 'tr.hmNo' | 'tr.hmNone' | 'tr.technical' | 'tr.technicalNote' | 'tr.notRecorded' | 'tr.unknownProps' | 'tr.noProps' | 'tr.charges' | 'tr.chargesLoading' | 'tr.chargesNone' | 'tr.chargesMore' | 'tr.chargesCut' | 'tr.chargesDiscarded' | 'tr.qualification' | 'tr.qualMet'
   | 'tr.back' | 'tr.distance' | 'tr.planned' | 'tr.delivered' | 'tr.revenue' | 'tr.penalty' | 'tr.expected'
   | 'tr.time' | 'tr.gameTime' | 'tr.fuel' | 'tr.fuelNote'
   | 'tr.gameDistance' | 'tr.odometer' | 'j.qty.partial' | 'j.qty.partialReasons' | 'j.qty.truck-change' | 'j.qty.position-jump' | 'j.qty.transfer' | 'j.qty.reading-hole'

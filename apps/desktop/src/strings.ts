@@ -12,6 +12,9 @@ import type {DataEntry} from './uninstall/data-wipe';
 import {t} from './i18n';
 import {CHANNEL, channelCopyTable} from './channel';
 
+// The qualification captions use English in both interface languages.
+export const OVERLAY_QUALIFICATION_CAPTIONS = Object.freeze({short: 'QL', full: 'Qualification'});
+
 /**
  * Legacy fixed application copy for the dashboard and tray. Renderer adapters select the typed EN/RU dictionaries
  * before interpolation; raw SDK values never enter those lookups. Pure data, safe for renderer bundles.
@@ -44,6 +47,7 @@ export const STRINGS = channelCopyTable(Object.freeze({
   sourceLabel: 'Source',
   sourceSelectPrompt: 'Automatic',
   sourceWaiting: 'Waiting for game',
+  sourceDiscoveryRetry: 'Could not verify the telemetry source. Searching for the game again automatically.',
   sourceChoice: 'Both games are available. Choose which game to connect to.',
   sourcePairWaiting: 'Waiting for matching game sources after a session change.',
   sourcePartial: 'Game connection is incomplete. Waiting for the other telemetry stream.',
@@ -103,6 +107,9 @@ export const STRINGS = channelCopyTable(Object.freeze({
   overlayHardModeInactiveName: 'Hard Mode not active',
   overlayHardModeInactiveCountName: 'Hard Mode not active, {n} of {total}',
   overlayHardModeLostName: 'Hard Mode lost for this trip',
+  overlayQualificationPass: 'Provisional result: meets requirements',
+  overlayQualificationFail: 'Provisional result: does not meet requirements',
+  overlayQualificationUnavailable: 'Provisional result: unavailable',
   overlaySynthetic: 'Synthetic',
   overlayReplay: 'Replay',
   overlaySaveFailed: 'The overlay change was not saved; the previous overlay settings stay in use.',
@@ -149,6 +156,7 @@ export const STRINGS_RU: Readonly<Record<StringKey, string>> = channelCopyTable(
   sourceLabel: 'Источник',
   sourceSelectPrompt: 'Автоматически',
   sourceWaiting: 'Ожидание игры',
+  sourceDiscoveryRetry: 'Не удалось проверить источник телеметрии. Повторяем поиск игры автоматически.',
   sourceChoice: 'Доступны обе игры. Выберите игру для подключения.',
   sourcePairWaiting: 'Ожидание согласованных источников игры после смены сессии.',
   sourcePartial: 'Подключение к игре неполное. Ожидание второго потока телеметрии.',
@@ -202,6 +210,9 @@ export const STRINGS_RU: Readonly<Record<StringKey, string>> = channelCopyTable(
   overlayHardModeInactiveName: 'Hard Mode не активен',
   overlayHardModeInactiveCountName: 'Hard Mode не активен, {n} из {total}',
   overlayHardModeLostName: 'Hard Mode потерян для этого рейса',
+  overlayQualificationPass: 'Предварительная оценка: соответствует требованиям',
+  overlayQualificationFail: 'Предварительная оценка: не соответствует требованиям',
+  overlayQualificationUnavailable: 'Предварительная оценка: недоступна',
   overlaySynthetic: 'Синтетический',
   overlayReplay: 'Повтор',
   overlaySaveFailed: 'Изменение оверлея не удалось сохранить; остаются предыдущие настройки.',
@@ -855,13 +866,11 @@ export const JOURNAL_ERROR_TEXT: Readonly<Record<JournalCallCode, string>> = Obj
   FAILED: 'The journal could not be read.'
 });
 /**
- * The trip export (ET-016 PR-5, J16, J18). The note next to Export states the owner's uninstall rule of October 16, 2026
- * and that the export is a copy that cannot be imported. Results never name a path.
+ * The trip export (ET-016 PR-5, J16). Results never name a path.
  */
 export const JOURNAL_EXPORT_STRINGS = channelCopyTable(Object.freeze({
   button: 'Export JSON',
   exporting: 'Exporting…',
-  note: 'Uninstalling Yukon Union Telemetry removes its local trip history and settings. The JSON export is a copy for your own records; it cannot be imported back.',
   saved: 'Saved the trip as JSON: {events} events, {intervals} completeness intervals and {samples} one-second samples.',
   cancelled: 'Export cancelled. Nothing was written.',
   refused: 'The export request was refused.'
@@ -911,6 +920,7 @@ export const JOURNAL_INTERVAL_CAUSE_TEXT: Readonly<Record<string, string>> = Obj
   'accounting-chain-break': 'distance or fuel accounting interrupted', 'menu-job-acceptance': 'first job configured after an observed empty menu',
   'opened-at-load': 'opened while a save was loading', 'late-attach': 'recording started during the job', 'opened-before-attach': 'job began before recording',
   'loaded-job-unverified': 'the beginning of the loaded job could not be verified', 'loaded-job-coverage-confirmed': 'the full job was observed', 'paused-reconnect': 'reconnected during a verified pause',
+  'short-reconnect': 'short connection loss, all events received',
   'restart': 'continues a trip closed by a restart', 'gap': 'lost events', 'discontinuity': 'continues a trip closed by a discontinuity',
   'configuration-cleared': 'continues a trip whose job was cleared', 'reload': 'save reloaded', 'save-load': 'save loaded', 'disconnected': 'source disconnected',
   'consumer-restart': 'telemetry service restarted', 'reading-hole': 'readings missing', 'truck-change': 'truck changed', 'utc-label-jump': 'clock label jumped back',
@@ -1068,7 +1078,7 @@ export const CONNECTION_DIAGNOSIS_TEXT: Readonly<Record<ConnectionDiagnosisCode,
   PLUGIN_NOT_CHECKED: 'The plugin could not be checked in a game folder; see the folder line below.',
   PLUGIN_MISSING: 'The plugin is not installed in a game folder. Turn on "Manage the plugin for this game" or press Retry.',
   TRANSPORT_FAILED: 'The game\'s plugin could not be connected, or it is incompatible, and the connection is not tried again by itself. After the plugin is fixed, choose another source and then the game again in Settings > Diagnostics, or exit Yukon Union Telemetry from the tray and start it again.',
-  NO_RUNNING_SOURCE: 'The plugin is in place. Start the game to connect.'
+  NO_RUNNING_SOURCE: 'The plugin is installed. Waiting for the game to connect.'
 }));
 export const CONNECTION_DIAGNOSIS_NOTE_TEXT: Readonly<Record<ConnectionDiagnosisNote, string>> = channelCopyTable(Object.freeze({
   PLUGIN_OUTDATED_ON_DISK: 'A game folder still holds an older plugin. If its folder line says it waits for the game, TruckersMP or another program, it is updated once that closes; otherwise resolve the problem shown there, then press Retry.',
@@ -1106,7 +1116,7 @@ export const UNINSTALL_STRINGS = channelCopyTable(Object.freeze({
   warning: [
     'Your local trip history, which is not synchronized anywhere, is deleted for good, with its backups.',
     'Your settings, logs, captures and synthetic recordings are deleted as well.',
-    'Trip exports you saved elsewhere stay where they are.',
+    'Trip exports you saved elsewhere stay where they are. The app cannot import these files.',
     'The Yukon Union Telemetry game plugin is removed from your game folders while the games are closed.'
   ] as readonly string[],
   button: 'Uninstall Yukon Union Telemetry…',

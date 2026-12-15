@@ -114,12 +114,12 @@ export async function waitForStripLayout(page, expected) {
   try {return await handle.jsonValue();} finally {await handle.dispose();}
 }
 
-// The smoke reserves the seventeen sections shown by the paired source plus the fixed Hard Mode row.
+// The smoke reserves the seventeen sections shown by the paired source plus the fixed status row capacity.
 // The window sizes are overlayWindowSize(layout, 1). Their CSS reserves are layoutReservedCss(layout, shown).
 export const LAYOUT_SMOKE_WINDOWS = Object.freeze({
-  card: Object.freeze({width: 210, height: 337}),
-  cluster: Object.freeze({width: 308, height: 233}),
-  hud: Object.freeze({width: 224, height: 317})
+  card: Object.freeze({width: 210, height: 354}),
+  cluster: Object.freeze({width: 308, height: 248}),
+  hud: Object.freeze({width: 224, height: 334})
 });
 export const LAYOUT_SMOKE_ZOOM = 0.7;
 /**
@@ -143,25 +143,25 @@ export function verifyAppliedWindow(requested, actual) {
     `The overlay window was not applied at the requested size: ${JSON.stringify(requested)} became ${JSON.stringify(actual)}`);
   return actual;
 }
-export const LAYOUT_SMOKE_RESERVED_CSS = Object.freeze({card: 480, cluster: 332, hud: 452});
+export const LAYOUT_SMOKE_RESERVED_CSS = Object.freeze({card: 504, cluster: 353, hud: 476});
 // ET-045e review frames for the UI overlay shard, at the zoom of a scale setting (overlayZoom in overlay-placement.ts).
 // SCALE_REFERENCE_FRAMES are the product windows with every section at the new 100% (overlayWindowSize(layout, 1)) and
 // the ET-045d strip at its 70% (896 × 82 at zoom 0.7) and 100% (1280 × 116 at zoom 1) for the owner's comparison.
 // The 50% frames use the product window sizes with every section enabled, with the strip raised to the measured 38 DIP minimum.
 export const SCALE_REFERENCE_FRAMES = Object.freeze([
   Object.freeze({name: 'scale-strip', layout: 'strip', zoom: 0.7, width: 1280, height: 82}),
-  Object.freeze({name: 'scale-card', layout: 'card', zoom: 0.7, width: 210, height: 371}),
-  Object.freeze({name: 'scale-cluster', layout: 'cluster', zoom: 0.7, width: 308, height: 263}),
-  Object.freeze({name: 'scale-hud', layout: 'hud', zoom: 0.7, width: 224, height: 350}),
+  Object.freeze({name: 'scale-card', layout: 'card', zoom: 0.7, width: 210, height: 387}),
+  Object.freeze({name: 'scale-cluster', layout: 'cluster', zoom: 0.7, width: 308, height: 278}),
+  Object.freeze({name: 'scale-hud', layout: 'hud', zoom: 0.7, width: 224, height: 367}),
   Object.freeze({name: 'scale-strip-old70', layout: 'strip', zoom: 0.7, width: 896, height: 82}),
   Object.freeze({name: 'scale-strip-old100', layout: 'strip', zoom: 1, width: 1280, height: 116})
 ]);
 export const SCALE_RANGE_ZOOM = 0.35;
 export const SCALE_RANGE_FRAMES = Object.freeze({
   strip: Object.freeze({width: 1280, height: 38}),
-  card: Object.freeze({width: 105, height: 187}),
-  cluster: Object.freeze({width: 154, height: 133}),
-  hud: Object.freeze({width: 112, height: 175})
+  card: Object.freeze({width: 105, height: 195}),
+  cluster: Object.freeze({width: 154, height: 140}),
+  hud: Object.freeze({width: 112, height: 184})
 });
 
 // Self-contained browser callback: false until exactly one current root of the expected layout shows exactly the
@@ -332,6 +332,7 @@ export async function windowSecurity(application) {
       sessionPersistent: window.webContents.session.getStoragePath() !== null,
       sandbox: preferences.sandbox, isolation: preferences.contextIsolation,
       node: preferences.nodeIntegration, visible: window.isVisible(), focusable: window.isFocusable(),
+      backgroundThrottling: window.webContents.getBackgroundThrottling(),
       // On Windows, Chromium derives this from the HWND's actual WS_EX_TOPMOST style, not a cached flag.
       alwaysOnTop: window.isAlwaysOnTop()};
   }));
@@ -342,8 +343,11 @@ export async function windowSecurity(application) {
   assert.equal(overlay.length, 1); assert.equal(overlay[0].visible, false); assert.equal(overlay[0].focusable, false);
   // The hidden overlay already holds WS_EX_TOPMOST; Electron's `floating` level could lose it behind the taskbar.
   assert.equal(overlay[0].alwaysOnTop, true, 'Overlay window must be topmost');
+  // A throttled hidden overlay credits deliveries past main's 500 ms deadline, which closes its channel and hides it.
+  assert.equal(overlay[0].backgroundThrottling, false, 'Overlay renderer must not be background-throttled');
   const dashboard = windows.filter(window => new URL(window.url).search === '');
   assert.equal(dashboard.length, 1); assert.equal(dashboard[0].alwaysOnTop, false, 'Dashboard must not be topmost');
+  assert.equal(dashboard[0].backgroundThrottling, true, 'Dashboard keeps the default background throttling');
   assert.notEqual(overlay[0].rendererPid, dashboard[0].rendererPid, 'Overlay and dashboard must use independent renderer processes');
   assert.deepEqual([overlay[0].isDefaultSession, overlay[0].isOverlaySession, overlay[0].sessionPersistent], [false, true, false]);
   assert.deepEqual([dashboard[0].isDefaultSession, dashboard[0].isOverlaySession, dashboard[0].sessionPersistent], [true, false, true]);

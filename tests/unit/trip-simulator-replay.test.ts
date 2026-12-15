@@ -101,8 +101,8 @@ describe('trip replay of a synthetic transcript with readings accounting (fix ro
   it('stores the observed distance, a reading hole, a refuel and a game-time jump of an active trip [synthetic-inference]', () => {
     const s = new Script(ETS2_A), paused = {simulation: 'paused'} as const;
     const messages: ServerMessage[] = [s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()),
-      snapshot(s, 2000, 100_000, 400, 600), snapshot(s, 3000, 100_020, 399.5, 600), snapshot(s, 10_000, 100_150, 399, 601), snapshot(s, 11_000, 100_150, 450, 601),
-      snapshot(s, 12_000, 100_150, 450, 700), s.event(r.paused(), {...paused, advanceMs: 11_000}), s.event(r.delivered(), paused)];
+      snapshot(s, 2000, 100_000, 400, 600), snapshot(s, 3000, 100_020, 399.5, 600), snapshot(s, 63_000, 100_150, 399, 601), snapshot(s, 64_000, 100_150, 450, 601),
+      snapshot(s, 65_000, 100_150, 450, 700), s.event(r.paused(), {...paused, advanceMs: 64_000}), s.event(r.delivered(), paused)];
     const connection: ConnectionRecord = {connection: 1, openedAtMs: 0, durableRequested: true, clientInstanceId: 'synthetic-client', clientClockId: 'synthetic-clock',
       closedBy: 'disconnect', mappings: [], policy: {durable: true, commit: {kind: 'each'}, ack: {kind: 'each'}}, actions: [], refusedClients: 0};
     const transcript: TranscriptLine[] = messages.map(message => ({scenario: 'synthetic-accounting', origin: 'synthetic', connection: 1, atMs: 0, direction: 'server', message}));
@@ -114,20 +114,20 @@ describe('trip replay of a synthetic transcript with readings accounting (fix ro
       // The job opens while running (eventSeq 2) and the delivery (eventSeq 4) closes it partial because of the hole.
       trips: [{trip: 'trip@2', jobConfigurationEventSeq: '2', truckConfigurationEventSeq: null, trailerConfigurationEventSeqs: [], openedEventSeq: '2',
         gameMode: {mode: 'unknown', method: 'none', confidence: 'none'}, gameModeAmbiguous: false, outcome: 'delivered', outcomeEventSeq: '4', closeReason: 'outcome',
-        recordingCompleteness: 'partial', startedUtcMs: BASE_UTC + 2000, endedUtcMs: BASE_UTC + 14_000, observedDistanceM: {available: true, value: 150},
+        recordingCompleteness: 'partial', startedUtcMs: BASE_UTC + 2000, endedUtcMs: BASE_UTC + 67_000, observedDistanceM: {available: true, value: 150},
         // ET-016 PR-6 (J8): fuel used is stored as well, 0.5 + 0.5 L (see the view below); the 450 -> 450 L step adds 0 L.
         fuelUsedL: {available: true, value: 1}}],
       attributions: [{eventSeq: '4', trip: 'trip@2', attribution: 'trip'}],
       intervals: [
-        // 7 s of running time between the snapshots at 3,000 and 10,000 ms; 130 m across it is continuous.
-        {trip: 'trip@2', kind: 'sample-loss', startUtcMs: BASE_UTC + 3000, endUtcMs: BASE_UTC + 10_000, startMonotonicNs: ns(3000), endMonotonicNs: ns(10_000),
+        // 60 s of running time between the snapshots at 3,000 and 63,000 ms; 130 m across it is continuous.
+        {trip: 'trip@2', kind: 'sample-loss', startUtcMs: BASE_UTC + 3000, endUtcMs: BASE_UTC + 63_000, startMonotonicNs: ns(3000), endMonotonicNs: ns(63_000),
           sourceClockId: 'capture-clock', detail: {cause: 'reading-hole'}},
-        {trip: 'trip@2', kind: 'discontinuity', startUtcMs: BASE_UTC + 11_000, detail: {
-          annotation: true, cause: 'refuel', powertrain: 'diesel', addedLiters: 51, atMonotonicNs: ns(11_000),
-          readingClock: 'capture-clock', readingGameClock: GAME_CLOCK_1, refuelReadings: [[ns(10_000), 399], [ns(11_000), 450]]
+        {trip: 'trip@2', kind: 'discontinuity', startUtcMs: BASE_UTC + 64_000, detail: {
+          annotation: true, cause: 'refuel', powertrain: 'diesel', addedLiters: 51, atMonotonicNs: ns(64_000),
+          readingClock: 'capture-clock', readingGameClock: GAME_CLOCK_1, refuelReadings: [[ns(63_000), 399], [ns(64_000), 450]]
         }},
         // 99 game minutes in 1 s from the previous snapshot, with no transfer: a possible sleep.
-        {trip: 'trip@2', kind: 'discontinuity', detail: {annotation: true, cause: 'game-time-jump', label: 'possible-sleep', fromMinutes: '601', toMinutes: '700', atMonotonicNs: ns(12_000)}}
+        {trip: 'trip@2', kind: 'discontinuity', detail: {annotation: true, cause: 'game-time-jump', label: 'possible-sleep', fromMinutes: '601', toMinutes: '700', atMonotonicNs: ns(65_000)}}
       ],
       coverage: {committedThroughEventSeq: '4', committed: 4, duplicate: 0, covered: 0},
       // 20 + 130 m; fuel used 0.5 + 0.5 L, the 51 L refuel apart.

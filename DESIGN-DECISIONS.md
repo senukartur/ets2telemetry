@@ -932,7 +932,7 @@ Under the owner's standing delegation of October 15, 2026 (quoted in the ET-015a
 | J15 | Export format `ets2telemetry.trip-export`, version 1:<br>• canonical units and stable identifiers;<br>• the protocol v1 availability and money shapes, with the currency marked SDK-documented or unknown;<br>• the trip, job, truck, trailers, outcome details, money totals, intervals, events, samples and bounds.<br>Any change bumps the version. There is no import |
 | J16 | Main exports through the save dialog:<br>• cancelling writes nothing;<br>• a target inside the application's data root is refused;<br>• the file is written as a partial in the target folder, page by page, then synced and renamed;<br>• a failure or an exit removes the partial;<br>• logs carry fixed codes only.<br>The Windows overwrite prompt is a pending manual check |
 | J17 | Exporting an open trip takes a bounded snapshot fixed at the start of the export |
-| J18 | The owner's uninstall data rule is recorded ("Uninstall removes local data — October 16, 2026"): the journal states next to Export that an uninstall removes local history and that the JSON export is a copy for the user's records, which cannot be imported |
+| J18 | The uninstall warning in Settings > About explains that uninstalling deletes local history. It also says that JSON trip exports saved elsewhere stay on disk and that the application cannot import them |
 | J19 | TD-004 and TD-005 are unchanged; the journal reads the authoritative database |
 | J20 | Tests use hand-written anchor trips and expected values, generated filler trips for paging only, EXPLAIN QUERY PLAN checks instead of timing assertions, and a save dialog stubbed in the smokes only |
 | J21 | No trip average consumption (TD-006) |
@@ -947,7 +947,7 @@ ET-016 implementation update on October 17, 2026: ET-016a and ET-016b are implem
 - Bounded journal reads in the storage worker: #96.
 - Journal queries from the trusted dashboard through main to the telemetry service: #97. A storage-side timeout is reported as an unavailable database, because it ends recording for that service.
 - The Journal tab with trip details: #98.
-- The versioned JSON trip export through a main-process save flow: #101. It refuses targets in the data folder by name, real path and file identity, and states the J18 uninstall note next to Export.
+- The versioned JSON trip export through a main-process save flow: #101. It refuses targets in the data folder by name, real path and file identity.
 
 **ET-016b**
 - Fuel-used persistence: #95.
@@ -973,7 +973,7 @@ On October 16, 2026 the owner confirmed an answer first given on October 10, 202
 
 - **Scope.** Only data the application owns is removed. The plugin rules above still apply: on uninstall, remove only the plugin file this application installed, and never touch other plugins or game files.
 - **Installer work.** ET-018 implements the removal and its checks. The ET-001 scaffold's uninstaller keeps the data root, as recorded in [ET-001 validation](docs/validation/et-001.md); that is the baseline ET-018 changes.
-- **Warning to users.** Before the history is removed, the product must say so clearly. The trip journal's export (ET-016, J18) states that an uninstall removes local history and that a JSON export is the way to keep a copy; ETS2Telemetry cannot import that copy.
+- **Warning to users.** Settings > About and the in-app uninstall confirmation explain that uninstalling deletes local history. JSON trip exports saved elsewhere are kept for the user's records. The application cannot import them (ET-016, J18).
 
 This records an owner decision. It authorizes no package by itself, and earlier dated text is unchanged.
 

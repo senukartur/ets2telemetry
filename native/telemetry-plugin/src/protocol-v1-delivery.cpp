@@ -52,8 +52,16 @@ Applied Consumer::accept(const Message& input) {
       check_status(status, m.state->continuity); state_boundary_ = m.state->boundary_order;
     } else if (m.event || m.gap) {
       if (!durable_) fail("Durable stream not granted");
-      const auto first = m.event ? m.event->event_seq : m.gap->first_event_seq, last = m.event ? first : m.gap->last_event_seq;
-      const auto redelivered = m.event ? m.event->redelivered : m.gap->redelivered;
+      // Only read the active optional. A gap has no event payload, and vice versa.
+      std::uint64_t first, last; bool redelivered;
+      if (m.event) {
+        first = last = m.event->event_seq;
+        redelivered = m.event->redelivered;
+      } else {
+        const auto& gap = m.gap.value();
+        first = gap.first_event_seq; last = gap.last_event_seq;
+        redelivered = gap.redelivered;
+      }
       // Coverage is contiguous: a duplicate or a skip within one connection is a violation, never a silent loss.
       if (first != next_event_ || (first >= live_from_ && redelivered)) fail("eventSeq coverage violation");
       if (m.event) {

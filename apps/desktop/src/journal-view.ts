@@ -691,7 +691,12 @@ export function journalRangeText(pageNumber: number, rows: number, language: App
 
 /** Whether facts read for `owner` may still be shown: sync is configured, the owner is settled and it is the same owner. */
 export function journalSyncOwnerCurrent(owner: DashboardOwner | undefined, status: DashboardUploadStatus | null | undefined): boolean {
-  return Boolean(status?.origin && status.owner && ['connected', 'paused'].includes(status.state) && owner && sameDashboardOwner(status.owner, owner));
+  const connected = journalSyncConnectionOwner(status);
+  return Boolean(connected && owner && sameDashboardOwner(connected, owner));
+}
+/** A paused sync still has a configured connection and owns its cached results. */
+export function journalSyncConnectionOwner(status: DashboardUploadStatus | null | undefined): DashboardOwner | null {
+  return status?.origin && (status.state === 'connected' || status.state === 'paused') ? status.owner : null;
 }
 /** A loaded page loses its decorations immediately when the displayed connection no longer owns it. */
 export function journalPageSync(page: JournalTripPage | undefined, status: DashboardUploadStatus | null | undefined) {

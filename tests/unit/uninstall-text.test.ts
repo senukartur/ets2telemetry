@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import type {UninstallBlockCode, UninstallFailureCode} from '../../packages/contracts/src';
-import {JOURNAL_EXPORT_STRINGS, UNINSTALL_DATA_ENTRY_TEXT, UNINSTALL_FAILURE_TEXT, UNINSTALL_NOTE_TEXT, UNINSTALL_REASON_TEXT, UNINSTALL_STRINGS} from '../../apps/desktop/src/strings';
+import {UNINSTALL_DATA_ENTRY_TEXT, UNINSTALL_FAILURE_TEXT, UNINSTALL_NOTE_TEXT, UNINSTALL_REASON_TEXT, UNINSTALL_STRINGS} from '../../apps/desktop/src/strings';
 import {appUninstallResultText, finishedUninstallText, handoverFailedText, uninstallNoteText, uninstallTargetText} from '../../apps/desktop/src/uninstall-text';
 import {DATA_ALLOWLIST} from '../../apps/desktop/src/uninstall/data-wipe';
 
@@ -18,10 +18,6 @@ describe('the warning (U9)', () => {
     for (const word of ['trip history', 'not synchronized', 'backups', 'settings', 'logs', 'captures', 'synthetic recordings']) expect(warning).toContain(word);
     expect(warning).toContain('Trip exports you saved elsewhere stay');
     expect(warning).toContain('game plugin is removed from your game folders while the games are closed');
-  });
-  it('the journal\'s export note names history and settings and keeps "cannot be imported"', () => {
-    expect(JOURNAL_EXPORT_STRINGS.note).toContain('trip history and settings');
-    expect(JOURNAL_EXPORT_STRINGS.note).toContain('cannot be imported');
   });
 });
 

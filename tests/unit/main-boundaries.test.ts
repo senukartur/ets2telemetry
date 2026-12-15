@@ -476,6 +476,9 @@ it('constructs hidden click-through nonfocus sandboxed overlay and retains dashb
     webPreferences: {sandbox: true, contextIsolation: true, nodeIntegration: false}});
   // The constructor flag would apply Electron's `floating` level, which stacks the overlay behind the taskbar.
   expect(configurations[1]).not.toHaveProperty('alwaysOnTop');
+  // A throttled hidden overlay credits deliveries late, past the 500 ms deadline that closes its channel and hides it.
+  expect(configurations[1].webPreferences!.backgroundThrottling).toBe(false);
+  expect(configurations[0].webPreferences).not.toHaveProperty('backgroundThrottling');
   expect(windows[1].setAlwaysOnTop.mock.calls).toEqual([[true, 'screen-saver']]);
   expect(windows[1].setIgnoreMouseEvents).toHaveBeenCalledWith(true); expect(windows[1].setFocusable).toHaveBeenCalledWith(false);
   expect(windows[1].moveTop).not.toHaveBeenCalled();
@@ -1438,12 +1441,12 @@ it('creates the overlay window at the strip size reserved for every section by d
 });
 it('creates the overlay window at the size the saved layout reserves for its sections', async () => {
   settingsView = {...settingsView, overlay: {enabled: true, backgroundOpacity: 80, layout: 'cluster', sections: ALL_SECTIONS, placements: PLACEMENTS}}; await ready();
-  expect(configurations[1]).toMatchObject({width: 308, height: 263, webPreferences: {zoomFactor: 0.7}});
+  expect(configurations[1]).toMatchObject({width: 308, height: 278, webPreferences: {zoomFactor: 0.7}});
 });
 it('delivers the saved layout and sections in the overlay document first projection', async () => {
   settingsView = {...settingsView, overlay: {enabled: true, backgroundOpacity: 80, layout: 'card', sections: {...ALL_SECTIONS, rpm: false, cargo: false}, placements: PLACEMENTS}}; await ready();
-  // The card reserves 338 DIP with RPM and cargo name disabled.
-  expect(configurations[1]).toMatchObject({width: 210, height: 338});
+  // The card reserves 355 DIP with RPM and cargo name disabled.
+  expect(configurations[1]).toMatchObject({width: 210, height: 355});
   ipc.emit('overlay:subscribe', overlayTrusted());
   const first = overlayProjection(channels.at(-1)!);
   expect(first).toMatchObject({layout: 'card', freshness: 'unavailable', paused: false});
@@ -1484,7 +1487,7 @@ it('applies an overlay layout only after the durable save, then republishes and 
   settingsView = {...settingsView, overlay: {enabled: true, backgroundOpacity: 80, layout: 'card', sections: ALL_SECTIONS, placements: PLACEMENTS}, state: 'loaded'}; saved.resolve(settingsView);
   await expect(request).resolves.toEqual(settingsView);
   expect(pushes().at(-1)).toMatchObject({settings: settingsView});
-  expect(windows[1].setBounds).toHaveBeenLastCalledWith({x: -226, y: 16, width: 210, height: 371});
+  expect(windows[1].setBounds).toHaveBeenLastCalledWith({x: -226, y: 16, width: 210, height: 387});
   expect(windows[1].setAlwaysOnTop.mock.calls).toEqual([[true, 'screen-saver']]); expect(windows[1].moveTop).toHaveBeenCalledOnce();
   expect(windows[1].showInactive).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(50);
@@ -1703,8 +1706,8 @@ it('re-places the overlay when a late settings read brings another layout', asyn
   expect(windows[1].setBounds).not.toHaveBeenCalled(); expect(windows[1].showInactive).not.toHaveBeenCalled();
   settingsView = {...settingsView, overlay: {enabled: true, backgroundOpacity: 80, layout: 'hud', sections: ALL_SECTIONS, placements: PLACEMENTS}, state: 'loaded', writable: true};
   settingsChanged!();
-  // The HUD with all sections reserves 350 DIP at the default scale.
-  expect(windows[1].setBounds).toHaveBeenLastCalledWith({x: -1904, y: 16, width: 224, height: 350});
+  // The HUD with all sections reserves 367 DIP at the default scale.
+  expect(windows[1].setBounds).toHaveBeenLastCalledWith({x: -1904, y: 16, width: 224, height: 367});
   await vi.advanceTimersByTimeAsync(50);
   expect(overlayProjection(overlayChannel)).toMatchObject({layout: 'hud', freshness: 'current'});
   expect(windows[1].showInactive).toHaveBeenCalledOnce();
@@ -1793,7 +1796,7 @@ it.each([false, true])('keeps the real pending settings defaults hidden until a 
     expect(store.view()).toMatchObject({state: 'loaded-with-fallbacks', autostart: true, overlay: {enabled, layout: 'hud'}});
     expect(await readFile(path.join(directory, 'settings.json'), 'utf8')).toBe(bytes);
     if (enabled) {
-      expect(windows[1].setBounds.mock.calls).toEqual([[{x: -1904, y: 16, width: 224, height: 350}]]);
+      expect(windows[1].setBounds.mock.calls).toEqual([[{x: -1904, y: 16, width: 224, height: 367}]]);
       expect(windows[1].showInactive).toHaveBeenCalledOnce();
       expect(windows[1].setBounds.mock.invocationCallOrder[0]).toBeLessThan(windows[1].showInactive.mock.invocationCallOrder[0]);
     } else expect(windows[1].showInactive).not.toHaveBeenCalled();
@@ -1825,8 +1828,8 @@ const EDITABLE = {ignoreMouse: false, focusable: true, movable: true, skipTaskba
 
 it('creates the overlay window at the saved scale of its layout and applies that zoom after every load', async () => {
   settingsView = {...settingsView, overlay: {enabled: true, backgroundOpacity: 80, layout: 'cluster', sections: ALL_SECTIONS, placements: {...PLACEMENTS, cluster: {x: 0, y: 1, scale: 1.5}}}}; await ready();
-  // The saved scale 1.5 maps to zoom 1.05. The cluster with all sections reserves 462 × 393 DIP.
-  expect(configurations[1]).toMatchObject({width: 462, height: 393, webPreferences: {zoomFactor: 1.05, partition: 'ets2telemetry-overlay'}});
+  // The saved scale 1.5 maps to zoom 1.05. The cluster with all sections reserves 462 × 415 DIP.
+  expect(configurations[1]).toMatchObject({width: 462, height: 415, webPreferences: {zoomFactor: 1.05, partition: 'ets2telemetry-overlay'}});
   expect(configurations[0].webPreferences).not.toHaveProperty('zoomFactor');
   overlayContents.emit('did-finish-load'); expect(overlayContents.setZoomFactor).toHaveBeenLastCalledWith(1.05);
   expect(contents.setZoomFactor).not.toHaveBeenCalled();

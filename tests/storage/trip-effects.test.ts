@@ -210,7 +210,7 @@ describe('ET-014 reducer effects through real commits', () => {
       expect(db.prepare('SELECT committed_utc_ms FROM events ORDER BY id DESC LIMIT 2').pluck().all()).toEqual([rollback, rollback]);
     });
   });
-  it('22. a reconnection marks the open trip partial with a bounded not-connected interval on its own session clock (T13) [synthetic-inference]', async () => {
+  it('22. a reconnection without a reading marks the open trip partial with a bounded not-connected interval on its own session clock (T13) [synthetic-inference]', async () => {
     const storage = await ws.open(), e = new Script(ETS2_A), a = new Script(ATS_A, 'ats', {utcMs: BASE_UTC + 50_000}), t = uuid(ETS2_A, '6'), atsTrip = uuid(ATS_A, '3');
     const first = accepted(e);
     const {statuses} = drive(storage, [...first, {kind: 'disconnected'}, sessionInput(a.welcome()), a.event(r.started()), a.event(r.paused(), paused),

@@ -8,12 +8,12 @@ import {DEFAULT_OVERLAY_SECTIONS, OVERLAY_PRESETS, OVERLAY_SECTION_IDS} from '..
 // examples are hand-computed from the plan's geometry table, not produced by the implementation.
 // Current model: the saved scale maps to zoom = setting x 0.7. Strip width is
 // floor(client width - 32) at every setting, at least round(480 x zoom).
-// The 18 sections and final Hard Mode row need card content 46 + 24 x 19 = 502 CSS px,
-// cluster panel content 36 + 21 x 15 = 351, and HUD content 20 + 24 x 19 = 476.
-// At zoom 0.7 their windows are 210 x 354, 308 x 248 and 224 x 334 DIP, including snapped borders.
-// Strip items use two 112 px tags, section maxima and the final 160 px Hard Mode/qualification item with 14 px gaps.
+// With 18 sections and both status rows, Card needs 46 + 24 x 20 = 526 CSS px of content,
+// Cluster needs 36 + 21 x 16 = 372, and HUD needs 20 + 24 x 20 = 500.
+// At zoom 0.7 their windows are 210 x 371, 308 x 263 and 224 x 350 DIP, including snapped borders.
+// Strip uses two 112 px tags, section maxima and a 190 px status group with 14 px gaps.
 // At 1280 DIP its CSS width is 1828 and inner width 1801: rows end at cargo (1756), game time (1704),
-// and the fixed indicator after both breaks (488). Three 38 px rows need ceil(114 x 0.7 + 2) = 82 DIP.
+// and the status group after both breaks (518). Three 38 px rows need ceil(114 x 0.7 + 2) = 82 DIP.
 const client = (x: number, y: number, width: number, height: number): DipRect => ({x, y, width, height});
 /** The older hand-computed geometry examples use the eighteen sections before cargo damage. */
 const LEGACY_SECTIONS = {...DEFAULT_OVERLAY_SECTIONS, 'cargo-damage': false};
@@ -38,12 +38,12 @@ const overlayWindowSize = (layout: Parameters<typeof windowSizeFor>[0], scale: n
 const placementFromBounds = (layout: Parameters<typeof placementFor>[0], area: DipRect, bounds: DipRect, previous: Parameters<typeof placementFor>[3],
   sections = LEGACY_SECTIONS as OverlaySections, size?: Parameters<typeof placementFor>[5]) => placementFor(layout, area, bounds, previous, sections, size);
 
-it('reserves the cargo-damage row in the current default windows (REG-016)', () => {
-  // With the nineteenth section, track 526 card content px, 372 cluster panel px and 500 HUD px.
-  // At zoom .7 the snapped border adds 2 DIP to card and cluster, so ceil(370.2), ceil(262.4) and 350.
-  expect(windowSizeFor('card', 1)).toEqual({width: 210, height: 371});
-  expect(windowSizeFor('cluster', 1)).toEqual({width: 308, height: 263});
-  expect(windowSizeFor('hud', 1)).toEqual({width: 224, height: 350});
+it('reserves every section and the qualification row in the default windows (REG-016)', () => {
+  // Card / Cluster / HUD reserve 550 / 393 / 524 content CSS px. With snapped borders at zoom .7,
+  // their window heights are ceil(387), ceil(277.1) and ceil(366.8) DIP.
+  expect(windowSizeFor('card', 1)).toEqual({width: 210, height: 387});
+  expect(windowSizeFor('cluster', 1)).toEqual({width: 308, height: 278});
+  expect(windowSizeFor('hud', 1)).toEqual({width: 224, height: 367});
   // At 800 DIP game width (768 DIP or 1097 px strip), the 100 px section pushes Game Time to a fifth row.
   expect(boundsFor('strip', client(100, 50, 800, 600))).toEqual({x: 116, y: 58, width: 768, height: 135});
 });
@@ -60,20 +60,20 @@ it.each([
   }
 });
 
-// Card x = cx + cw - 226; cluster y = cy + ch - 264.
+// Card x = cx + cw - 226; Cluster y = cy + ch - 279.
 it.each([
   // Strip: 1888 DIP, CSS 2697, inner 2670; rows end at distance driven (2548), then Hard Mode (1414): 56 DIP.
   {name: '1920 x 1080 at the origin', area: client(0, 0, 1920, 1080), strip: {x: 16, y: 8, width: 1888, height: 56},
-    card: {x: 1694, y: 16, width: 210, height: 354}, cluster: {x: 16, y: 816, width: 308, height: 248}, hud: {x: 16, y: 16, width: 224, height: 334}},
+    card: {x: 1694, y: 16, width: 210, height: 371}, cluster: {x: 16, y: 801, width: 308, height: 263}, hud: {x: 16, y: 16, width: 224, height: 350}},
   // Strip: 1248 DIP, CSS 1782, inner 1755; rows end at consumption 1442, deadline 1490, Hard Mode 956: three rows.
   {name: '1280 x 720 at the origin', area: client(0, 0, 1280, 720), strip: {x: 16, y: 8, width: 1248, height: 82},
-    card: {x: 1054, y: 16, width: 210, height: 354}, cluster: {x: 16, y: 456, width: 308, height: 248}, hud: {x: 16, y: 16, width: 224, height: 334}},
+    card: {x: 1054, y: 16, width: 210, height: 371}, cluster: {x: 16, y: 441, width: 308, height: 263}, hud: {x: 16, y: 16, width: 224, height: 350}},
   // Strip: 768 DIP, CSS 1097, inner 1070; rows end at fuel 1044, origin 1012, deadline 862, Hard Mode 956: four rows, 109 DIP.
   {name: '800 x 600 at (100, 50)', area: client(100, 50, 800, 600), strip: {x: 116, y: 58, width: 768, height: 109},
-    card: {x: 674, y: 66, width: 210, height: 354}, cluster: {x: 116, y: 386, width: 308, height: 248}, hud: {x: 116, y: 66, width: 224, height: 334}},
+    card: {x: 674, y: 66, width: 210, height: 371}, cluster: {x: 116, y: 371, width: 308, height: 263}, hud: {x: 116, y: 66, width: 224, height: 350}},
   // Strip: 928 DIP, CSS 1325, inner 1298; row totals 1198, 1172, 1240, 264: four rows, 109 DIP.
   {name: 'a 960 x 540 area left of the primary display', area: client(-960, 0, 960, 540), strip: {x: -944, y: 8, width: 928, height: 109},
-    card: {x: -226, y: 16, width: 210, height: 354}, cluster: {x: -944, y: 276, width: 308, height: 248}, hud: {x: -944, y: 16, width: 224, height: 334}}
+    card: {x: -226, y: 16, width: 210, height: 371}, cluster: {x: -944, y: 261, width: 308, height: 263}, hud: {x: -944, y: 16, width: 224, height: 350}}
 ])('places every layout for $name', ({area, strip, card, cluster, hud}) => {
   expect(overlayBounds('strip', area)).toEqual(strip);
   expect(overlayBounds('card', area)).toEqual(card);
@@ -81,27 +81,27 @@ it.each([
   expect(overlayBounds('hud', area)).toEqual(hud);
 });
 
-it('hides the strip, card and HUD in a 360 x 280 area while the cluster still fits', () => {
-  // Strip needs 368 DIP width; card, cluster and HUD need 386, 280 and 366 DIP height including margins.
-  const area = client(0, 0, 360, 280);
+it('hides the strip, card and HUD in a 360 x 295 area while the cluster still fits', () => {
+  // Strip needs 368 DIP width; card, cluster and HUD need 403, 295 and 382 DIP height including margins.
+  const area = client(0, 0, 360, 295);
   expect(overlayBounds('strip', area)).toBeUndefined();
   expect(overlayBounds('card', area)).toBeUndefined();
-  // 16 + (280 - 32 - 248) = 16.
-  expect(overlayBounds('cluster', area)).toEqual({x: 16, y: 16, width: 308, height: 248});
+  // 16 + (295 - 32 - 263) = 16.
+  expect(overlayBounds('cluster', area)).toEqual({x: 16, y: 16, width: 308, height: 263});
   expect(overlayBounds('cluster', client(0, 0, 360, 260))).toBeUndefined();
   expect(overlayBounds('hud', area)).toBeUndefined();
-  expect(overlayBounds('hud', client(0, 0, 360, 363))).toBeUndefined();
-  expect(overlayBounds('hud', client(0, 0, 360, 366))).toEqual({x: 16, y: 16, width: 224, height: 334});
+  expect(overlayBounds('hud', client(0, 0, 360, 381))).toBeUndefined();
+  expect(overlayBounds('hud', client(0, 0, 360, 382))).toEqual({x: 16, y: 16, width: 224, height: 350});
 });
 
 it.each([
   // Minimum strip: 336 DIP, CSS 480, inner 453. Twelve 38 px rows need ceil(456 x 0.7 + 2) = 322 DIP.
   // Adding margins gives 368 x 338 DIP; a one-DIP deficit on either axis hides it.
   {layout: 'strip' as const, fits: client(0, 0, 368, 338), narrow: client(0, 0, 367, 338), short: client(0, 0, 368, 337)},
-  // Every section: card 210 x 354, cluster 308 x 248, HUD 224 x 334; add 32 DIP on each axis.
-  {layout: 'card' as const, fits: client(0, 0, 242, 386), narrow: client(0, 0, 241, 386), short: client(0, 0, 242, 385)},
-  {layout: 'cluster' as const, fits: client(0, 0, 340, 280), narrow: client(0, 0, 339, 280), short: client(0, 0, 340, 279)},
-  {layout: 'hud' as const, fits: client(0, 0, 256, 366), narrow: client(0, 0, 255, 366), short: client(0, 0, 256, 365)}
+  // Every section: card 210 x 371, Cluster 308 x 263, HUD 224 x 350; add 32 DIP on each axis.
+  {layout: 'card' as const, fits: client(0, 0, 242, 403), narrow: client(0, 0, 241, 403), short: client(0, 0, 242, 402)},
+  {layout: 'cluster' as const, fits: client(0, 0, 340, 295), narrow: client(0, 0, 339, 295), short: client(0, 0, 340, 294)},
+  {layout: 'hud' as const, fits: client(0, 0, 256, 382), narrow: client(0, 0, 255, 382), short: client(0, 0, 256, 381)}
 ])('applies the exact fit threshold of the $layout layout', ({layout, fits, narrow, short}) => {
   expect(overlayBounds(layout, fits)).toBeDefined();
   expect(overlayBounds(layout, narrow)).toBeUndefined();
@@ -124,9 +124,9 @@ it('rounds fractional DIP positions and floors the strip width', () => {
   const area = client(-639.3333, 10.6667, 1279.3333, 719.3333);
   expect(overlayBounds('strip', area)).toEqual({x: -623, y: 19, width: 1247, height: 82});
   // Card x = round(−639.3333 + 16 + 1037.3333) = 414; ET-071: cluster y = round(10.6667 + 16 + (719.3333 − 32 − 232)) = round(482) = 482.
-  expect(overlayBounds('card', area)).toEqual({x: 414, y: 27, width: 210, height: 354});
-  expect(overlayBounds('cluster', area)).toEqual({x: -623, y: 466, width: 308, height: 248});
-  expect(overlayBounds('hud', area)).toEqual({x: -623, y: 27, width: 224, height: 334});
+  expect(overlayBounds('card', area)).toEqual({x: 414, y: 27, width: 210, height: 371});
+  expect(overlayBounds('cluster', area)).toEqual({x: -623, y: 451, width: 308, height: 263});
+  expect(overlayBounds('hud', area)).toEqual({x: -623, y: 27, width: 224, height: 350});
 });
 
 it('keeps every placed layout inside its client area', () => {
@@ -167,31 +167,13 @@ it.each([
 
 // The plan's table with every section at the settings 0.5, 1, 1.5, 2 and 3 (zoom 0.35, 0.7, 1.05, 1.4 and 2.1):
 // width round(nominal width × zoom), height max(round(nominal height × zoom), ceil(content × zoom + 2 × border × max(1, zoom))).
-// Card 0.35: 133.7 + 2 = 135.7, so 136; 1.05: 401.1 + 2.1 = 403.2, so 404; 1.4: 534.8 + 2.8 = 537.6, so 538; 2.1: 802.2 + 4.2 = 806.4, so 807.
-// Cluster 0.35: 92.75 + 2, so 95; 0.7: 187.5, so 188; 1.05: 278.25 + 2.1, so 281; 1.4: 371 + 2.8, so 374; 2.1: 556.5 + 4.2, so 561.
-// HUD 0.35: 123.9, so 124; 1.05: 371.7, so 372; 1.4: 495.6, so 496; 2.1: 743.4, so 744.
-// ET-052 (the break adds a row to each): with the contents 406 (card, border 1), 286 (cluster panel, border 1) and 378 (HUD):
-// Card 0.35: 142.1 + 2 = 144.1, so 145; 0.7: 284.2 + 2 = 286.2, so 287; 1.05: 426.3 + 2.1 = 428.4, so 429; 1.4: 568.4 + 2.8 = 571.2,
-// so 572; 2.1: 852.6 + 4.2 = 856.8, so 857. Cluster 0.35: 100.1 + 2 = 102.1, so 103; 0.7: 200.2 + 2, so 203; 1.05: 300.3 + 2.1 = 302.4,
-// so 303; 1.4: 400.4 + 2.8 = 403.2, so 404; 2.1: 600.6 + 4.2 = 604.8, so 605. HUD 0.35: 132.3, so 133; 0.7: 264.6, so 265; 1.05: 396.9,
-// so 397; 1.4: 529.2, so 530; 2.1: 793.8, so 794. Widths are unchanged.
-// ET-070 (the Hard Mode row adds a row to each): with the contents 430 (card, border 1), 307 (cluster panel, border 1) and 402
-// (HUD): Card 0.35: 150.5 + 2 = 152.5, so 153; 0.7: 301 + 2 = 303; 1.05: 451.5 + 2.1 = 453.6, so 454; 1.4: 602 + 2.8 = 604.8,
-// so 605; 2.1: 903 + 4.2 = 907.2, so 908. Cluster 0.35: 107.45 + 2 = 109.45, so 110; 0.7: 214.9 + 2, so 217; 1.05: 322.35 + 2.1
-// = 324.45, so 325; 1.4: 429.8 + 2.8 = 432.6, so 433; 2.1: 644.7 + 4.2 = 648.9, so 649. HUD 0.35: 140.7, so 141; 0.7: 281.4,
-// so 282; 1.05: 422.1, so 423; 1.4: 562.8, so 563; 2.1: 844.2, so 845. Every one is above its nominal floor; widths are unchanged.
-// ET-071 (cruise control adds a row to each): with the contents 454 (card, border 1), 328 (cluster panel, border 1) and 426
-// (HUD): Card 0.35: 158.9 + 2 = 160.9, so 161; 0.7: 317.8 + 2 = 319.8, so 320; 1.05: 476.7 + 2.1 = 478.8, so 479; 1.4: 635.6
-// + 2.8 = 638.4, so 639; 2.1: 953.4 + 4.2 = 957.6, so 958. Cluster 0.35: 114.8 + 2 = 116.8, so 117; 0.7: 229.6 + 2 = 231.6, so
-// 232; 1.05: 344.4 + 2.1 = 346.5, so 347; 1.4: 459.2 + 2.8 = 462; 2.1: 688.8 + 4.2 = 693. HUD 0.35: 149.1, so 150; 0.7: 298.2,
-// so 299; 1.05: 447.3, so 448; 1.4: 596.4, so 597; 2.1: 894.6, so 895.
-// Rest State adds one row to each layout. All sections and Hard Mode are enabled for the table.
+// For the 18-section fixture, the outer CSS reserves are 528 (Card), 374 (Cluster) and 500 (HUD).
 const ROW_LAYOUT_TABLE = [
-  {scale: 0.5, card: {width: 105, height: 178}, cluster: {width: 154, height: 125}, hud: {width: 112, height: 167}},
-  {scale: 1, card: {width: 210, height: 354}, cluster: {width: 308, height: 248}, hud: {width: 224, height: 334}},
-  {scale: 1.5, card: {width: 315, height: 530}, cluster: {width: 462, height: 371}, hud: {width: 336, height: 500}},
-  {scale: 2, card: {width: 420, height: 706}, cluster: {width: 616, height: 495}, hud: {width: 448, height: 667}},
-  {scale: 3, card: {width: 630, height: 1059}, cluster: {width: 924, height: 742}, hud: {width: 672, height: 1000}}
+  {scale: 0.5, card: {width: 105, height: 187}, cluster: {width: 154, height: 133}, hud: {width: 112, height: 175}},
+  {scale: 1, card: {width: 210, height: 371}, cluster: {width: 308, height: 263}, hud: {width: 224, height: 350}},
+  {scale: 1.5, card: {width: 315, height: 555}, cluster: {width: 462, height: 393}, hud: {width: 336, height: 525}},
+  {scale: 2, card: {width: 420, height: 740}, cluster: {width: 616, height: 524}, hud: {width: 448, height: 700}},
+  {scale: 3, card: {width: 630, height: 1109}, cluster: {width: 924, height: 786}, hud: {width: 672, height: 1050}}
 ];
 it.each(ROW_LAYOUT_TABLE)('sizes the card, cluster and HUD at the setting $scale from its zoom', ({scale, card, cluster, hud}) => {
   const area = client(0, 0, 1920, 1200);
@@ -203,26 +185,20 @@ it.each(ROW_LAYOUT_TABLE)('sizes the card, cluster and HUD at the setting $scale
   expect(overlayWindowSize('hud', scale)).toEqual(hud);
 });
 
-it('renders the new 100% exactly as large as the earlier 70% for the card, cluster and HUD', () => {
-  // ET-045d's overlaySize(layout, 1920 × 1080, 0.7) with every section, hand-computed with the same formula at scale 0.7:
-  // card 210 × 270, cluster 308 × 188 and HUD 224 × 248 with fourteen sections; ET-052's fifteenth makes them 287, 203 and 265.
-  // ET-070's Hard Mode row makes every section 303, 217 and 282, and fourteen sections with it are as high as fifteen were
-  // without it: content 406, 286 and 378, so 287, 203 and 265. ET-071's cruise control makes every section 320, 232 and 299;
-  // without it they are ET-070's 303, 217 and 282. ET-084's speed limit makes every section 337, 232 and 315; without it they
-  // are ET-071's 320, 232 and 299.
+it('keeps the fixed status rows when driving sections are disabled', () => {
   const area = client(0, 0, 1920, 1080);
-  expect(overlaySize('card', area, 1)).toEqual({width: 210, height: 354});
-  expect(overlaySize('cluster', area, 1)).toEqual({width: 308, height: 248});
-  expect(overlaySize('hud', area, 1)).toEqual({width: 224, height: 334});
-  expect(overlaySize('card', area, 1, WITHOUT_LIMIT)).toEqual({width: 210, height: 320});
-  expect(overlaySize('cluster', area, 1, WITHOUT_LIMIT)).toEqual({width: 308, height: 233});
-  expect(overlaySize('hud', area, 1, WITHOUT_LIMIT)).toEqual({width: 224, height: 300});
-  expect(overlaySize('card', area, 1, WITHOUT_CRUISE)).toEqual({width: 210, height: 303});
-  expect(overlaySize('cluster', area, 1, WITHOUT_CRUISE)).toEqual({width: 308, height: 219});
-  expect(overlaySize('hud', area, 1, WITHOUT_CRUISE)).toEqual({width: 224, height: 283});
-  expect(overlaySize('card', area, 1, WITHOUT_BREAK)).toEqual({width: 210, height: 287});
-  expect(overlaySize('cluster', area, 1, WITHOUT_BREAK)).toEqual({width: 308, height: 204});
-  expect(overlaySize('hud', area, 1, WITHOUT_BREAK)).toEqual({width: 224, height: 266});
+  expect(overlaySize('card', area, 1)).toEqual({width: 210, height: 371});
+  expect(overlaySize('cluster', area, 1)).toEqual({width: 308, height: 263});
+  expect(overlaySize('hud', area, 1)).toEqual({width: 224, height: 350});
+  expect(overlaySize('card', area, 1, WITHOUT_LIMIT)).toEqual({width: 210, height: 337});
+  expect(overlaySize('cluster', area, 1, WITHOUT_LIMIT)).toEqual({width: 308, height: 248});
+  expect(overlaySize('hud', area, 1, WITHOUT_LIMIT)).toEqual({width: 224, height: 317});
+  expect(overlaySize('card', area, 1, WITHOUT_CRUISE)).toEqual({width: 210, height: 320});
+  expect(overlaySize('cluster', area, 1, WITHOUT_CRUISE)).toEqual({width: 308, height: 233});
+  expect(overlaySize('hud', area, 1, WITHOUT_CRUISE)).toEqual({width: 224, height: 300});
+  expect(overlaySize('card', area, 1, WITHOUT_BREAK)).toEqual({width: 210, height: 303});
+  expect(overlaySize('cluster', area, 1, WITHOUT_BREAK)).toEqual({width: 308, height: 219});
+  expect(overlaySize('hud', area, 1, WITHOUT_BREAK)).toEqual({width: 224, height: 283});
 });
 
 it.each([
@@ -257,8 +233,8 @@ it('rounds a scaled strip height up, never down', () => {
 });
 
 it.each([
-  // ET-084: the card with every section at 1.5 is 315 x 504 (ET-071: 479) and needs 347 x 536.
-  {layout: 'card' as const, scale: 1.5, fits: client(0, 0, 347, 562), narrow: client(0, 0, 346, 562), short: client(0, 0, 347, 561)},
+  // The card's 528 CSS px reserve at zoom 1.05 needs 555 DIP plus margins, so the client must be 347 x 587.
+  {layout: 'card' as const, scale: 1.5, fits: client(0, 0, 347, 587), narrow: client(0, 0, 346, 587), short: client(0, 0, 347, 586)},
   // The strip at 2 (zoom 1.4) needs round(480 × 1.4) + 32 = 704 wide; its CSS width is then 480 and its inner width 454,
   // where every section needs ten rows and ET-070's indicator an eleventh (478 > 454), and ET-071's cruise control a twelfth
   // (see the minimum above): ceil(638.4 + 2.8) + 16 = 658 high (604 before).
@@ -278,14 +254,14 @@ it.each([
 });
 
 it.each([
-  // Driving-only: the base line is 998 CSS px, with Hard Mode/qualification 1172, cruise 1326, and the speed limit 1372.
-  // At zoom 0.7 a 980 DIP strip has CSS width 1400 and inner 1373, so one row fits. At 979 DIP, CSS 1398
-  // leaves inner 1371 and needs two rows. The 928/915/914/883/882 DIP cases below therefore all need two rows.
+  // Driving-only: the base line is 998 CSS px, with Hard Mode/qualification 1202, cruise 1356, and the speed limit 1402.
+  // At zoom 0.7 a 1001 DIP strip has CSS width 1430 and inner 1403, so one row fits. At 1000 DIP, CSS 1428
+  // leaves inner 1401 and needs two rows. The 928/915/914/883/882 DIP cases below therefore all need two rows.
   {name: 'driving-only in 800 x 600', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 800, 600), bounds: {x: 16, y: 8, width: 768, height: 56}},
   {name: 'driving-only in 960 x 540', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 960, 540), bounds: {x: 16, y: 8, width: 928, height: 56}},
   {name: 'driving-only in 1280 x 720', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 1280, 720), bounds: {x: 16, y: 8, width: 1248, height: 29}},
-  {name: 'driving-only at the 980 DIP one-row threshold', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 1012, 600), bounds: {x: 16, y: 8, width: 980, height: 29}},
-  {name: 'driving-only one DIP below the one-row threshold', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 1011, 600), bounds: {x: 16, y: 8, width: 979, height: 56}},
+  {name: 'driving-only at the 1001 DIP one-row threshold', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 1033, 600), bounds: {x: 16, y: 8, width: 1001, height: 29}},
+  {name: 'driving-only one DIP below the one-row threshold', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 1032, 600), bounds: {x: 16, y: 8, width: 1000, height: 56}},
   {name: 'driving-only in 947 x 600', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 947, 600), bounds: {x: 16, y: 8, width: 915, height: 56}},
   {name: 'driving-only in 946 x 600', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 946, 600), bounds: {x: 16, y: 8, width: 914, height: 56}},
   {name: 'driving-only in 915 x 600', sections: OVERLAY_PRESETS['driving-only'], area: client(0, 0, 915, 600), bounds: {x: 16, y: 8, width: 883, height: 56}},
@@ -304,7 +280,7 @@ it.each([
   // needs three rows (inner 1801 to 1802 against the 1868 the break's row would reach) and fourteen sections needed two.
   // ET-071: at 0.5 the 3674 CSS px line no longer fits the inner 3627, so two rows: ceil(26.6 + 2) = 29 (one row, 16, before).
   {scale: 0.5, size: {width: 1280, height: 29}},
-  {scale: 0.5, sections: WITHOUT_CRUISE, size: {width: 1280, height: 16}},
+  {scale: 0.5, sections: WITHOUT_CRUISE, size: {width: 1280, height: 29}},
   // ceil(114 × 0.7 + 2) = ceil(81.8) = 82.
   {scale: 1, size: {width: 1280, height: 82}},
   {scale: 1, sections: OVERLAY_PRESETS['driving-only'], size: {width: 1280, height: 29}},
@@ -328,34 +304,21 @@ it('shows the old visual references: the earlier 70% and 100% strips', () => {
   expect(overlayWindowSize('strip', 1, WITHOUT_BREAK)).toEqual({width: 1280, height: 82});
 });
 
-// ET-012d (decision K4): the plan's hand-written table of reserves at zoom 1 (card 48 + 24n, cluster 36 + 21m, HUD
-// 18 + 24n) and the window each gives at the setting 1 (zoom 0.7) with its nominal floor of 210 × 252, 308 × 154 and
-// 224 × 224: max(round(nominal × 0.7), ceil((reserve − 2 × border) × 0.7 + 2 × border)).
-// ET-052: the historical rows keep the fourteen sections of ET-012d, so their hand-written numbers still test the same sets.
-// ET-070: every reserve includes the Hard Mode row (card 72 + 24n, cluster 57 + 21m, HUD 42 + 24n), so each set needs one
-// row more than before: fourteen sections now need what fifteen did, and so on down.
-// ET-071: WITHOUT_BREAK also leaves cruise control off, and ET-084 the speed limit, so the historical rows keep their fourteen sections.
+// At scale 1, use the larger of the nominal floor and the CSS reserve at zoom .7 plus snapped borders.
 const WITHOUT_DRIVEN = {...WITHOUT_BREAK, 'distance-driven': false};
 const WITHOUT_RANGE_AND_DRIVEN = {...WITHOUT_DRIVEN, range: false};
+const ALSO_WITHOUT_GAME_TIME = {...WITHOUT_RANGE_AND_DRIVEN, 'game-time': false};
 it.each([
-  // ET-084: card 480 (478 content, 337), cluster 330 (232) and HUD 450 (315).
-  {name: 'every section (card 504, cluster 351, HUD 474)', sections: LEGACY_SECTIONS, card: 354, cluster: 248, hud: 334},
-  // ET-071: card 456 (454 content, 320), cluster 330 (232) and HUD 426 (299).
-  {name: 'every section but the speed limit (card 456, cluster 330, HUD 426)', sections: WITHOUT_LIMIT, card: 320, cluster: 233, hud: 300},
-  // ET-070: card 432 (430 content, 303), cluster 309 (217) and HUD 402 (282).
-  {name: 'every section but cruise control and the speed limit (card 432, cluster 309, HUD 402)', sections: WITHOUT_CRUISE, card: 303, cluster: 219, hud: 283},
-  // Card 406 × 0.7 + 2 = 286.2, so 287; cluster 286 × 0.7 + 2 = 202.2, so 203; HUD 378 × 0.7 = 264.6, so 265.
-  {name: 'every section but the break (card 408, cluster 288, HUD 378)', sections: WITHOUT_BREAK, card: 287, cluster: 204, hud: 266},
-  // Card 382 × 0.7 + 2 = 269.4, so 270; cluster 265 × 0.7 + 2 = 187.5, so 188; HUD 354 × 0.7 = 247.8, so 248.
-  {name: 'without distance driven (card 384, cluster 267, HUD 354)', sections: WITHOUT_DRIVEN, card: 270, cluster: 189, hud: 250},
-  // Card 358 × 0.7 + 2 = 252.6, so 253; cluster 244 × 0.7 + 2 = 172.8, so 173; HUD 330 × 0.7 = 231.
-  {name: 'without range and distance driven (card 360, cluster 246, HUD 330)', sections: WITHOUT_RANGE_AND_DRIVEN, card: 253, cluster: 175, hud: 233},
-  // Card 334 × 0.7 + 2 = 235.8, below 252; cluster 223 × 0.7 + 2 = 158.1, so 159; HUD 306 × 0.7 = 214.2, below 224.
-  {name: 'also without game time (card 336, cluster 225, HUD 306)', sections: {...WITHOUT_RANGE_AND_DRIVEN, 'game-time': false}, card: 252, cluster: 160, hud: 224},
-  {name: 'job-focus (card 240, cluster 162, HUD 210)', sections: OVERLAY_PRESETS['job-focus'], card: 252, cluster: 154, hud: 224},
-  // ET-084: driving-only includes cruise control and the speed limit, still below every nominal height.
-  {name: 'driving-only (card 240, cluster 120, HUD 210)', sections: OVERLAY_PRESETS['driving-only'], card: 252, cluster: 154, hud: 224},
-  {name: 'speed only (card 96, cluster 57, HUD 66)', sections: only('speed'), card: 252, cluster: 154, hud: 224}
+  {name: 'every section (card 528, cluster 374, HUD 500)', sections: LEGACY_SECTIONS, card: 371, cluster: 263, hud: 350},
+  {name: 'every section but the speed limit (card 480, cluster 353, HUD 452)', sections: WITHOUT_LIMIT, card: 337, cluster: 248, hud: 317},
+  {name: 'every section but cruise control and the speed limit (card 456, cluster 332, HUD 428)', sections: WITHOUT_CRUISE, card: 320, cluster: 233, hud: 300},
+  {name: 'every section but the break (card 432, cluster 311, HUD 404)', sections: WITHOUT_BREAK, card: 303, cluster: 219, hud: 283},
+  {name: 'without distance driven (card 408, cluster 290, HUD 380)', sections: WITHOUT_DRIVEN, card: 287, cluster: 204, hud: 266},
+  {name: 'without range and distance driven (card 384, cluster 269, HUD 356)', sections: WITHOUT_RANGE_AND_DRIVEN, card: 270, cluster: 189, hud: 250},
+  {name: 'also without game time (card 360, cluster 248, HUD 332)', sections: ALSO_WITHOUT_GAME_TIME, card: 253, cluster: 175, hud: 233},
+  {name: 'job-focus (card 264, cluster 185, HUD 236)', sections: OVERLAY_PRESETS['job-focus'], card: 252, cluster: 154, hud: 224},
+  {name: 'driving-only (card 264, cluster 143, HUD 236)', sections: OVERLAY_PRESETS['driving-only'], card: 252, cluster: 154, hud: 224},
+  {name: 'speed only (card 120, cluster 80, HUD 92)', sections: only('speed'), card: 252, cluster: 154, hud: 224}
 ])('creates the card, cluster and HUD windows for $name at their reserved height, never below nominal', ({sections, card, cluster, hud}) => {
   expect(overlayWindowSize('card', 1, sections)).toEqual({width: 210, height: card});
   expect(overlayWindowSize('cluster', 1, sections)).toEqual({width: 308, height: cluster});
@@ -377,16 +340,15 @@ it('keeps the exact nominal geometry of the presets that fit it', () => {
 });
 
 it('keeps the nominal size only at the zooms where the reserved rows fit it', () => {
-  // Thirteen rows (ET-070: twelve sections without range and distance driven, and the Hard Mode row; before, thirteen sections
-  // without distance driven): content 46 + 24 × 13 = 358, so 360 with the border, exactly the card's
+  // Eleven sections plus two status rows give content 46 + 24 × 13 = 358, so 360 with the border, exactly the card's
   // nominal height at zoom 1 and above. At 1.5 (zoom 1.05): ceil(375.9 + 2.1) = 378 = round(378). Below zoom 1 the border
   // stays one DIP: at 1 (zoom 0.7) ceil(250.6 + 2) = 253, not round(252); at 0.5 (zoom 0.35) ceil(125.3 + 2) = 128, not
   // round(126). At 1.6 (zoom 1.12): ceil(400.96 + 2.24 = 403.2) = 404, not round(403.2) = 403.
   const area = client(0, 0, 1920, 1080);
-  expect(overlaySize('card', area, 1.5, WITHOUT_RANGE_AND_DRIVEN)).toEqual({width: 315, height: 378});
-  expect(overlaySize('card', area, 1, WITHOUT_RANGE_AND_DRIVEN)).toEqual({width: 210, height: 253});
-  expect(overlaySize('card', area, 0.5, WITHOUT_RANGE_AND_DRIVEN)).toEqual({width: 105, height: 128});
-  expect(overlaySize('card', area, 1.6, WITHOUT_RANGE_AND_DRIVEN)).toEqual({width: 336, height: 404});
+  expect(overlaySize('card', area, 1.5, ALSO_WITHOUT_GAME_TIME)).toEqual({width: 315, height: 378});
+  expect(overlaySize('card', area, 1, ALSO_WITHOUT_GAME_TIME)).toEqual({width: 210, height: 253});
+  expect(overlaySize('card', area, 0.5, ALSO_WITHOUT_GAME_TIME)).toEqual({width: 105, height: 128});
+  expect(overlaySize('card', area, 1.6, ALSO_WITHOUT_GAME_TIME)).toEqual({width: 336, height: 404});
 });
 
 it('computes a surface height with the border snapped to one device pixel below zoom 1', () => {
@@ -399,15 +361,15 @@ it('computes a surface height with the border snapped to one device pixel below 
 });
 
 it('places fractions 0, 0.5 and 1 across the free space', () => {
-  // Card 210 x 354: free space 1678 x 694, so half fractions give (855, 363) and full fractions (1694, 710).
+  // Card 210 x 371: free space 1678 x 677, so half fractions give (855, 355) and full fractions (1694, 693).
   const area = client(0, 0, 1920, 1080);
-  expect(overlayBounds('card', area, {x: 0, y: 0, scale: 1})).toEqual({x: 16, y: 16, width: 210, height: 354});
-  expect(overlayBounds('card', area, {x: 0.5, y: 0.5, scale: 1})).toEqual({x: 855, y: 363, width: 210, height: 354});
-  expect(overlayBounds('card', area, {x: 1, y: 1, scale: 1})).toEqual({x: 1694, y: 710, width: 210, height: 354});
-  // Strip free height 1080 - 16 - 56 = 1008 gives y 1016. HUD free space in 960 x 540 is 704 x 174:
-  // x = -960 + 16 + 176 = -768; y = round(16 + 0.75 x 174) = 147.
+  expect(overlayBounds('card', area, {x: 0, y: 0, scale: 1})).toEqual({x: 16, y: 16, width: 210, height: 371});
+  expect(overlayBounds('card', area, {x: 0.5, y: 0.5, scale: 1})).toEqual({x: 855, y: 355, width: 210, height: 371});
+  expect(overlayBounds('card', area, {x: 1, y: 1, scale: 1})).toEqual({x: 1694, y: 693, width: 210, height: 371});
+  // Strip free height 1080 - 16 - 56 = 1008 gives y 1016. HUD free space in 960 x 540 is 704 x 158:
+  // x = -960 + 16 + 176 = -768; y = round(16 + 0.75 x 158) = 135.
   expect(overlayBounds('strip', area, {x: 0, y: 1, scale: 1})).toEqual({x: 16, y: 1016, width: 1888, height: 56});
-  expect(overlayBounds('hud', client(-960, 0, 960, 540), {x: 0.25, y: 0.75, scale: 1})).toEqual({x: -768, y: 147, width: 224, height: 334});
+  expect(overlayBounds('hud', client(-960, 0, 960, 540), {x: 0.25, y: 0.75, scale: 1})).toEqual({x: -768, y: 135, width: 224, height: 350});
 });
 
 it('keeps every scaled placement inside its client area', () => {
@@ -430,11 +392,11 @@ it('keeps every scaled placement inside its client area', () => {
 it.each([
   {name: 'past the left and top edges', bounds: {x: -500, y: -500}, expected: {x: 0, y: 0}},
   {name: 'past the right and bottom edges', bounds: {x: 5000, y: 5000}, expected: {x: 1, y: 1}},
-  {name: 'inside', bounds: {x: 855, y: 363}, expected: {x: 0.5, y: 0.5}},
+  {name: 'inside', bounds: {x: 855, y: 355}, expected: {x: 0.5, y: 0.5007}},
   {name: 'at a fraction that needs rounding', bounds: {x: 575, y: 16}, expected: {x: 0.3331, y: 0}}
 ])('converts a card dropped $name into clamped fractions', ({bounds, expected}) => {
-  // Every section (ET-084: 337 high), free space 1678 x 711: (575 − 16) / 1678 = 0.33313 and (372 − 16) / 711 = 0.500703.
-  expect(placementFromBounds('card', client(0, 0, 1920, 1080), {...bounds, width: 210, height: 354}, {x: 0.9, y: 0.9, scale: 1}))
+  // With a 371 DIP window, the free space is 1678 x 677 and (575 − 16) / 1678 rounds to 0.3331.
+  expect(placementFromBounds('card', client(0, 0, 1920, 1080), {...bounds, width: 210, height: 371}, {x: 0.9, y: 0.9, scale: 1}))
     .toEqual({...expected, scale: 1});
 });
 
@@ -447,17 +409,17 @@ it('converts a dropped strip against the height of its enabled sections', () => 
 });
 
 it('converts a drop at the new scales against the size of that scale', () => {
-  // Card at setting 3 is 630 x 1059. In 1920 x 1131 its free space is 1258 x 40, so (645, 36) gives halves.
+  // Card at setting 3 is 630 x 1109. In 1920 x 1181 its free space is 1258 x 40, so (645, 36) gives halves.
   // HUD horizontal free space is 1776 at setting 0.5; (460 - 16) / 1776 = 0.25.
   const area = client(0, 0, 1920, 1080);
-  expect(placementFromBounds('card', {...area, height: 1131}, {x: 645, y: 36, width: 630, height: 1059}, {x: 0, y: 0, scale: 3})).toEqual({x: 0.5, y: 0.5, scale: 3});
-  expect(placementFromBounds('hud', area, {x: 460, y: 16, width: 112, height: 166}, {x: 0, y: 1, scale: 0.5})).toEqual({x: 0.25, y: 0, scale: 0.5});
+  expect(placementFromBounds('card', {...area, height: 1181}, {x: 645, y: 36, width: 630, height: 1109}, {x: 0, y: 0, scale: 3})).toEqual({x: 0.5, y: 0.5, scale: 3});
+  expect(placementFromBounds('hud', area, {x: 460, y: 16, width: 112, height: 175}, {x: 0, y: 1, scale: 0.5})).toEqual({x: 0.25, y: 0, scale: 0.5});
 });
 
 it('keeps the previous fraction on an axis without free space, or when the layout does not fit', () => {
-  // A 242 x 600 area has no horizontal free space; vertically (100 - 16) / (600 - 32 - 354) rounds to 0.3925.
-  expect(placementFromBounds('card', client(0, 0, 242, 600), {x: 0, y: 100, width: 210, height: 354}, {x: 0.25, y: 0, scale: 1})).toEqual({x: 0.25, y: 0.3925, scale: 1});
-  expect(placementFromBounds('card', client(0, 0, 200, 200), {x: 0, y: 0, width: 210, height: 354}, {x: 0.25, y: 0.75, scale: 1})).toEqual({x: 0.25, y: 0.75, scale: 1});
+  // A 242 x 600 area has no horizontal free space; vertically (100 - 16) / (600 - 32 - 371) rounds to 0.4264.
+  expect(placementFromBounds('card', client(0, 0, 242, 600), {x: 0, y: 100, width: 210, height: 371}, {x: 0.25, y: 0, scale: 1})).toEqual({x: 0.25, y: 0.4264, scale: 1});
+  expect(placementFromBounds('card', client(0, 0, 200, 200), {x: 0, y: 0, width: 210, height: 371}, {x: 0.25, y: 0.75, scale: 1})).toEqual({x: 0.25, y: 0.75, scale: 1});
 });
 
 it('round-trips a placement through its bounds within one DIP', () => {

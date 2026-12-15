@@ -1,7 +1,7 @@
 import {afterEach, expect, it, vi} from 'vitest';
 import {GameSourceCoordinator} from '../../apps/desktop/src/game-source-coordinator';
 import {resolveSourceMode} from '../../apps/desktop/src/source-mode';
-import {NativeDiscoveryError} from '../../apps/desktop/src/native-game-discovery';
+import {NativeDiscoveryError, parseDiscoveryReceipt} from '../../apps/desktop/src/native-game-discovery';
 import type {Game, GameDiscovery, GameTarget} from '../../apps/desktop/src/native-game-discovery';
 import type {BrokerProtocol} from '../../apps/desktop/src/native-pipe-client';
 
@@ -45,6 +45,56 @@ it.each([['ets2', 'ats'], ['ats', 'ets2']] as const)('keeps %s stable then disco
   expect(f.attach).toHaveBeenCalledTimes(1); await vi.advanceTimersByTimeAsync(250);
   expect(f.attach).toHaveBeenLastCalledWith(next, target(next)); expect(f.retire).toHaveBeenCalledTimes(2);
 });
+it.each(['game', 'ets2'] as const)('recovers %s after a crash interrupts discovery and discards the old partial scan', async selection => {
+  const old = target(), f = fixture(availability(old));
+  f.coordinator.select({kind: 'game', selection}, broker); await settle();
+  f.coordinator.observe('v1', {status: 'disconnected', reason: 'Source closed'});
+  f.coordinator.observe('v0', {status: 'disconnected', reason: 'Source closed'});
+  f.discover.mockResolvedValueOnce(availability(old)).mockRejectedValueOnce(new NativeDiscoveryError('Discovery rejected', false));
+  await vi.advanceTimersByTimeAsync(250);
+  expect(f.publish).toHaveBeenLastCalledWith('waiting', 'Game discovery failed; retrying');
+  expect(f.attach).toHaveBeenCalledTimes(1);
+  f.available(selection === 'ets2' ? availability(target('ats')) : availability());
+  await vi.advanceTimersByTimeAsync(500);
+  expect(f.publish).toHaveBeenLastCalledWith('waiting', 'Waiting for game');
+  const restarted = target('ets2', '33333333-3333-4333-8333-333333333333');
+  restarted.source = {...restarted.source, processId: 456};
+  restarted.processCreationTime = '987654321';
+  f.available(availability(restarted));
+  await vi.advanceTimersByTimeAsync(999);
+  expect(f.attach).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.attach).toHaveBeenCalledTimes(2);
+  expect(f.attach).toHaveBeenLastCalledWith('ets2', restarted);
+  expect(f.discover.mock.calls.slice(4).map(call => call[1])).toEqual(['v0', 'v1', 'v0', 'v1']);
+});
+it.each(['initial', 'recovery'] as const)('rejects malformed protocol markers during %s discovery without retrying', async phase => {
+  const f = fixture(availability(target()));
+  if (phase === 'recovery') {
+    f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();
+    f.coordinator.observe('v1', {status: 'disconnected', reason: 'Source ended (plugin-shutdown)'});
+    f.attach.mockClear();
+  }
+  f.discover.mockImplementationOnce(() => Promise.resolve(parseDiscoveryReceipt({type: 'discovery', schemaVersion: 1, protocolMajor: 1, games: availability()}, 'v0')));
+  if (phase === 'initial') f.coordinator.select({kind: 'game', selection: 'game'}, broker);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(f.publish).toHaveBeenLastCalledWith('incompatible', 'Game discovery rejected');
+  expect(f.attach).not.toHaveBeenCalled();
+});
+it('retries empty rejections after losing a game but resets recovery on explicit selection', async () => {
+  const f = fixture(availability(target()));
+  f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();
+  f.coordinator.observe('v1', {status: 'disconnected', reason: 'Source ended (plugin-shutdown)'});
+  f.discover.mockClear().mockRejectedValue(new NativeDiscoveryError('Discovery rejected', false));
+  await vi.advanceTimersByTimeAsync(250 + 500 + 1000 + 2000 + 4000 + 4000);
+  expect(f.discover).toHaveBeenCalledTimes(6);
+  expect(f.publish).toHaveBeenLastCalledWith('waiting', 'Game discovery failed; retrying');
+  f.coordinator.select({kind: 'game', selection: 'ats'}, broker); await settle();
+  expect(f.publish).toHaveBeenLastCalledWith('incompatible', 'Game discovery rejected');
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(f.discover).toHaveBeenCalledTimes(7);
+  expect(f.attach).toHaveBeenCalledTimes(1);
+});
 it('retires terminal sessions and binds a restarted game to its new plugin session', async () => {
   const f = fixture(availability(target())); f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();
   const restarted = target('ets2', '33333333-3333-4333-8333-333333333333'); f.available(availability(restarted));
@@ -60,6 +110,14 @@ it('retains explicit game mode and refuses ambiguous or mismatched candidates', 
   f.discover.mockImplementation((_config, protocol) => Promise.resolve(availability(target('ets2', protocol === 'v0' ? target().source.pluginSessionId : '33333333-3333-4333-8333-333333333333'))));
   f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();
   expect(f.attach).not.toHaveBeenCalled(); expect(f.publish).toHaveBeenLastCalledWith('waiting', 'Game protocol targets changed; retrying discovery');
+});
+it('does not start another scan over an attachment that may already own a relay', async () => {
+  const f = fixture(availability(target()));
+  f.attach.mockImplementationOnce(() => {throw new Error('Attachment failed');});
+  f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(f.publish).toHaveBeenLastCalledWith('incompatible', 'Game attachment failed');
+  expect(f.discover).toHaveBeenCalledTimes(2);
 });
 it('keeps authority/protocol failures visible without switching away from the attached sibling', async () => {
   const f = fixture(availability(target())); f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();

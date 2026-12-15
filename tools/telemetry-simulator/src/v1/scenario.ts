@@ -123,8 +123,8 @@ function policy(v: unknown, path: string, connectAt: number): ClientPolicy & {pr
   const probes = opt(o, 'probes', raw => arr(raw, `${path}.probes`, 100).map((t, i) => {
     const at = int(t, `${path}.probes[${i}]`, connectAt + 1, MAX_AT_MS); if (at < last + 1_000) fail(`${path}.probes[${i}]`, 'probes must be at least 1,000 ms apart'); last = at; return at;
   }), []);
-  // ET-050b B1, ET-052, ET-071, ET-084: the hello's offer, 0 to 6; omitted, the client offers minor 6.
-  const maxMinor = Object.hasOwn(o, 'maxMinor') ? int(o.maxMinor, `${path}.maxMinor`, 0, 6) as V1Minor : undefined;
+  // ET-050b B1, ET-052, ET-071, ET-084: the hello's offer, 0 to 7; omitted, the client offers minor 6.
+  const maxMinor = Object.hasOwn(o, 'maxMinor') ? int(o.maxMinor, `${path}.maxMinor`, 0, 7) as V1Minor : undefined;
   return {durable, commit, ack, probes, ...(maxMinor === undefined ? {} : {maxMinor})};
 }
 
@@ -226,7 +226,7 @@ export function validateScenario(input: unknown): Scenario {
     ...(Object.hasOwn(s, 'restState') ? {restState: oneOf(s.restState, '$.source.restState', ['registered', 'not-supported'] as const)} : {}),
     ...(Object.hasOwn(s, 'cargoDamage') ? {cargoDamage: oneOf(s.cargoDamage, '$.source.cargoDamage', ['registered', 'not-supported'] as const)} : {}),
     // A simulated older plugin; omitted, the plugin serves up to minor 6.
-    ...(Object.hasOwn(s, 'highestMinor') ? {highestMinor: int(s.highestMinor, '$.source.highestMinor', 0, 6) as V1Minor} : {})
+    ...(Object.hasOwn(s, 'highestMinor') ? {highestMinor: int(s.highestMinor, '$.source.highestMinor', 0, 7) as V1Minor} : {})
   };
   const steps = arr(o.steps, '$.steps', MAX_STEPS).map((x, i) => sourceStep(x, `$.steps[${i}]`, source));
   const faultInjection = opt(o, 'faultInjection', raw => bool(raw, '$.faultInjection'), false);

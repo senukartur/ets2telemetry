@@ -336,7 +336,7 @@ How the journal reads and exports:
 - Six fixed bridge methods are added. The renderer receives bounded pages and never a path.
 - Main owns the save dialog and the export file writer. Cancelling the dialog writes nothing.
 
-`GAME_HISTORY_RECORDING` stays `false`. Once ET-016b merges, the enablement PR no longer waits for S-1/S-2, but it still needs the v0 retirement, real-game v1 evidence and real full-volume and ACL evidence. Next to Export the journal states that an uninstall removes local history and that the JSON export is a copy, which cannot be imported (J18; owner rule recorded on October 16, 2026). ET-017 and later phases are not authorized by this paragraph. No game, TruckersMP, display or performance claim follows.
+`GAME_HISTORY_RECORDING` stays `false`. Once ET-016b merges, the enablement PR no longer waits for S-1/S-2, but it still needs the v0 retirement, real-game v1 evidence and real full-volume and ACL evidence. [J18](DESIGN-DECISIONS.md#et-016-authorization--october-16-2026) specifies the uninstall warning and the limits of JSON export. ET-017 and later phases are not authorized by this paragraph. No game, TruckersMP, display or performance claim follows.
 
 ET-016 implementation update on October 17, 2026: ET-016a and ET-016b are implemented.
 
@@ -345,7 +345,7 @@ ET-016 implementation update on October 17, 2026: ET-016a and ET-016b are implem
 - Bounded journal reads in the storage worker: #96.
 - Journal queries from the trusted dashboard through main to the telemetry service: #97. A storage-side timeout is reported as an unavailable database, because it ends recording for that service.
 - The Journal tab with trip details: #98.
-- The versioned JSON trip export through a main-process save flow: #101. It refuses targets in the data folder by name, real path and file identity, and states the J18 uninstall note next to Export.
+- The versioned JSON trip export through a main-process save flow: #101. It refuses targets in the data folder by name, real path and file identity.
 
 **ET-016b**
 - Fuel-used persistence: #95.
@@ -918,3 +918,19 @@ The owner dropped the trailer replay proof for the Dashboard upload. It failed o
 ## Trip distance by odometer difference — November 21, 2026
 
 A delivered ATS trip with a 42-second sample gap reached the Dashboard with partial distance accounting, so its whole distance was unavailable there. The owner decided that a trip's distance is the odometer difference between its start and its end on one truck, so reading holes and recording gaps no longer make it partial. This replaces the REG-008 rule against distance across a connection hole. Truck changes, odometer jumps (a teleport inside a reading hole included), odometer changes across ferries or trains and unproven rollbacks still keep the step-by-step subtotal as partial, and fuel used is unchanged. That the odometer does not advance on a ferry, train or road-service teleport, and that a save load restores it, remain to be confirmed in the games. See [readings accounting](docs/trips.md#readings-accounting-t16-t17).
+
+## Reading gaps under a minute — November 28, 2026
+
+A delivered ATS trip became partial because the game stopped rendering frames for about six seconds after a menu, which the owner attributes to a graphics mod; the truck moved 13 m in that time. The owner decided that a stretch of under a minute without readings is not a loss, even when the truck moved: `READING_HOLE_SECONDS` rises from 5 s to 60 s for the trip's recording completeness and for engine-1 distance and fuel. The step across such a stretch is an ordinary step, so a jump, a truck change or a transfer inside it is still found. The 60 s value is the owner's choice, not a measurement. Refuel amounts and save-load proofs keep their 5 s rule, and stored trips are not repaired. See [readings accounting](docs/trips.md#readings-accounting-t16-t17).
+
+## Short connection losses — December 12, 2026
+
+The owner asked for fewer partial trips, even with weaker rules, after a delivered ATS trip that looked whole was recorded as partial because of a three-second connection loss in a pause. The approved first step: a connection loss within one plugin session is not a loss of coverage when no event is lost and less than 60 s of running simulation pass without a connection. This replaces the rule that required a proven unchanged pause. A lost event, a longer loss and an application restart still make the trip partial. Stored trips are not recalculated. See [short connection losses](docs/trips.md#what-complete-means-t13).
+
+## Short application restarts — December 13, 2026
+
+The owner approved the second step of the same request: an application restart within one plugin session follows the short connection loss rule. It is not a loss of coverage when no event is lost and less than 60 s of running simulation pass between the last stored reading and the first reading after the restart. Stored trips are not recalculated. See [cold start](docs/trips.md#caller-contract-for-et-015a).
+
+## Offline event retention — December 13, 2026
+
+The owner approved amending ET-002b for protocol 1.7. Retain each event for up to 300 seconds from game startup and during live-only or disconnected periods within the existing shared limits. A proven start before first attachment can qualify under the same loss-free, strictly under 60 seconds of running simulation rule. Earlier minors keep their original limits and gap behavior. See [protocol v1](docs/protocol/v1.md) and [trip coverage](docs/trips.md#what-complete-means-t13).

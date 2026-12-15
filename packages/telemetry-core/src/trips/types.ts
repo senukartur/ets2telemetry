@@ -2,7 +2,7 @@
 // the state survives structured cloning and JSON. Effects use the storage TripEffect contract, imported as types only
 // from packages/storage/src/api.ts (T2); see docs/trips.md.
 import type {Available, Currency, GameMode, JobConfiguration, Money, ServerMessage, Uint64} from '../../../contracts/src/protocol-v1';
-import type {RecordingCompleteness, TripEffect, TripOutcome, CloseReason, CompletenessInterval} from '../../../storage/src/api';
+import type {RecordingCompleteness, TripEffect, TripOutcome, CloseReason} from '../../../storage/src/api';
 import type {StepSample} from '../derived';
 import type {GameTimeWindow, ReadingPoint, RoadsidePause, RunClock, TransferMark, TripAccounting} from './accounting';
 
@@ -37,6 +37,13 @@ export interface TripSeed {
   /** Newest v1 configuration revision witnessed by a stored event at or after opening the trip. */
   configurationRevision?: Uint64;
   awaitingOutcome?: boolean;
+  /**
+   * The session's newest stored reading and the running simulation since it (storage `resumePoint`). Without it a
+   * resumed trip cannot tell how long the service was away, so the restart is a loss. `loadCheck`: the trip waits for a
+   * load or reload check whose state the stopped service did not store. `pendingLoss`: the stopped service may have
+   * decided a loss that it had not stored yet. Either makes the restart a loss too.
+   */
+  resume?: {utcMs: number; monotonicNs: Uint64; clockId: string; runClock: RunClock | null; loadCheck: boolean; pendingLoss: boolean};
 }
 
 /**
@@ -68,7 +75,15 @@ export type TripInput =
  * current connection's session. All three fail closed: the state is unchanged.
  */
 export type TripErrorCode = 'ORDER_VIOLATION' | 'COVERAGE_MISMATCH' | 'UNKNOWN_SESSION';
-export type TripStepResult = {ok: true; state: TripState; effects: TripEffect[]} | {ok: false; code: TripErrorCode};
+/**
+ * Why a connection loss within a plugin session was recorded as `not-connected` instead of a short one without losses
+ * (docs/trips.md, short connection losses). Diagnostics only: no effect, interval or completeness depends on it.
+ */
+export type ReconnectRefusal = 'no-earlier-reading' | 'load-check' | 'pending-loss' | 'source-clock-changed' | 'checkpoint-coverage' | 'event-before-reading' | 'event-time' | 'event-gap' | 'running-time';
+/** `connection` names the refused connection: stepping the same welcome again, after a restored state, gives the same value. */
+export interface RefusedReconnect {reason: ReconnectRefusal; connection: string}
+/** `reconnectRefused` is present only on the step that decided a refusal for the open trip. */
+export type TripStepResult = {ok: true; state: TripState; effects: TripEffect[]; reconnectRefused?: RefusedReconnect} | {ok: false; code: TripErrorCode};
 
 /** Phases of an open trip. With no open trip the game slot is idle. */
 export type TripPhase = 'active' | 'awaiting-outcome' | 'reload-check';
@@ -130,6 +145,8 @@ export interface PendingAttach {
 /** What an `attach` input will store: openAttachedTrip's session, checkpoint key and job (docs/storage.md). */
 export interface AttachRequest {pluginSessionId: string; nextEventSeq: Uint64; job: JobConfiguration; profileChange?:boolean}
 export interface SessionState {
+  /** Before the first v1.7 checkpoint's replay drains, track evidence of a new job, never a loaded one. */
+  firstReplay?: {through: Uint64; interrupted?: boolean; started: boolean; idle: boolean; endNs: Uint64; read: ReadingPoint | null};
   emptyJobObserved?: boolean; hasStarted?: boolean; prestartBlocked?: boolean; initialTimerSeen?: boolean;
   profileScope?:string; profileChangePending?:boolean;
   pluginSessionId: string; game: TripGame; processedThrough: Uint64; load: LoadState; gameMode: GameModeEvidence;
@@ -153,12 +170,9 @@ export interface SessionState {
    * happened before the consumer attached (protocol v1 §7, §9). Null before the connection's checkpoint.
    */
   attachedFromEventSeq: Uint64 | null;
-  /**
-   * Where the last connection of this session ended, for the not-connected interval of an open trip; `reading` is the
-   * connection's last reading, from which the interval's odometerDeltaM is measured.
-   */
-  disconnected: {utcMs: number | null; monotonicNs: Uint64 | null; clockId: string | null; reading: ReadingPoint | null} | null;
-  /** The current connection's last reading; null before its first. Steps never bridge connections (T16). */
+  /** The connection loss that started when the last connection of this session ended; null while connected. */
+  disconnected: ConnectionLoss | null;
+  /** The current connection's last reading; null before its first. Only a short connection loss is bridged (T16). */
   lastReading: ReadingPoint | null;
   /** The source time of the current connection's first reading: waiting reading holes from before it belong to an earlier connection. */
   connectionSinceNs: string | null;
@@ -176,14 +190,42 @@ export interface SessionState {
    */
   jumpEpisode: {tripUuid: string | null; lastNs: string; lastMinutes: string} | null;
   /**
-   * After a reconnection with an open trip: its not-connected interval and the reading before the disconnection. The
-   * connection's first reading records the odometer change in the interval while the interval still waits to be sent.
+   * After a loss recorded before the new connection's first reading: the reading before the disconnection. The first
+   * reading records the odometer change in the not-connected interval while that interval still waits to be sent.
    */
   bridge: {tripUuid: string; before: ReadingPoint | null} | null;
-  /** A pause-only reconnection is decided after its checkpoint reading and retained events have drained. */
-  reconnect: {tripUuid: string; before: ReadingPoint; interval: Omit<CompletenessInterval, 'tripUuid' | 'kind'>;
-    through: Uint64 | null; matches: boolean; read: boolean} | null;
+  /** The connection loss this connection ended, until its first reading and the events retained meanwhile were stepped. */
+  reconnect: PendingReconnect | null;
+  /** Set only inside a step: stepTrip moves it to the step's result, so no returned state carries it. */
+  reconnectRefused?: RefusedReconnect;
   simulation: 'running' | 'paused' | 'unavailable';
+}
+/**
+ * A connection loss within one plugin session. `utcMs`, `monotonicNs` and `clockId` are the last item before it. A loss that
+ * is still undecided when the next connection ends goes on with its own start.
+ */
+export interface ConnectionLoss {
+  utcMs: number | null; monotonicNs: Uint64 | null; clockId: string | null;
+  /** The trip open during the loss, null while idle. A retained event can close it or open the next one. */
+  tripUuid: string | null;
+  /** The retained job configuration that opened `tripUuid` during the loss, null when the trip was open before it. */
+  openedEventSeq: Uint64 | null;
+  /** The last reading before the loss. The step from it counts only when the trip was active then and stayed so. */
+  reading: ReadingPoint | null; active: boolean;
+  /** The trip's running simulation time since its last reading, or since it opened during the loss; null without a reading. */
+  runClock: RunClock | null;
+  undecided: boolean;
+  /** The service restarted during the loss: its trip resumed from storage, with no reading kept. */
+  restart?: boolean;
+}
+export interface PendingReconnect extends ConnectionLoss {
+  runClock: RunClock;
+  /** The source time of the new connection's welcome. */
+  endNs: Uint64;
+  /** The last eventSeq before the checkpoint's nextEventSeq; null before the checkpoint. */
+  through: Uint64 | null;
+  /** The new connection's first reading. */
+  read: ReadingPoint | null;
 }
 /** The last trip closed without an outcome, so an identical job opened next is marked as a continuation, never merged. */
 export interface ContinuationCandidate {tripUuid: string; jobKey: string | null; cause: string}

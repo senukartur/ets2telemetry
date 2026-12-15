@@ -12,6 +12,7 @@
 import {parentPort, receiveMessageOnPort, workerData, type MessagePort} from 'node:worker_threads';
 import type {CommitOptions} from '../../../packages/storage/src/api';
 import {serveStorage, type CommitCommand, type HostPort} from '../../../packages/storage/src/worker/host';
+import {WorkerProgress} from '../../../packages/storage/src/worker/progress';
 
 export type InjectedSqliteCode = 'SQLITE_FULL' | 'SQLITE_READONLY' | 'SQLITE_BUSY';
 export interface FaultWorkerData {
@@ -35,6 +36,8 @@ export interface FaultWorkerData {
   closeHold?: true;
   /** ET-112c: the distance and fuel engine of the groups this worker creates, for tests of legacy engine-0 accounting. */
   accountingEngine?: 0 | 1;
+  /** The buffer of the service's WorkerProgress, as the production entry gets it. */
+  progress?: SharedArrayBuffer;
   /** The test's control port; required with `hold`, with a `samplesFault` hold and with `closeHold`. */
   control?: MessagePort;
 }
@@ -67,7 +70,7 @@ function holdUntilRelease(control: MessagePort, notice: Record<string, unknown>)
 }
 const injected = (code: InjectedSqliteCode) => Object.assign(new Error('Injected storage fault'), {code});
 
-const {fault: faultConfig, hold: holdConfig, samplesFault, closeHold, accountingEngine, control} = data;
+const {fault: faultConfig, hold: holdConfig, samplesFault, closeHold, accountingEngine, progress, control} = data;
 if ((holdConfig || (samplesFault && 'hold' in samplesFault) || closeHold) && !control) throw new Error('The fault storage worker needs a control port to hold a command');
 // Only the blocking receive reads the control port; it must not keep the worker alive after the host closed.
 control?.unref();
@@ -139,4 +142,4 @@ serveStorage(closeHold && control ? holdingClose(parentPort, control) : parentPo
       }
     }}};
   }
-});
+}, progress && new WorkerProgress(progress));

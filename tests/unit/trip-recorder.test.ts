@@ -19,7 +19,7 @@ import {newHardModeDetails, unknownHardMode} from '../../packages/telemetry-core
 import type {JournalTripDetail} from '../../packages/contracts/src/journal';
 import type {CoverageMessage, DurableSink, WelcomeMessage} from '../../apps/desktop/src/durable-sink';
 import type {TelemetrySocket} from '../../apps/desktop/src/native-pipe-client';
-import {RECORDER_FAILURE_CLASS, TripRecorderSink, type TripRecorderClient} from '../../apps/desktop/src/trip-recorder';
+import {RECORDER_FAILURE_CLASS, TripRecorderSink, reconnectRefusalLog, type TripRecorderClient} from '../../apps/desktop/src/trip-recorder';
 import {V1Ingestion, type V1IngestionOptions, type V1SourceState} from '../../apps/desktop/src/v1-ingestion';
 import {failureClass} from '../../apps/desktop/src/durable-sink';
 import {BASE_UTC, ETS2_A, ETS2_B, RECEIVED_UTC, Script, job, r} from '../shared/trip-messages';
@@ -231,34 +231,31 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
     await advance(250); connectLatest(); expect(latest().hello.durableEvents).toBe(true);
     latest().feed(s.welcome(), s.checkpoint(null, 1), s.redeliver(job));
     await settle();
-    const opened: TripEffect[] = [
-      {kind: 'trip.open', tripUuid: trip, game: 'ets2', gameMode: UNKNOWN_MODE, jobConfiguration: 'this-event', recordingCompleteness: 'partial', startedUtcMs: BASE_UTC + 1_000},
-      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'discontinuity', detail: {cause: 'opened-at-load', atEventSeq: '1'}}}];
-    // The same trip.open again, from the kept state. The redelivered configuration lies before the new checkpoint's
-    // nextEventSeq (2), so it is replayed from the producer's retention and also gets an opened-before-attach cause
-    // (docs/trips.md, "Replayed events"): the consumer has no readings from before it attached.
+    // The same trip.open again, from the kept state. The configuration was retained during a connection loss, which the
+    // next input decides for the new trip (docs/trips.md, short connection losses).
     const pendingLoad: TripEffect[] = [
       {kind: 'trip.open', tripUuid: trip, game: 'ets2', gameMode: UNKNOWN_MODE, jobConfiguration: 'this-event', recordingCompleteness: 'unknown', startedUtcMs: BASE_UTC + 1_000},
       {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'discontinuity', detail: {cause: 'opened-at-load', annotation: true, atEventSeq: '1'}}}];
-    expect(storage.attempts).toEqual([{eventSeq: '1', effects: pendingLoad}, {eventSeq: '1', effects: [...opened,
-      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', detail: {cause: 'opened-before-attach', atEventSeq: '1'}}}]}]);
+    expect(storage.attempts).toEqual([{eventSeq: '1', effects: pendingLoad}, {eventSeq: '1', effects: pendingLoad}]);
     expect([latest().acks, recorder.view('ets2').phase]).toEqual([['1'], 'active']);
 
-    // A failure after the trip opened: the redelivery is stepped from the kept state and adds only the reconnection's
-    // not-connected interval, queued at the session input and committed with the next carrier (the trip is already partial).
+    // A failure after the trip opened: the redelivery is stepped from the kept state and adds only the interval of the
+    // second short connection loss. The first loss was still unsent, so both attempts carry it: it starts with the trip
+    // (1,000,999 ms of source time), which runs 1 ms until the checkpoint at 1,001,000 ms, and the trip has no reading yet.
     storage.failures.set('2', ['DISK_FULL']);
-    const started = s.event(r.started());
+    const started = s.event(r.started()), loss = (startUtcMs: number, startMonotonicNs: string, endMonotonicNs: string, detail: Record<string, unknown>): TripEffect => ({kind: 'completeness.add',
+      interval: {tripUuid: trip, kind: 'discontinuity', startUtcMs, startMonotonicNs, endMonotonicNs, sourceClockId: s.clockId, detail: {cause: 'short-reconnect', annotation: true, ...detail}}});
+    const first = loss(BASE_UTC + 1_000, '1000999000000', '1001000000000', {runningMs: 1, odometerDeltaM: null, recoveredThroughEventSeq: '1'});
     latest().feed(started); await settle();
     expect(latest().destroyed).toBe(true);
     await advance(250); connectLatest();
     const reconnect = s.welcome();
     latest().feed(reconnect, s.checkpoint(null, 1), s.redeliver(started));
     await settle();
-    expect(storage.attempts.slice(2)).toEqual([{eventSeq: '2', effects: []}, {eventSeq: '2', effects: [{kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected',
+    expect(storage.attempts.slice(2)).toEqual([{eventSeq: '2', effects: [first]}, {eventSeq: '2', effects: [first,
       // From the last committed item (eventSeq 1, label BASE + 1 s, source time 1,000,999,000,000 ns) to the reconnection's welcome.
-      startUtcMs: BASE_UTC + 1_000, startMonotonicNs: '1000999000000', endMonotonicNs: reconnect.capture.monotonicNs, sourceClockId: s.clockId,
       // Both checkpoints report the same truck and odometer, so the change across the hole is 0 m (T16).
-      detail: {cause: 'disconnected', odometerDeltaM: 0}}}]}]);
+      loss(BASE_UTC + 1_000, '1000999000000', reconnect.capture.monotonicNs, {runningMs: 1_000, odometerDeltaM: 0, recoveredThroughEventSeq: '2'})]}]);
     expect(reconnect.capture.monotonicNs).toBe('1002000000000');
     expect([latest().acks, storage.model.committedThrough(ETS2_A), storage.violations]).toEqual([['2'], '2', []]);
   });
@@ -285,7 +282,7 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
     expect([latest().acks, storage.violations]).toEqual([['1', '2'], []]);
   });
 
-  it('U4: steps the disconnection at the next session open, so a reconnection marks the trip partial (R6, REG-003)', async () => {
+  it('U4: steps the disconnection at the next session open, so only a long loss marks the trip partial (R6, REG-003)', async () => {
     const storage = new ModelStorage();
     const recorder = start(storage); connectLatest();
     const s = new Script(ETS2_A), trip = uuid(ETS2_A, '2');
@@ -299,11 +296,61 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
     latest().feed(reconnect, s.checkpoint(null), s.event(r.paused(), {simulation: 'paused'}));
     await settle();
     expect(storage.attempts.at(-1)).toEqual({eventSeq: '3', effects: [
-      {kind: 'trip.update', tripUuid: trip, set: {recordingCompleteness: 'partial'}},
       // From the last item before the disconnection (eventSeq 2: label BASE + 2 s, source time 1,001,999,000,000 ns).
-      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', startUtcMs: BASE_UTC + 2_000, startMonotonicNs: '1001999000000',
-        endMonotonicNs: reconnect.capture.monotonicNs, sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: 0}}}]});
-    expect([latest().acks, recorder.view('ets2').current?.recordingCompleteness, storage.violations]).toEqual([['3'], 'partial', []]);
+      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'discontinuity', startUtcMs: BASE_UTC + 2_000, startMonotonicNs: '1001999000000',
+        endMonotonicNs: reconnect.capture.monotonicNs, sourceClockId: s.clockId,
+        detail: {cause: 'short-reconnect', annotation: true, runningMs: 2_000, odometerDeltaM: 0, recoveredThroughEventSeq: '2'}}}]});
+    expect([latest().acks, recorder.view('ets2').current?.recordingCompleteness, storage.violations]).toEqual([['3'], 'unknown', []]);
+    latest().feed(s.event(r.started())); await settle();
+    latest().emit('end');
+    await advance(250); connectLatest();
+    // The retained event comes after more than a minute of driving without a connection.
+    const late = s.event(r.fined(), {advanceMs: 61_000}), again = s.welcome();
+    latest().feed(again, s.checkpoint(null, 1), s.redeliver(late));
+    await settle();
+    expect(storage.attempts.at(-1)).toEqual({eventSeq: '5', effects: [
+      {kind: 'trip.update', tripUuid: trip, set: {recordingCompleteness: 'partial'}},
+      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'not-connected', startUtcMs: BASE_UTC + 4_000, startMonotonicNs: '1003999000000',
+        endMonotonicNs: again.capture.monotonicNs, sourceClockId: s.clockId, detail: {cause: 'disconnected', odometerDeltaM: 0}}},
+      {kind: 'event.attribute', tripUuid: trip, attribution: 'trip'}]});
+  });
+
+  it('reports why a connection loss makes the trip partial only once its step is adopted (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), refusals: [string, string][] = [];
+    start(storage, new TripRecorderSink(storage, {onReconnectRefused: (game, {reason}) => refusals.push([game, reason])})); connectLatest();
+    const s = new Script(ETS2_A);
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    latest().emit('end'); await advance(250); connectLatest();
+    // The retained event decides the loss: its failed commit keeps the state and reports nothing.
+    storage.failures.set('3', ['DISK_FULL']);
+    const late = s.event(r.fined(), {advanceMs: 61_000});
+    latest().feed(s.welcome(), s.checkpoint(job(), 1), s.redeliver(late)); await settle();
+    expect([latest().destroyed, storage.attempts.at(-1)?.eventSeq, refusals]).toEqual([true, '3', []]);
+    await advance(1_000); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(job(), 1), s.redeliver(late)); await settle();
+    expect([latest().destroyed, refusals]).toEqual([false, [['ets2', 'running-time']]]);
+    // Without retained events the checkpoint decides.
+    latest().emit('end'); await advance(250); connectLatest();
+    void s.snapshot({}, 61_000);
+    latest().feed(s.welcome(), s.checkpoint(job())); await settle();
+    expect(refusals).toEqual([['ets2', 'running-time'], ['ets2', 'running-time']]);
+  });
+
+  it('logs a refused connection once when a new recorder replays it, and thins out a run of one reason (REG-006)', async () => {
+    const storage = new ModelStorage(), rows: unknown[] = [], report = reconnectRefusalLog(facts => rows.push(facts));
+    const first = new TripRecorderSink(storage, {onReconnectRefused: report}), s = new Script(ETS2_A), context = {receivedUtcMs: RECEIVED_UTC};
+    expect((await first.openSession(s.welcome())).ok).toBe(true);
+    for (const event of [s.event(r.started()), s.event(r.jobConfigured())]) expect((await first.commit(event, context)).ok).toBe(true);
+    const savepoint = first.savepoint()!, reconnect = s.welcome();
+    expect((await first.openSession(reconnect)).ok).toBe(true);
+    const replacement = new TripRecorderSink(storage, {onReconnectRefused: report});
+    expect(await replacement.resume(savepoint)).toEqual({ok: true, value: true});
+    expect((await replacement.openSession(reconnect)).ok).toBe(true);
+    expect(rows).toEqual([{game: 'ets2', reason: 'no-earlier-reading', repeats: 1}]);
+    for (let n = 2; n <= 40; n++) report('ets2', {reason: 'no-earlier-reading', connection: String(n)});
+    report('ets2', {reason: 'event-gap', connection: 'other'});
+    expect(rows.slice(1)).toEqual([...[2, 3, 4, 5, 6, 7, 8, 16, 32].map(repeats => ({game: 'ets2', reason: 'no-earlier-reading', repeats})), {game: 'ets2', reason: 'event-gap', repeats: 1}]);
   });
 
   it('U5: resumes a stored open trip at a cold start, awaiting its outcome after a clear (R4, R15, REG-006, REG-004)', async () => {
@@ -325,6 +372,74 @@ describe('ET-015a trip recorder in the v1 ingestion pipeline', () => {
         {kind: 'trip.close', tripUuid: trip, outcome: 'delivered', closeReason: 'outcome', outcomeEvent: 'this-event', recordingCompleteness: 'partial', endedUtcMs: BASE_UTC + 5_000}]}]);
     expect(storage.model.trips.map(t => [t.tripUuid, t.outcome, t.outcomeEventSeq, t.recordingCompleteness, t.startedUtcMs])).toEqual([[trip, 'delivered', '5', 'partial', BASE_UTC + 2_000]]);
     expect([latest().acks, recorder.view('ets2').lastClosed?.outcome, storage.violations]).toEqual([['4', '5'], 'delivered', []]);
+  });
+
+  it('continues a savepoint only while storage has its coverage and its open trip (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2');
+    const recorder = start(storage); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    const savepoint = recorder.savepoint()!, paused = s.event(r.paused(), {simulation: 'paused'}), started = s.event(r.started());
+    const resumed = new TripRecorderSink(storage);
+    expect(await resumed.resume(savepoint)).toEqual({ok: true, value: true});
+    expect(resumed.view('ets2').current).toMatchObject({tripUuid: trip, recordingCompleteness: 'unknown'});
+    // A profile switch closes the trip through an attach, which leaves the event coverage unchanged.
+    const listTrips = vi.spyOn(storage, 'listTrips').mockImplementation(() => ok({trips: [], nextCursor: null}));
+    const closed = new TripRecorderSink(storage);
+    expect(await closed.resume(savepoint)).toEqual({ok: true, value: false});
+    expect(closed.view('ets2').current).toBeNull();
+    listTrips.mockRestore();
+    latest().feed(paused);
+    await settle();
+    // Storage is ahead by event 3: only the entry that holds event 3 explains it.
+    expect(await new TripRecorderSink(storage).resume(savepoint)).toEqual({ok: true, value: false});
+    expect(await new TripRecorderSink(storage).resume(savepoint, started)).toEqual({ok: true, value: false});
+    expect(await new TripRecorderSink(storage).resume(savepoint, paused)).toEqual({ok: true, value: true});
+    expect(storage.violations).toEqual([]);
+  });
+
+  it('closes the savepoint\'s connection when the first replayed entry belongs to a newer one (REG-003, REG-006)', async () => {
+    const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2'), context = {receivedUtcMs: RECEIVED_UTC};
+    const recorder = start(storage); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    const resumed = new TripRecorderSink(storage), reconnect = s.welcome();
+    expect(await resumed.resume(recorder.savepoint()!)).toEqual({ok: true, value: true});
+    expect((await resumed.openSession(reconnect)).ok).toBe(true);
+    expect(resumed.observe(s.checkpoint(null), context).ok).toBe(true);
+    expect((await resumed.commit(s.event(r.paused(), {simulation: 'paused'}), context)).ok).toBe(true);
+    // The interval of U4, where the recorder was never replaced: no consumer-restart.
+    expect(storage.attempts.at(-1)).toEqual({eventSeq: '3', effects: [
+      {kind: 'completeness.add', interval: {tripUuid: trip, kind: 'discontinuity', startUtcMs: BASE_UTC + 2_000, startMonotonicNs: '1001999000000',
+        endMonotonicNs: reconnect.capture.monotonicNs, sourceClockId: s.clockId,
+        detail: {cause: 'short-reconnect', annotation: true, runningMs: 2_000, odometerDeltaM: 0, recoveredThroughEventSeq: '2'}}}]});
+    expect(storage.violations).toEqual([]);
+  });
+
+  it('marks the Hard Mode checks of the open trip as interrupted once when a savepoint continues (REG-002)', async () => {
+    const storage = new ModelStorage(), s = new Script(ETS2_A), trip = uuid(ETS2_A, '2'), context = {receivedUtcMs: RECEIVED_UTC};
+    const recorder = start(storage); connectLatest();
+    latest().feed(s.welcome(), s.checkpoint(null), s.event(r.started()), s.event(r.jobConfigured()));
+    await settle();
+    const savepoint = recorder.savepoint()!, next = s.event(r.paused(), {simulation: 'paused'});
+    const observeHardMode = vi.fn<NonNullable<TripRecorderClient['observeHardMode']>>(() => ok(undefined));
+    const interrupted = ['ets2', expect.objectContaining({member: trip, diagnostic: 'session-transition', binding: null, pluginSessionId: ETS2_A,
+      assessment: expect.objectContaining({state: 'unknown'}) as unknown}), false];
+    const client = Object.assign(storage, {observeHardMode});
+    // The same connection continues: the resume itself marks the interruption.
+    expect(await new TripRecorderSink(client).resume(savepoint, next)).toEqual({ok: true, value: true});
+    await settle();
+    expect(observeHardMode.mock.calls).toEqual([interrupted]);
+    // Only the reply of the event was lost: the event may have closed the trip, so its commit marks the interruption.
+    observeHardMode.mockClear();
+    expect((await recorder.commit(next, context)).ok).toBe(true);
+    const recovered = new TripRecorderSink(client);
+    expect(await recovered.resume(savepoint, next)).toEqual({ok: true, value: true});
+    await settle();
+    expect(observeHardMode).not.toHaveBeenCalled();
+    expect(await recovered.commit(next, context)).toMatchObject({ok: true, value: {status: 'duplicate'}});
+    await settle();
+    expect(observeHardMode.mock.calls).toEqual([interrupted]);
   });
 
   /** Storage whose gap commits report `committed` with a wrong or missing `previouslyCoveredThrough`. */
@@ -866,6 +981,37 @@ describe('ET-015c committed losses and the trip summary of the recorder', () => 
     expect(recorder.losses()).toEqual({...ZERO, lostEvents: 7, eventLoss: 2, notConnected: 1});
     expect([changes > 0, storage.violations]).toEqual([true, []]);
   });
+
+  it.each([{reply: 'lost', counts: [0, 1, 0]}, {reply: 'received', counts: [1, 0, 0]}])(
+    'counts the intervals of a replayed event once across replaced recorders: its first reply was $reply (G6)', async ({reply, counts}) => {
+      const storage = new ModelStorage(), s = new Script(ETS2_A), recorder = new TripRecorderSink(storage);
+      await recorder.openSession(s.welcome());
+      recorder.observe(s.checkpoint(null), context);
+      for (const record of [r.started(), r.jobConfigured()]) expect((await recorder.commit(s.event(record), context)).ok).toBe(true);
+      // More than a minute of driving without a connection.
+      void s.snapshot({}, 61_000);
+      await recorder.openSession(s.welcome());
+      recorder.observe(s.checkpoint(null), context);
+      // The first event after the reconnection stores the not-connected interval.
+      const savepoint = recorder.savepoint()!, next = s.event(r.paused(), {simulation: 'paused'}), commitEvent = storage.commitEvent.bind(storage);
+      // Like SQLite, and unlike the strict model, a duplicate ignores its effects.
+      const commits = vi.spyOn(storage, 'commitEvent').mockImplementation(({message}) => commitEvent({message}));
+      commits.mockImplementationOnce(async input => {
+        const result = await commitEvent(input);
+        return reply === 'lost' ? {ok: false, error: storageError('TIMEOUT')} : result;
+      });
+      expect((await recorder.commit(next, context)).ok).toBe(reply === 'received');
+      const recorders = [recorder];
+      // The entry is replayed twice, as when the journal fails to remove its file after the first replay.
+      for (let replay = 0; replay < 2; replay++) {
+        const replacement = new TripRecorderSink(storage);
+        expect(await replacement.resume(savepoint, next)).toEqual({ok: true, value: true});
+        expect(await replacement.commit(next, context)).toMatchObject({ok: true, value: {status: 'duplicate'}});
+        recorders.push(replacement);
+      }
+      expect(recorders.map(each => each.losses())).toEqual(counts.map(notConnected => ({...ZERO, notConnected})));
+      expect(storage.violations).toEqual([]);
+    });
 
   it('L2: counts nothing for a failed commit and reports the open trip of a game (G2, G6)', async () => {
     const storage = new ModelStorage(); storage.failures.set('2', ['DISK_FULL']);

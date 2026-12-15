@@ -50,7 +50,7 @@ function drive(storage: Storage, steps: Step[], state: TripState = initialTripSt
 }
 
 describe('ET-014 PR-2 readings accounting effects through real commits', () => {
-  it('persists a complete save-created job with a verified paused reconnect, then reopens the database (REG-002, REG-003)', async () => {
+  it('persists a complete save-created job with a short connection loss in a pause, then reopens the database (REG-002, REG-003)', async () => {
     const storage = await ws.open(), s = new Script(ETS2_A), t = uuid(ETS2_A, '1');
     const point = (ms: number, odometer: number, paused = false): TripInput => {
       const input = reading(s, ms, odometer, 100);
@@ -80,17 +80,17 @@ describe('ET-014 PR-2 readings accounting effects through real commits', () => {
     const intervals = readOnly(ws.database, db => (db.prepare('SELECT kind, detail_json FROM completeness_intervals ORDER BY id').all() as {kind: string; detail_json: string}[])
       .map(row => ({kind: row.kind, detail: JSON.parse(row.detail_json) as Record<string, unknown>})));
     expect(intervals.map(row => [row.kind, row.detail.cause, row.detail.annotation])).toEqual([
-      ['discontinuity', 'opened-at-load', true], ['discontinuity', 'paused-reconnect', true], ['discontinuity', 'loaded-job-coverage-confirmed', true]
+      ['discontinuity', 'opened-at-load', true], ['discontinuity', 'short-reconnect', true], ['discontinuity', 'loaded-job-coverage-confirmed', true]
     ]);
   });
   it('stores the observed distance, a reading-hole interval and reading annotations [synthetic-inference]', async () => {
     const storage = await ws.open(), s = new Script(ETS2_A), t = uuid(ETS2_A, '2');
     const {statuses} = drive(storage, [sessionInput(s.welcome()), s.event(r.started()), s.event(r.jobConfigured()),
       reading(s, 0, 1000, 400), reading(s, 1000, 1100, 399),
-      // 5 s while running: a hole. 50 m across it is a continuous step. Then a refuel of 52 L and an odometer jump.
-      reading(s, 6000, 1150, 398), reading(s, 7000, 1150, 450), reading(s, 8000, 60_000, 450),
+      // 60 s while running: a hole. 50 m across it is a continuous step. Then a refuel of 52 L and an odometer jump.
+      reading(s, 61_000, 1150, 398), reading(s, 62_000, 1150, 450), reading(s, 63_000, 60_000, 450),
       s.event(r.fined()),
-      reading(s, 9000, 60_100, 449),
+      reading(s, 64_000, 60_100, 449),
       s.event(r.delivered())]);
     expect(statuses).toEqual(['committed', 'committed', 'committed', 'committed']);
     expect(ok(storage.listTrips()).trips.map(trip => ({tripUuid: trip.tripUuid, outcome: trip.outcome, recordingCompleteness: trip.recordingCompleteness, endedUtcMs: trip.endedUtcMs,
@@ -102,12 +102,12 @@ describe('ET-014 PR-2 readings accounting effects through real commits', () => {
       CAST(c.end_monotonic_ns AS INTEGER) AS endNs, c.source_clock_ref IS NOT NULL AS clock, c.detail_json FROM completeness_intervals c ORDER BY c.id`).all() as {detail_json: string}[])
       .map(({detail_json, ...row}) => ({...row, detail: JSON.parse(detail_json) as unknown})));
     expect(intervals).toEqual([
-      {kind: 'sample-loss', startUtc: BASE_UTC + 1000, endUtc: BASE_UTC + 6000, startNs: 1_001_000_000_000, endNs: 1_006_000_000_000, clock: 1, detail: {cause: 'reading-hole'}},
-      {kind: 'discontinuity', startUtc: BASE_UTC + 7000, endUtc: null, startNs: null, endNs: null, clock: 0,
-        detail: {annotation: true, cause: 'refuel', powertrain: 'diesel', addedLiters: 52, atMonotonicNs: '1007000000000',
-          readingClock: s.clockId, readingGameClock: GAME_CLOCK_1, refuelReadings: [['1006000000000', 398], ['1007000000000', 450]]}},
+      {kind: 'sample-loss', startUtc: BASE_UTC + 1000, endUtc: BASE_UTC + 61_000, startNs: 1_001_000_000_000, endNs: 1_061_000_000_000, clock: 1, detail: {cause: 'reading-hole'}},
+      {kind: 'discontinuity', startUtc: BASE_UTC + 62_000, endUtc: null, startNs: null, endNs: null, clock: 0,
+        detail: {annotation: true, cause: 'refuel', powertrain: 'diesel', addedLiters: 52, atMonotonicNs: '1062000000000',
+          readingClock: s.clockId, readingGameClock: GAME_CLOCK_1, refuelReadings: [['1061000000000', 398], ['1062000000000', 450]]}},
       {kind: 'discontinuity', startUtc: null, endUtc: null, startNs: null, endNs: null, clock: 0,
-        detail: {annotation: true, cause: 'odometer-jump', deltaM: 58_850, atMonotonicNs: '1008000000000'}}
+        detail: {annotation: true, cause: 'odometer-jump', deltaM: 58_850, atMonotonicNs: '1063000000000'}}
     ]);
   });
 

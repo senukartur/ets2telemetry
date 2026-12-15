@@ -98,20 +98,22 @@ async function observeOverlayPreview({application, dashboard, overlay, source, l
   const ids = Object.keys(initial.sections);
   const probe = () => preview.evaluate(root => {
     const bounds = root.parentElement.getBoundingClientRect(), scene = root.closest('[data-testid="overlay-preview-scene"]').getBoundingClientRect();
-    const outside = [...root.querySelectorAll('[data-testid^="overlay-section-"],[data-testid="overlay-hard-mode"]')].filter(node => {
+    const outside = [...root.querySelectorAll('[data-testid^="overlay-section-"],[data-testid="overlay-hard-mode"],[data-testid="overlay-qualification"]')].filter(node => {
       const box = node.getBoundingClientRect();
       return box.width <= 0 || box.height <= 0 || box.left < bounds.left - 1 || box.right > bounds.right + 1 || box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1;
     }).map(node => node.getAttribute('data-testid'));
     let stripStatus = null;
     if (root.getAttribute('data-layout') === 'strip') {
       const footer = root.querySelector('[data-testid="overlay-hard-mode"]'), label = footer.querySelector('.overlay-hm-text');
-      const medal = footer.querySelector('.qualification-medal'), hmCue = footer.querySelector('.overlay-hm-cue>svg');
-      const qualificationCue = medal?.querySelector('.qualification-medal-mark>svg');
+      const qualification = root.querySelector('[data-testid="overlay-qualification"]');
+      const hmCue = footer.querySelector('.overlay-status-cue>svg'), qualificationCue = qualification?.querySelector('.overlay-status-cue>svg');
+      const qualificationLabel = qualification?.querySelector('.overlay-value');
       const hmBox = hmCue?.getBoundingClientRect(), qualificationBox = qualificationCue?.getBoundingClientRect();
-      const divider = medal && globalThis.getComputedStyle(medal, '::before');
+      const divider = qualification && globalThis.getComputedStyle(qualification, '::before');
       const sectionDivider = globalThis.getComputedStyle(root.querySelector('.overlay-group-start'), '::before');
       const near = (left, right) => Math.abs(left - right) < 0.1;
       stripStatus = {labelFits: label.scrollWidth <= label.clientWidth,
+        qualificationFits: qualificationLabel?.textContent === 'QL' && qualificationLabel.scrollWidth <= qualificationLabel.clientWidth,
         matchingCues: Boolean(hmBox && qualificationBox && near(hmBox.width, qualificationBox.width) && near(hmBox.height, qualificationBox.height) &&
           near(hmBox.top + hmBox.height / 2, qualificationBox.top + qualificationBox.height / 2) &&
           hmCue.querySelector('path')?.getAttribute('d') === qualificationCue.querySelector('path')?.getAttribute('d')),
@@ -124,7 +126,7 @@ async function observeOverlayPreview({application, dashboard, overlay, source, l
   });
   const contained = async name => {
     const result = await until(probe, value => value.outside.length === 0 && value.fitsScene, `UI_PREVIEW_CONTAINED_${name}_${language}`);
-    if (result.layout === 'strip') assert.deepEqual(result.stripStatus, {labelFits: true, matchingCues: true, matchingDivider: true}, `UI_PREVIEW_STRIP_STATUS_${name}_${language}`);
+    if (result.layout === 'strip') assert.deepEqual(result.stripStatus, {labelFits: true, qualificationFits: true, matchingCues: true, matchingDivider: true}, `UI_PREVIEW_STRIP_STATUS_${name}_${language}`);
     if (result.layout === 'card') {
       const example = await preview.evaluate(cardLabelPresentation), production = await overlay.getByTestId('overlay-root').evaluate(cardLabelPresentation);
       assert.deepEqual(example.display, production.display, 'UI_PREVIEW_CARD_ICON_DISPLAY');
@@ -230,8 +232,8 @@ const layouts = ['strip', 'card', 'cluster', 'hud'];
 const dimensions = {strip: {width: 1280, height: 154}, card: {width: 300, height: 504}, cluster: {width: 440, height: 351}, hud: {width: 320, height: 474}};
 // ET-074: the sidebar group labels and each route's breadcrumb (group / page), as the dictionaries write them.
 const SHELL_TEXT = {
-  en: {groups: ['Drive', 'Application', 'Company'], crumbs: {live: 'Drive/Live', hardMode: 'Drive/Hard Mode', journal: 'Drive/Journal', settings: 'Application/Settings', account: 'Company/Account & sync'}},
-  ru: {groups: ['Вождение', 'Программа', 'Компания'], crumbs: {live: 'Вождение/Сейчас', hardMode: 'Вождение/Hard Mode', journal: 'Вождение/Журнал', settings: 'Программа/Настройки', account: 'Компания/Аккаунт и синхронизация'}}
+  en: {groups: ['Drive', 'Company', 'Application'], crumbs: {live: 'Drive/Live', hardMode: 'Drive/Hard Mode', journal: 'Drive/Journal', settings: 'Application/Settings', account: 'Company/Account & sync'}},
+  ru: {groups: ['Вождение', 'Компания', 'Программа'], crumbs: {live: 'Вождение/Сейчас', hardMode: 'Вождение/Hard Mode', journal: 'Вождение/Журнал', settings: 'Программа/Настройки', account: 'Компания/Аккаунт и синхронизация'}}
 };
 /**
  * ET-074: the compact shell. The title bar has no logo and the lockup has one; the group labels follow the language; every
@@ -683,7 +685,14 @@ async function capture({page, application, config, record, name, language, size,
         const style = globalThis.getComputedStyle(node), icon = node.querySelector(':scope > svg'), iconStyle = icon ? globalThis.getComputedStyle(icon) : null;
         const variant = node.getAttribute('data-variant'), tone = ['ok', 'warn', 'error', 'neutral', 'info', 'ets2', 'ats'].includes(variant) ? variant : variant === 'destructive' ? 'error' : variant === 'link' ? 'info' : 'neutral';
         const rgb = token => `rgb(${[1, 3, 5].map(index => Number.parseInt(style.getPropertyValue(token).trim().slice(index, index + 2), 16)).join(', ')})`;
-        return {id: node.getAttribute('data-testid') ?? node.className, height: node.getBoundingClientRect().height,
+        // A badge without a visible label is an icon; in a Journal status column it is a bare mark.
+        const labelled = [...node.childNodes].some(child => child.nodeType === 3 ? child.textContent.trim() !== '' : child.tagName === 'SPAN' && !child.classList.contains('sr-only') && child.getBoundingClientRect().width > 2);
+        // The expected form follows from its place and, in the Journal list, the card's width.
+        const tripConditionIcon = node.closest('[data-testid="trip.conditions.hardMode"], [data-testid="trip.conditions.qualification"]') !== null;
+        const card = node.closest('.yu-journal-table') ? node.closest('.yu-journal-card').clientWidth : null;
+        const form = tripConditionIcon ? 'icon' : card === null ? 'label' : node.matches('[data-cargo-classification="adr"]') ? 'adr' : node.matches('.yu-badge-icon, .yu-cargo-badges[data-layout="compact"] [data-slot="badge"]') ? 'icon'
+          : node.closest('.yu-journal-status') ? card < 1600 ? 'mark' : 'label' : node.matches('.yu-hm-badge') || node.closest('.yu-journal-job') ? card < 1360 ? 'icon' : 'label' : 'label';
+        return {id: node.getAttribute('data-testid') ?? node.className, form, labelled, height: node.getBoundingClientRect().height,
           geometry: [style.fontSize, style.fontWeight, style.lineHeight, style.borderRadius, style.paddingLeft, style.paddingRight, style.columnGap],
           border: Number.parseFloat(style.borderTopWidth), referenceBorder,
           colors: [style.color, style.backgroundColor], expectedColors: [rgb(`--yu-badge-${tone}-fg`), rgb(`--yu-badge-${tone}-bg`)],
@@ -693,9 +702,10 @@ async function capture({page, application, config, record, name, language, size,
     assert.ok(badges.length > 0, `UI_BADGES_PRESENT_${config.uiCase}_${name}_${language}`);
     assert.deepEqual(badges.filter(badge => Math.abs(badge.height - 20) > .1), [], `UI_BADGE_HEIGHT_${config.uiCase}_${name}_${language}`);
     for (const badge of badges) {
-      assert.deepEqual(badge.geometry, ['12px', '500', '16px', '4px', '7px', '7px', '5px'], `UI_BADGE_STYLE_${badge.id}`);
+      assert.equal(badge.labelled, badge.form === 'label' || badge.form === 'adr', `UI_BADGE_FORM_${badge.id}: ${badge.form}`);
+      assert.deepEqual(badge.geometry, ['12px', '500', '16px', '4px', ...(badge.form === 'label' ? ['7px', '7px', '5px'] : badge.form === 'adr' ? ['5px', '5px', '3px'] : ['0px', '0px', '5px'])], `UI_BADGE_STYLE_${badge.id}`);
       assert.ok(Math.abs(badge.border - badge.referenceBorder) < .01, `UI_BADGE_BORDER_${badge.id}: ${badge.border} / ${badge.referenceBorder}`);
-      assert.deepEqual(badge.colors, badge.expectedColors, `UI_BADGE_COLORS_${badge.id}`);
+      assert.deepEqual(badge.colors, badge.form === 'mark' ? [badge.expectedColors[0], 'rgba(0, 0, 0, 0)'] : badge.expectedColors, `UI_BADGE_COLORS_${badge.id}`);
       if (badge.icon) assert.deepEqual(badge.icon, ['13px', '13px', 1.8, '0px'], `UI_BADGE_ICON_${badge.id}`);
     }
   }
@@ -1033,7 +1043,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
           await dashboard.getByTestId(settingsPanelBefore).click({timeout: 5000}); await focusRoute(dashboard, 'account');
         }
         await observeCompactShell(dashboard, language, size, config.dashboardConfigured);
-        assert.deepEqual(await dashboard.locator('.yu-sidebar nav button').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid'))), ['tab-live', 'tab-hardMode', 'tab-journal', 'tab-settings', 'tab-account']);
+        assert.deepEqual(await dashboard.locator('.yu-sidebar nav button').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid'))), ['tab-live', 'tab-hardMode', 'tab-journal', 'tab-account', 'tab-settings']);
         if (config.dashboardConfigured) {
           await dashboard.getByTestId('account.form').waitFor({state: 'visible'});
           assert.equal(await dashboard.getByTestId('account.token.input').getAttribute('type'), 'password');
@@ -1110,6 +1120,13 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         // ET-057, ET-074: This trip shows only the recording completeness, never placeholder rows for data the app does not have.
         assert.equal(await dashboard.getByTestId('live.trip').count(), 1);
         assert.equal(await dashboard.getByTestId('live.trip').evaluate(node => /Real time|Game time|Fuel used|Реальное время|Игровое время|Израсходовано/.test(node.textContent)), false, 'UI_LIVE_TRIP_PLACEHOLDER');
+        const cardBounds = await dashboard.locator('.yu-live-cards > [data-slot="card"]').evaluateAll(cards => cards.map(card => {
+          const {top, bottom} = card.getBoundingClientRect();
+          return {top, bottom};
+        }));
+        assert.equal(cardBounds.length, 3);
+        assert.equal(new Set(cardBounds.map(card => card.top)).size, 1, 'UI_LIVE_CARDS_SHARE_ROW');
+        assert.ok(cardBounds.every(card => Math.abs(card.bottom - cardBounds[0].bottom) < 1), 'UI_LIVE_CARDS_SAME_ROW_HEIGHT');
         assert.ok(await dashboard.getByTestId('live.instrument.gauge').getByRole('img').getAttribute('aria-label'));
         const jobVisible = await dashboard.evaluate(() => {
           const content = globalThis.document.querySelector('[data-testid="shell.content"]'), outer = content.getBoundingClientRect();
@@ -1201,11 +1218,11 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         assert.equal(await dashboard.getByTestId('journal-search-planned').count(), 0);
         // ET-076 (mockup T3): the columns and filter options in both languages, Refresh in the top bar and the totals under the title.
         const journalHeaders = await dashboard.locator('[data-testid="journal-table"] thead th').evaluateAll(cells => cells.map(cell => {
-          const copy = cell.cloneNode(true); copy.querySelectorAll('.sr-only').forEach(node => node.remove()); return copy.textContent.trim();
+          const copy = cell.cloneNode(true); copy.querySelectorAll('.sr-only,[aria-hidden="true"]').forEach(node => node.remove()); return copy.textContent.trim();
         }));
         assert.deepEqual(journalHeaders, language === 'en'
-          ? ['Started', 'Game · mode', 'Cargo', 'Job type', 'Route', 'Distance', 'Revenue', 'Outcome', 'Recording', '']
-          : ['Начало', 'Игра · режим', 'Груз', 'Тип заказа', 'Маршрут', 'Дистанция', 'Выручка', 'Итог', 'Запись', '']);
+          ? ['Started', 'Game', 'Cargo', 'Job type', 'Route', 'Distance', 'Revenue', 'Outcome', 'Recording']
+          : ['Начало', 'Игра', 'Груз', 'Тип заказа', 'Маршрут', 'Дистанция', 'Выручка', 'Итог', 'Запись']);
         assert.equal(await dashboard.getByTestId('journal.count').innerText(), language === 'en' ? '120 trips · 1.1 h recorded' : '120 рейсов · 1,1 ч записано');
         assert.equal(await dashboard.getByTestId('journal-list-refresh').evaluate(node => node.closest('.yu-topbar-actions') !== null), true, 'UI_JOURNAL_REFRESH_IN_TOP_BAR');
         const filterOptions = async (testId) => {
@@ -1220,6 +1237,11 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
           ? ['Any job type', 'Quick job', 'Cargo market', 'Freight market', 'World of Trucks', 'Other']
           : ['Любой тип заказа', 'Быстрый заказ', 'Рынок грузов', 'Грузоперевозки', 'World of Trucks', 'Другой']);
         assert.equal(await dashboard.getByTestId('journal-list-footer').innerText(), language === 'en' ? '1–50 of 120' : '1–50 из 120');
+        const pagerText = await dashboard.getByTestId('journal-list-footer').evaluate(range => {
+          const pager = range.closest('nav'), page = pager.querySelector('[data-testid="journal-list-page"]');
+          return pager.textContent === page.textContent + range.textContent;
+        });
+        assert.equal(pagerText, true, 'UI_JOURNAL_PAGER_HAS_EXTRA_TEXT');
         const settled = () => until(() => dashboard.locator('.yu-journal-card').getAttribute('aria-busy'), value => value === 'false', 'UI_JOURNAL_SETTLED');
         await dashboard.getByTestId('journal-sort-started').click(); await settled();
         assert.equal(await dashboard.getByTestId('journal-sort-started').evaluate(node => node.closest('th').getAttribute('aria-sort')), 'ascending');
@@ -1239,19 +1261,62 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         assert.equal(await dashboard.getByTestId('journal-row-game-name').first().evaluate(node => globalThis.getComputedStyle(node).whiteSpace), 'nowrap');
         const modeLabel = language === 'en' ? 'TruckersMP · ambiguous evidence' : 'TruckersMP · неоднозначные данные';
         const modeRow = dashboard.getByTestId('journal-row').first();
-        assert.equal(await modeRow.getByTestId('journal-row-mode').evaluate(node => (node.closest('.yu-badge-label') ?? node).textContent), modeLabel);
+        // The row's mode is an icon badge: its whole text, the evidence note included, is its accessible name and title.
+        assert.equal(await modeRow.getByTestId('journal-row-mode').getAttribute('aria-label'), modeLabel);
+        assert.equal(await modeRow.getByTestId('journal-row-mode').getAttribute('title'), modeLabel);
+        // An ambiguous TruckersMP trip keeps the multiplayer icon; the warning tone and its corner mark flag the evidence.
+        assert.deepEqual(await modeRow.getByTestId('journal-row-mode').evaluate(node => [node.getAttribute('data-variant'), node.querySelectorAll('.lucide-users-round').length, globalThis.getComputedStyle(node, '::after').width]), ['warn', 1, '5px'], 'UI_JOURNAL_MODE_FLAG');
         const singlePlayerBadge = dashboard.locator('[data-trip="7f000000-0000-4000-8000-00000000006d"]').getByTestId('journal-row-mode');
-        assert.equal(await singlePlayerBadge.innerText(), language === 'en' ? 'Single-player' : 'Одиночная игра');
+        assert.equal(await singlePlayerBadge.getAttribute('aria-label'), language === 'en' ? 'Single-player' : 'Одиночная игра');
         assert.equal(await singlePlayerBadge.getAttribute('data-variant'), 'neutral');
         assert.equal(await singlePlayerBadge.locator('.lucide-user-round').count(), 1);
         assert.equal(await singlePlayerBadge.locator('.lucide-triangle-alert').count(), 0);
-        assert.equal(await dashboard.getByTestId('journal-row-game').locator('.yu-info-hint,[role="tooltip"],[title]').count(), 0, 'UI_JOURNAL_MODE_NO_TOOLTIPS');
+        assert.equal(await singlePlayerBadge.evaluate(node => globalThis.getComputedStyle(node, '::after').content), 'none', 'UI_JOURNAL_MODE_NO_FLAG');
+        assert.equal(await dashboard.getByTestId('journal-row-game').locator('.yu-info-hint,[role="tooltip"]').count(), 0, 'UI_JOURNAL_MODE_NO_HINT_BUTTONS');
         await dashboard.locator('[data-testid="journal-table"]').evaluate(node => {node.parentElement.scrollLeft = 0;});
+        // Every trip is one line: all rows of the page have the same height, and at 1280 px the table needs no sideways scroll.
+        const rowHeights = await dashboard.getByTestId('journal-row').evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().height)));
+        assert.ok(rowHeights.every(height => height === rowHeights[0]) && rowHeights[0] <= 42, `UI_JOURNAL_ONE_LINE_${size.width}: ${[...new Set(rowHeights)].join(',')}`);
+        if (size.width >= 1280) assert.equal(await dashboard.getByTestId('journal-table').evaluate(node => node.parentElement.scrollWidth <= node.parentElement.clientWidth), true, 'UI_JOURNAL_FITS_1280');
+        // The labels follow the table card's width: icons below 1360 px, the job type and companies from there, and labelled statuses from 1600 px. A header never leaves its column.
+        const journalLayout = () => dashboard.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => {
+          const d = globalThis.document, row = d.querySelector('[data-testid="journal-row"]'), shown = selector => row.querySelector(selector).getBoundingClientRect().width > 2;
+          const headersFit = [...d.querySelectorAll('[data-testid="journal-table"] thead th')].every(th => {
+            const box = th.getBoundingClientRect(), walker = d.createTreeWalker(th, globalThis.NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const parent = node.parentElement;
+              if (parent.closest('.sr-only') || parent.getBoundingClientRect().width <= 2) continue;
+              const range = d.createRange(); range.selectNodeContents(node);
+              const text = range.getBoundingClientRect();
+              if (text.width > 0 && (text.left < box.left - 0.5 || text.right > box.right + 0.5)) return false;
+            }
+            return true;
+          });
+          resolve({card: d.querySelector('.yu-journal-card').clientWidth, job: shown('[data-testid="journal-row-job-type"] > span'), companies: shown('[data-testid="journal-row-companies"]'),
+            outcome: shown('[data-testid="journal-row-outcome"] [data-slot="badge"] > span'), recording: shown('[data-testid="journal-row-completeness"] > span'), headersFit});
+        })));
+        const narrow = await journalLayout();
+        assert.deepEqual({...narrow, card: null}, {card: null, job: false, companies: false, outcome: false, recording: false, headersFit: true}, `UI_JOURNAL_NARROW_${language}_${size.width}: ${narrow.card}`);
+        if (size === sizes[0]) {
+          for (const [zoom, min, max, labels] of [[0.75, 1360, 1600, false], [0.6, 1600, Infinity, true]]) {
+            await dashboardZoom(application, zoom);
+            try {
+              await dashboard.waitForFunction(width => globalThis.innerWidth >= width, Math.floor(size.width / zoom) - 2, {timeout: 5000});
+              const layout = await journalLayout();
+              assert.ok(layout.card >= min && layout.card < max, `UI_JOURNAL_CARD_${zoom}: ${layout.card}`);
+              assert.deepEqual({...layout, card: null}, {card: null, job: true, companies: true, outcome: labels, recording: labels, headersFit: true}, `UI_JOURNAL_WIDE_${language}_${zoom}: ${layout.card}`);
+            } finally {await dashboardZoom(application, 1);}
+          }
+          await dashboard.waitForFunction(width => globalThis.innerWidth <= width, size.width, {timeout: 5000});
+        }
         (record.journalRowHeights ??= []).push({language, size, rowHeight: await dashboard.locator('[data-trip="7f000000-0000-4000-8000-00000000006d"]').evaluate(node => node.getBoundingClientRect().height)});
         assert.ok(await modeRow.getByTestId('journal-row-mode').evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
         await save('list', language, size);
         await modeRow.getByTestId('journal-row-open').click();
         await dashboard.getByTestId('journal-detail-title').waitFor({state: 'visible'});
+        const onlyExportActions = await dashboard.getByTestId('journal-export').evaluate(root =>
+          root.textContent === [...root.querySelectorAll('button')].map(button => button.textContent).join(''));
+        assert.equal(onlyExportActions, true, 'UI_JOURNAL_EXPORT_HAS_EXTRA_TEXT');
         assert.equal(await dashboard.getByTestId('journal-list-refresh').count(), 0, 'UI_JOURNAL_REFRESH_ONLY_ON_LIST');
         assert.equal(await dashboard.getByTestId('journal.count').count(), 0, 'UI_JOURNAL_TOTALS_ONLY_ON_LIST');
         assert.equal(await dashboard.getByTestId('journal-detail-mode').evaluate(node => (node.closest('.yu-badge-label') ?? node).textContent), modeLabel);
@@ -1270,20 +1335,32 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         const row = dashboard.getByTestId('journal-row').first(), trip = await row.getAttribute('data-trip'); await row.getByTestId('journal-row-open').click();
         await dashboard.getByTestId('journal-detail-title').waitFor({state: 'visible'});
         assert.equal(await dashboard.getByTestId('trip.header').count(), 1); assert.equal(await dashboard.locator('[data-testid="trip.tiles"] > div').count(), 4);
-        assert.equal(await dashboard.getByTestId('trip.header.cargo').innerText(), 'Synthetic Cargo');
+        assert.equal(await dashboard.getByTestId('trip.cargo.name').innerText(), 'Synthetic Cargo');
+        // The first screen reads only the detail: Technical details are closed and no tab is mounted.
+        assert.equal(await dashboard.getByTestId('trip.technical').evaluate(node => node.open), false, 'UI_TRIP_TECHNICAL_CLOSED');
+        assert.equal(await dashboard.getByTestId('journal-detail-tab-summary').count(), 0, 'UI_TRIP_TABS_UNMOUNTED');
         await save('trip', language, size);
         await dashboard.getByTestId('journal-back').click(); assert.equal(await dashboard.getByTestId('journal-row').first().getAttribute('data-trip'), trip);
         assert.match(await dashboard.getByTestId('journal-list-page').innerText(), /2/);
         await dashboard.getByTestId('journal-list-previous').click(); await until(() => dashboard.getByTestId('journal-row').first().getAttribute('data-trip'), id => id === '7b000000-0000-4000-8000-000000000001', 'UI_JOURNAL_PAGE_ONE');
         await dashboard.getByTestId('journal-row-open').first().click(); await dashboard.getByTestId('journal-detail-title').waitFor({state: 'visible'});
-        // ET-077: the side column stays beside the tabs at both window sizes, and the content never scrolls sideways.
+        // Cards stretch to their row's height at both window sizes, and the content never scrolls sideways.
         const columns = await dashboard.evaluate(() => {
-          const box = selector => globalThis.document.querySelector(selector).getBoundingClientRect(), content = globalThis.document.querySelector('[data-testid="shell.content"]');
-          return {mainRight: box('.yu-trip-main').right, sideLeft: box('.yu-trip-side').left, sideWidth: box('.yu-trip-side').width, overflow: content.scrollWidth > content.clientWidth};
+          const content = globalThis.document.querySelector('[data-testid="shell.content"]');
+          const cards = [...globalThis.document.querySelectorAll('.yu-trip-grid > .yu-trip-info')].map(node => {
+            const {width, top, height} = node.getBoundingClientRect();
+            return {width: Math.round(width), top, height};
+          });
+          return {cards, overflow: content.scrollWidth > content.clientWidth};
         });
-        assert.ok(columns.sideLeft >= columns.mainRight && columns.sideWidth >= 260, `UI_TRIP_COLUMNS_${size.width}: ${JSON.stringify(columns)}`);
+        assert.equal(columns.cards.length, 4, `UI_TRIP_CARDS_${size.width}: ${JSON.stringify(columns)}`);
+        assert.ok(columns.cards.every(card => card.width >= 300), `UI_TRIP_CARD_WIDTH_${size.width}: ${JSON.stringify(columns)}`);
+        if (size === sizes[0]) assert.ok(new Set(columns.cards.map(card => card.top)).size < 4, 'UI_TRIP_CARDS_SHARE_ROW');
+        assert.ok(columns.cards.every(card => columns.cards.every(peer => peer.top !== card.top || peer.height === card.height)),
+          `UI_TRIP_CARD_HEIGHT_${size.width}: ${JSON.stringify(columns)}`);
         assert.equal(columns.overflow, false, `UI_TRIP_CONTENT_OVERFLOW_${size.width}`);
         if (size === sizes[0]) await observeFullWidth({application, dashboard, label: `trip_${language}`, pages: [{node: '[data-testid="journal-detail"]'}]});
+        await dashboard.getByTestId('trip.technical.toggle').click();
         // The tabs follow the WAI-ARIA pattern: arrows, Home and End select a tab, and Tab moves into its panel.
         const tabSelected = id => dashboard.getByTestId(`journal-detail-tab-${id}`).getAttribute('aria-selected');
         await dashboard.getByTestId('journal-detail-tab-summary').focus();

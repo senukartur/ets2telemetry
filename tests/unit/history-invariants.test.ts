@@ -165,6 +165,26 @@ describe('history invariants over hand-written rows', () => {
       const rows = changed(r => { r.events = r.events.map(e => e.pluginSessionId === S && e.eventSeq === '3' ? {...e, firstRedelivered: true} : e); });
       expect(broken(rows)).toEqual(['I3']);
     });
+    it('a redelivered event that a short loss of the trip recovered is not a violation, a later one is', () => {
+      const loss = (through: string) => changed(r => {
+        r.events = r.events.map(e => e.pluginSessionId === S && e.eventSeq === '3' ? {...e, firstRedelivered: true} : e);
+        r.intervals.push({tripUuid: A, pluginSessionId: S, kind: 'discontinuity', firstEventSeq: null, lastEventSeq: null, annotation: true, recoveredThroughEventSeq: through});
+      });
+      expect([broken(loss('3')), broken(loss('2'))]).toEqual([[], ['I3']]);
+    });
+    it('each redelivered run needs a short loss of its own; its recovery may also cover live events after the run', () => {
+      const runs = (redelivered: string[], throughs: string[]) => changed(r => {
+        r.events = r.events.map(e => e.pluginSessionId === S && redelivered.includes(e.eventSeq) ? {...e, firstRedelivered: true} : e);
+        for (const through of throughs) r.intervals.push({tripUuid: A, pluginSessionId: S, kind: 'discontinuity', firstEventSeq: null, lastEventSeq: null, annotation: true, recoveredThroughEventSeq: through});
+      });
+      // A run at 3 recovered by a loss through 4, whose event 4 came live after the redelivery.
+      expect(broken(runs(['3'], ['4']))).toEqual([]);
+      // Two runs and one loss: the run at 2 was redelivered by a reconnection that left no interval.
+      expect(broken(runs(['2', '4'], ['4']))).toEqual(['I3']);
+      expect(offending(runs(['2', '4'], ['4']))).toContainEqual(expect.objectContaining({eventSeq: '2'}));
+      expect(broken(runs(['2', '4'], ['2', '4']))).toEqual([]);
+      expect(broken(runs(['2', '3'], ['3']))).toEqual([]);
+    });
     it('a redelivered event outside the window of a complete trip is not a violation', () => {
       const rows = changed(r => { r.events = r.events.map(e => e.pluginSessionId === S && e.eventSeq === '6' ? {...e, firstRedelivered: true} : e); });
       expect(broken(rows)).toEqual([]);

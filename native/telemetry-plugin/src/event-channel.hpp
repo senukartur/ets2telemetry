@@ -14,13 +14,13 @@
 #pragma pop_macro("min")
 
 // Protocol v1 callback capture (ET-004b): the bounded handoff of event records from the SDK callback thread to the v1
-// transport worker. The SDK thread assigns every observed event its eventSeq here (D5) and copies the record only while a
-// durable consumer is connected; every other eventSeq joins a counted loss run. See docs/native-transport-v1.md.
+// transport worker. The SDK thread assigns every observed event its eventSeq here (D5) and copies it into the ring.
+// The worker decides whether the negotiated minor can keep observations without a durable client. See docs/native-transport-v1.md.
 namespace ets2telemetry::v1 {
 constexpr std::size_t channel_slots = 128;
 // What the transport worker currently serves: no v1 client, a live-only client, or a durable consumer whose store
-// connection is open. Only `durable` copies record contents (OD-4).
-enum class Gate : std::uint8_t { none = 0, live = 1, durable = 2 };
+// connection is open. The gate at capture survives handoff to the worker.
+enum class Gate : std::uint8_t { none = 0, live = 1, durable = 2, legacy_live = 3 };
 // Consecutive eventSeqs that the SDK thread assigned but did not copy, with exact per-cause counts. Lost times are the
 // earliest and latest available occurred.monotonicNs of the lost observations (OD-5 S1), both present or both absent.
 struct LossRun {
@@ -29,7 +29,7 @@ struct LossRun {
 };
 // One ring slot: an optional closed loss run that precedes an optional copied record. A loss-only slot comes from
 // flush_loss(); a slot never holds neither.
-struct ChannelSlot { bool has_loss = false, has_record = false; LossRun loss_before; EventRecord record; };
+struct ChannelSlot { Gate gate = Gate::none; bool has_loss = false, has_record = false; LossRun loss_before; EventRecord record; };
 
 constexpr std::size_t cache_line = 64;
 // alignas below pads the class on purpose; MSVC reports that padding as warning C4324.
@@ -45,7 +45,7 @@ class EventChannel final {
   EventChannel& operator=(const EventChannel&) = delete;
   // SDK initialization context, while no adapter holds the channel: allocates the ring once and starts a plugin session
   // at eventSeq 1 with the gate closed. False when the allocation fails.
-  bool prepare() noexcept;
+  bool prepare(bool retain_offline = false) noexcept;
   bool prepared() const noexcept { return slots_ != nullptr; }
 
   // Transport worker. Open `durable` only after EventStore::connect(), so that every record copied for the consumer is
@@ -53,10 +53,7 @@ class EventChannel final {
   void set_gate(Gate gate) noexcept { gate_.store(gate, std::memory_order_release); }
   Gate gate() const noexcept { return gate_.load(std::memory_order_acquire); }
 
-  // SDK callback thread only. Assigns the next eventSeq and copies the record into a free slot while the gate is
-  // durable; otherwise the eventSeq extends the open loss run with cause offline (gate none), noDurableConsumer (gate
-  // live) or queueCount (ring full). The copied record carries the closed run as `loss_before`. Returns the assigned
-  // eventSeq, or 0 when the sequence is exhausted or the channel is not prepared; then nothing is assigned.
+  // Assign an eventSeq, tagging the copy with its capture gate. Overflow always remains a counted loss.
   std::uint64_t observe(const EventRecord& record) noexcept;
   // SDK callback thread only, at every frame_end: moves an open loss run into a free slot of its own, so that a
   // trailing run reaches the worker without waiting for the next copied record. A full ring keeps the run open.
@@ -74,7 +71,8 @@ class EventChannel final {
  private:
   friend struct EventChannelTestAccess;
   void lose(std::uint64_t event_seq, LossCause cause, const Field<std::uint64_t>& observed_ns) noexcept;
-  bool push(const EventRecord* record, std::uint64_t event_seq) noexcept;
+  bool retain_offline_ = false;
+  bool push(const EventRecord* record, std::uint64_t event_seq, Gate gate = Gate::none) noexcept;
   std::unique_ptr<ChannelSlot[]> slots_;
   // The consumer-written head has a cache line of its own, apart from the producer-written tail and eventSeq. The
   // gate is written by the worker only on connection changes.

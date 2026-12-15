@@ -29,9 +29,9 @@ const inline = (steps: Json[], transport: Json[]): Json => ({format: 'ets2teleme
   game: 'ets2', seed: 'pipe-test', provenance: null, source: SOURCE, steps, transport});
 /**
  * The hello of the inline scenario's first client instance, as its script sends it. The lockstep server compares it with the
- * scripted client's hello, whose default offer is the simulator client maximum.
+ * scripted client's hello, whose default offer is 6 for legacy scenarios.
  */
-const hello = (durableEvents = true) => encodeFrame({version: PROTOCOL_V1, kind: 'hello', data: {clientInstanceId: seededId('pipe-test', 'client-instance-1'), minMinor: 0, maxMinor: V1_MAX_MINOR, durableEvents}});
+const hello = (durableEvents = true) => encodeFrame({version: PROTOCOL_V1, kind: 'hello', data: {clientInstanceId: seededId('pipe-test', 'client-instance-1'), minMinor: 0, maxMinor: 6, durableEvents}});
 
 /** A raw test client: connects, sends `first`, decodes server frames and records how the connection ended. */
 function rawClient(endpoint: string, first?: Uint8Array) {

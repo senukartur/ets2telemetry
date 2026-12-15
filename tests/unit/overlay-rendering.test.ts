@@ -224,20 +224,21 @@ it.each(['strip', 'card', 'cluster', 'hud'] as const)('renders exactly one Hard 
     expect(html.lastIndexOf('data-testid="overlay-section-'), label).toBeLessThan(start);
     const element = html.slice(html.lastIndexOf('<', start));
     expect(element, label).toContain('lucide-flame');
-    expect(element, label).toContain(`<span class="overlay-hm-cue" data-cue="${expected.cue}" aria-hidden="true">`);
+    expect(element, label).toContain(`<span class="overlay-status-cue" data-cue="${expected.cue}" aria-hidden="true">`);
     const icon = CUE_ICON[expected.cue];
     if (icon) expect(element, label).toContain(icon);
-    else expect(element, label).toContain('<span class="overlay-hm-cue" data-cue="none" aria-hidden="true"></span>');
+    else expect(element, label).toContain('<span class="overlay-status-cue" data-cue="none" aria-hidden="true"></span>');
     expect(element, label).not.toContain('data-reserve');
     const struck = expected.state === 'lost' && (layout === 'strip' || layout === 'hud');
     expect(element.includes('overlay-hm-struck'), label).toBe(struck);
     if (layout === 'strip') {
-      expect(element, label).toMatch(/^<span class="overlay-item( overlay-group-start)? overlay-hard-mode" [^>]*style="max-width:160px">/);
+      expect(element, label).toMatch(/^<span class="overlay-item( overlay-group-start)? overlay-hard-mode" /);
+      expect(html).toContain('<div class="overlay-strip-status" style="max-width:190px">');
       // A group divider precedes the indicator only when a section precedes it.
       expect(element.startsWith('<span class="overlay-item overlay-group-start'), label).toBe(ids.length > 0);
       expect(element, label).toContain(`<span class="overlay-value overlay-hm-text${struck ? ' overlay-hm-struck' : ''}">HM</span>`);
       expect(element, label).not.toContain('/12');
-      expect(element, label).toMatch(/<\/span><\/span><\/div><\/div>$/);
+      expect(element, label).toMatch(/<\/span><\/span><\/div><\/div><\/div>$/);
     } else if (layout === 'hud') {
       expect(element, label).toMatch(/^<div class="overlay-hud-line overlay-hard-mode" /);
       expect(element, label).toContain(`<span class="overlay-label overlay-hm-text${struck ? ' overlay-hm-struck' : ''}">HM</span>`);
@@ -266,7 +267,7 @@ it('colours the indicator per state with its own tokens, mirrored in the design 
     expect(css).toContain(`.overlay-hard-mode[data-state="${state}"] { --yu-ov-hm: var(--yu-ov-hm-${state}); }`);
     expect(tokens).toContain(`--yu-ov-hm-${state}: ${colour};`); expect(design).toContain(`--yu-ov-hm-${state}: ${colour};`);
   }
-  expect(css).toMatch(/\.overlay-hm-cue \{[^}]*width: 14px;[^}]*height: 14px;[^}]*\}/);
+  expect(css).toMatch(/\.overlay-status-cue \{[^}]*width: 14px;[^}]*height: 14px;[^}]*\}/);
   expect(css).toMatch(/\.overlay-hm-struck \{ text-decoration: line-through; \}/);
 });
 

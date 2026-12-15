@@ -1,6 +1,7 @@
-import {journalCompletenessText, journalPageBound, journalPageSync, journalRangeText, journalSiteFacts, journalSiteRow, journalTimelineItems, journalTotalsText, journalTripSideText, type JournalSiteFacts} from './journal-view';
+import {journalCompletenessText, journalPageBound, journalPageSync, journalRangeText, journalSiteFacts, journalSiteRow, journalSyncConnectionOwner, journalSyncOwnerCurrent, journalTimelineItems, journalTotalsText, type JournalSiteFacts} from './journal-view';
 import {type DashboardUploadStatus} from '../../../packages/contracts/src/dashboard-upload';
-import {journalTileValues} from './screens/journal-tiles';
+import {journalTripPageValues, readTripCharges, type TripChargeList} from './screens/journal-tiles';
+import {HardModeTrip} from './hard-mode/card';
 import {SampleChart} from './screens/sample-chart';
 import {t} from './i18n';
 import {ChevronLeft, ChevronRight, Download, Plus, RefreshCw, Search, X} from 'lucide-react';
@@ -22,8 +23,7 @@ import {copyTable} from './screens/app-copy';
 import {ACTIVE_CHANNEL} from './channel';
 import {ShellSlot} from './shell/shell-slots';
 import {TripTable, type JournalOpenTrip} from './journal-table';
-import {TripCompleteness, TripFields, TripHeading, TripKpis, TripSide, TripTimelineList} from './trip-details';
-import type {JournalSyncRow} from '../../../packages/contracts/src/journal';
+import {TripCargo, TripCompleteness, TripConditions, TripFields, TripHeading, TripHistory, TripMoney, TripRoute, TripSite, TripTechnical, TripTimelineList} from './trip-details';
 const JournalLanguage = React.createContext<AppLanguage>('en');
 const baseCopy = {JOURNAL_COMPLETENESS_TEXT, JOURNAL_EXPORT_STRINGS, JOURNAL_GAME_MODE_TEXT, JOURNAL_GAME_TEXT, JOURNAL_LABEL_TEXT, JOURNAL_OUTCOME_TEXT, JOURNAL_STRINGS};
 const journalCopy = {en: baseCopy, ru: copyTable(baseCopy, 'ru')};
@@ -152,7 +152,8 @@ function TripList({filters, sort, onSort, onReset, options, recording, onDatabas
       {text?.empty ? <div className="yu-journal-empty" data-testid="journal-empty-block"><p data-testid="journal-empty">{text.empty}</p>
         {text.emptyNote ? <p className="text-muted-foreground" data-testid="journal-empty-note">{text.emptyNote}</p> : null}{filtered ? <Button size="sm" variant="outline" onClick={onReset}>{t('j.reset', undefined, language)}</Button> : null}</div> : null}
       {text?.rows.length || busy && !page ? <TripTable rows={text?.rows ?? []} sync={sync} language={language} onOpen={open} sort={sort} onSort={onSort} busy={busy} /> : null}
-      <nav className="yu-journal-footer" aria-label={t('j.pages', undefined, language)}><span className="yu-journal-sync-note">{sync ? t('j.syncNote', undefined, language) : null}</span><span className="sr-only" data-testid="journal-list-page">{t('j.page', {p: paged.number}, language)}</span><span data-testid="journal-list-footer">{range}</span>
+      <nav className="yu-journal-footer" aria-label={t('j.pages', undefined, language)}>
+        <span className="sr-only" data-testid="journal-list-page">{t('j.page', {p: paged.number}, language)}</span><span data-testid="journal-list-footer">{range}</span>
         <Button size="icon-sm" variant="outline" aria-label={t('j.previousPage', undefined, language)} disabled={busy || !paged.previous} onClick={paged.previous} data-testid="journal-list-previous"><ChevronLeft aria-hidden="true" /></Button>
         <Button size="icon-sm" variant="outline" aria-label={t('j.nextPage', undefined, language)} disabled={busy || !canNext} onClick={paged.next} data-testid="journal-list-next"><ChevronRight aria-hidden="true" /></Button></nav>
     </section>
@@ -234,7 +235,7 @@ function Samples({trip, options, onDatabase}: {trip: Selected; options: JournalT
 }
 
 /**
- * The trip export (ET-016 PR-5, J16, J18): one button, the fixed result text and the uninstall note. The export runs in
+ * The trip export (ET-016 PR-5, J16): one button and fixed result text. The export runs in
  * main, which answers with a code and row counts only; the button is disabled while it runs. An answer that arrives after
  * the detail closed is dropped.
  */
@@ -257,8 +258,6 @@ function ExportTrip({tripUuid, children}: {tripUuid: string; children?: React.Re
       {result ? <span role="status" className={result.failed ? 'text-destructive' : undefined} data-testid="journal-export-result" data-failed={result.failed ? 'true' : 'false'}>
         {result.text}</span> : null}
     </div>
-    {/* Data loss on uninstall stays visible next to the only export action (ET-057 keeps such warnings inline). */}
-    <p className="yu-trip-note yu-trip-export-note" data-testid="journal-export-note">{JOURNAL_EXPORT_STRINGS.note}</p>
   </div>;
 }
 
@@ -317,46 +316,93 @@ function DeleteTrip({tripUuid, onDeleted}: {tripUuid: string; onDeleted?: () => 
   </div>;
 }
 
+type Charges = TripChargeList | {failed: (language: AppLanguage) => string};
 /**
- * One trip's page (ET-077, mockup T4): the header and totals of one detail read, then the tabs beside the side column. Each
- * tab reads when it opens and an inactive tab is unmounted, so it holds no page and a late answer is dropped.
+ * Each charge of the trip, read from its events when the list opens and again after every detail read (Refresh), so the
+ * list and the totals beside it come from the same moment. A late answer of a closed list is dropped.
  */
-function TripDetail({trip, site, options, onDatabase, onBack, onDeleted}: {trip: Selected; site: JournalSyncRow | null; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; onBack: () => void; onDeleted?: () => void}) {
+function TripCharges({trip, detail, options, onDatabase, expected}: {trip: Selected; detail: JournalTripDetail; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; expected: number | null}) {
+  const language = options.language ?? 'en';
+  // Kept with the detail it was read for, so a list read before a Refresh shows as loading, never beside newer totals.
+  const [read, setRead] = useState<{detail: JournalTripDetail; charges: Charges}>();
+  useEffect(() => {
+    let live = true;
+    readTripCharges(cursor => window.desktop.listJournalEvents(trip.tripUuid, cursor), trip, expected, options, page => { if (live) onDatabase(page.database); })
+      .then(result => { if (live) setRead({detail, charges: result.ok ? result.value : {failed: value => journalErrorText(result, value)}}); },
+        () => { if (live) setRead({detail, charges: {failed: value => journalCopy[value].JOURNAL_STRINGS.requestRefused}}); });
+    return () => { live = false; };
+  }, [trip, detail, options, onDatabase, expected]);
+  const charges = read?.detail === detail ? read.charges : undefined;
+  if (!charges) return <p className="yu-trip-note" data-testid="trip.charges.loading">{t('tr.chargesLoading', undefined, language)}</p>;
+  if ('failed' in charges) return <p className="yu-trip-note" role="alert" data-testid="trip.charges.error">{charges.failed(language)}</p>;
+  return <div data-testid="trip.charges.list">
+    {charges.rows.length ? <ul className="yu-trip-charge-list">{charges.rows.map(row => <li key={row.key} data-testid="trip.charge">
+      <span><strong>{row.type}</strong><small>{row.time}</small></span><span>{row.detail}</span>
+    </li>)}</ul> : <p className="yu-trip-note" data-testid="trip.charges.none">{t('tr.chargesNone', undefined, language)}</p>}
+    {charges.missing > 0 ? <p className="yu-trip-note" data-testid="trip.charges.missing">{t('tr.chargesMore', {n: charges.missing}, language)}</p> : null}
+    {charges.discarded ? <p className="yu-trip-note" data-testid="trip.charges.discarded">{t('tr.chargesDiscarded', undefined, language)}</p> : null}
+    {charges.cut ? <p className="yu-trip-note" data-testid="trip.charges.cut">{t('tr.chargesCut', {n: charges.read}, language)}</p> : null}
+  </div>;
+}
+
+/** The trip's Technical details: the sample charts, the timeline and the completeness intervals. Each tab reads when it opens. */
+function TripTechnicalTabs({trip, detail, options, onDatabase}: {trip: Selected; detail: JournalTripDetail; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void}) {
   const [tab, setTab] = useState('summary');
+  const language = options.language ?? 'en';
+  return <section className="yu-trip-card yu-trip-main" aria-label={t('tr.tabs', undefined, language)}>
+    <Tabs value={tab} onValueChange={setTab} className="yu-trip-tabs" data-testid="trip.detailTabs">
+      <TabsList variant="line" aria-label={t('tr.tabs', undefined, language)}>
+        <TabsTrigger value="summary" data-testid="journal-detail-tab-summary">{t('tr.tab.summary', undefined, language)}</TabsTrigger>
+        <TabsTrigger value="timeline" data-testid="journal-detail-tab-timeline">{t('tr.tab.timeline', undefined, language)}</TabsTrigger>
+        <TabsTrigger value="intervals" data-testid="journal-detail-tab-intervals">{t('tr.tab.completeness', undefined, language)}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="summary"><div data-testid="journal-summary"><Samples trip={trip} options={options} onDatabase={onDatabase} /></div></TabsContent>
+      <TabsContent value="timeline"><Timeline trip={trip} options={{...options, energyPowertrain: journalEnergyPowertrain(detail)}} onDatabase={onDatabase} intervals={detail.intervals} /></TabsContent>
+      <TabsContent value="intervals"><div className="yu-trip-panel"><TripCompleteness text={journalCompletenessText(detail, language)} language={language} /><Intervals trip={trip} options={options} onDatabase={onDatabase} /></div></TabsContent>
+    </Tabs>
+  </section>;
+}
+
+/**
+ * One trip's page: the route heading, the route card with four totals and the cards of one detail read. Technical
+ * details hold the charts, the timeline, the completeness intervals, the Hard Mode and qualification checks and every field;
+ * their tabs mount only while the section is open, so the first screen reads nothing more than the detail.
+ */
+function TripDetail({trip, uploadStatus, options, onDatabase, onBack, onDeleted}: {trip: Selected; uploadStatus: DashboardUploadStatus | null | undefined; options: JournalTextOptions; onDatabase: (database: JournalDatabase) => void; onBack: () => void; onDeleted?: () => void}) {
   const read = useCallback<Read<JournalTripDetail & {nextCursor: null}>>(
     () => window.desktop.getJournalTrip(trip.tripUuid).then(result => result.ok ? {ok: true, value: {...result.value, nextCursor: null}} : result), [trip.tripUuid]);
   const paged = usePagedRead(read, onDatabase), detail = paged.loaded.state === 'value' ? paged.loaded.value : undefined;
   const {JOURNAL_STRINGS} = useJournalCopy();
   const text = detail ? journalDetailText(detail, options) : undefined, language = options.language ?? 'en';
-  const cargoTitle = text?.sections.find(item => item.id === 'job')?.fields.find(field => field.id === 'cargo')?.value ?? '—';
-  const tiles = detail ? journalTileValues(detail, options) : undefined, side = detail ? journalTripSideText(detail, options) : undefined;
+  const page = detail ? journalTripPageValues(detail, options) : undefined;
+  const site = journalSiteRow(trip.site, uploadStatus);
+  const qualification = detail?.qualification;
+  const currentQualification = qualification && journalSyncOwnerCurrent(qualification.owner, uploadStatus) ? qualification.row : null;
+  // The full assessment and history only show a decision with validated sync facts of the current owner.
+  const decision = site ? currentQualification : null;
   return <div className="yu-trip" data-testid="journal-detail" data-trip={trip.tripUuid}>
     <ShellSlot name="actions"><Button size="sm" variant="outline" disabled={paged.loaded.state === 'loading'} onClick={paged.refresh} data-testid="journal-summary-refresh"><RefreshCw aria-hidden="true" />{JOURNAL_STRINGS.refresh}</Button></ShellSlot>
-    {text ? <ShellSlot name="breadcrumb"><span className="yu-breadcrumb-separator" aria-hidden="true">/</span><span className="yu-trip-crumb" title={cargoTitle} data-testid="trip.breadcrumb">{cargoTitle}</span></ShellSlot> : null}
+    {page ? <ShellSlot name="breadcrumb"><span className="yu-breadcrumb-separator" aria-hidden="true">/</span><span className="yu-trip-crumb" title={page.title} data-testid="trip.breadcrumb">{page.title}</span></ShellSlot> : null}
     <button type="button" className="yu-trip-back" onClick={onBack} data-testid="journal-back"><ChevronLeft aria-hidden="true" />{t('tr.back', undefined, language)}</button>
     <Status loaded={paged.loaded} testId="journal-summary" />
     <header className="yu-trip-header" data-testid="trip.header">
-      {detail && text && side ? <TripHeading game={trip.game} outcome={detail.trip.outcome} isHardMode={detail.trip.isHardMode} cargo={cargoTitle} cargoClassification={detail.trip.cargoClassification} text={text} side={side} language={language} /> : <div className="yu-trip-heading" />}
+      {detail && text && page ? <TripHeading game={trip.game} isHardMode={detail.trip.isHardMode} title={page.title} text={text} language={language} /> : <div className="yu-trip-heading" />}
       <ExportTrip tripUuid={trip.tripUuid}><DeleteTrip tripUuid={trip.tripUuid} onDeleted={onDeleted} /></ExportTrip>
     </header>
-    {detail && text && tiles && side ? <>
-      <TripKpis tiles={tiles} outcome={detail.trip.outcome} language={language} />
-      <div className="yu-trip-columns">
-        <section className="yu-trip-card yu-trip-main" aria-label={t('tr.tabs', undefined, language)}>
-          <Tabs value={tab} onValueChange={setTab} className="yu-trip-tabs" data-testid="trip.detailTabs">
-            <TabsList variant="line" aria-label={t('tr.tabs', undefined, language)}>
-              <TabsTrigger value="summary" data-testid="journal-detail-tab-summary">{t('tr.tab.summary', undefined, language)}</TabsTrigger>
-              <TabsTrigger value="timeline" data-testid="journal-detail-tab-timeline">{t('tr.tab.timeline', undefined, language)}</TabsTrigger>
-              <TabsTrigger value="intervals" data-testid="journal-detail-tab-intervals">{t('tr.tab.completeness', undefined, language)}</TabsTrigger>
-            </TabsList>
-            <TabsContent value="summary"><div data-testid="journal-summary"><Samples trip={trip} options={options} onDatabase={onDatabase} /></div></TabsContent>
-            <TabsContent value="timeline"><Timeline trip={trip} options={{...options, energyPowertrain: journalEnergyPowertrain(detail)}} onDatabase={onDatabase} intervals={detail.intervals} /></TabsContent>
-            <TabsContent value="intervals"><div className="yu-trip-panel"><TripCompleteness text={journalCompletenessText(detail, language)} language={language} /><Intervals trip={trip} options={options} onDatabase={onDatabase} /></div></TabsContent>
-          </Tabs>
-        </section>
-        <TripSide detail={detail} side={side} site={site} language={language} options={options} />
+    {detail && text && page ? <>
+      <TripRoute page={page} language={language} />
+      <div className="yu-trip-grid">
+        <TripCargo page={page} {...(detail.trip.cargoClassification ? {classification: detail.trip.cargoClassification} : {})} language={language} />
+        <TripConditions conditions={page.conditions} site={site} qualification={currentQualification?.qualification}
+          serverConfigured={journalSyncConnectionOwner(uploadStatus) !== null} language={language} />
+        <TripMoney page={page} language={language} charges={open => open ? <TripCharges trip={trip} detail={detail} options={options} onDatabase={onDatabase} expected={page.money.charges} /> : null} />
+        <TripHistory items={page.history} site={decision} language={language} {...(options.timeZone ? {timeZone: options.timeZone} : {})} />
       </div>
-      <TripFields sections={text.sections} language={language} />
+      <TripTechnical language={language} qualification={decision} always={<>
+        <div data-testid="trip.hardMode"><HardModeTrip qualified={detail.trip.isHardMode} details={detail.trip.hardModeDetails} delivered={detail.trip.outcome === 'delivered'} language={language} /></div>
+        {site ? <TripSite row={site} language={language} options={options} /> : null}
+        <TripFields sections={text.sections} language={language} />
+      </>}>{open => open ? <TripTechnicalTabs trip={trip} detail={detail} options={options} onDatabase={onDatabase} /> : null}</TripTechnical>
     </> : null}
   </div>;
 }
@@ -407,7 +453,7 @@ export function Journal({units, recording, language, uploadStatus}: {uploadStatu
     'world-of-trucks': t('j.worldOfTrucks', undefined, active), 'other': t('j.jobOther', undefined, active)};
   return <JournalLanguage.Provider value={active}><div className="yu-journal" data-testid="journal">
     {banner ? <Alert variant="destructive"><AlertDescription data-testid="journal-banner">{banner}</AlertDescription></Alert> : null}
-    {selected ? <TripDetail key={selected.tripUuid} trip={selected} site={journalSiteRow(selected.site, uploadStatus)} options={options} onDatabase={setDatabase} onBack={() => setSelected(null)} onDeleted={handleDeleted} /> : null}
+    {selected ? <TripDetail key={selected.tripUuid} trip={selected} uploadStatus={uploadStatus} options={options} onDatabase={setDatabase} onBack={() => setSelected(null)} onDeleted={handleDeleted} /> : null}
     {/* The list stays mounted, hidden, while a trip is open, so Back returns to the same page without reading it again. */}
     <div className="yu-journal" hidden={selected !== null}>
       <div className="yu-journal-toolbar" role="group" aria-label={t('j.filters', undefined, active)} data-testid="journal-toolbar">

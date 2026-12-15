@@ -180,6 +180,7 @@ describe.each(['en', 'ru'] as const)('the Settings screen in %s', language => {
     expect(html).toContain('SIL OPEN FONT LICENSE');
     const warning = html.slice(html.indexOf('data-testid="uninstall-warning"'), html.indexOf('</ul>'));
     expect(warning.match(/<li>/g)).toHaveLength(4);
+    expect(warning).toContain(language === 'en' ? 'The app cannot import these files.' : 'Импортировать их обратно нельзя.');
     // The uninstall section is no second region named like its row.
     expect(tag(html, 'data-testid="uninstall-card"')).not.toMatch(/role=|aria-label/);
     expect(html).toMatch(/data-testid="uninstall-button">[^<]+<\/button>/);

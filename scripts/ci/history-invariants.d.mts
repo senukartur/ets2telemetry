@@ -13,7 +13,9 @@ export interface HistoryRows {
     closeReason: string | null; recordingCompleteness: 'complete' | 'partial' | 'unknown';
   }[];
   attributions: readonly {pluginSessionId: string; eventSeq: string; tripUuid: string | null; attribution: string}[];
-  intervals: readonly {tripUuid: string | null; pluginSessionId: string; kind: string; firstEventSeq: string | null; lastEventSeq: string | null; annotation: boolean}[];
+  intervals: readonly {tripUuid: string | null; pluginSessionId: string; kind: string; firstEventSeq: string | null; lastEventSeq: string | null; annotation: boolean;
+    /** The `recoveredThroughEventSeq` of a `short-reconnect` annotation; absent or null for any other interval. */
+    recoveredThroughEventSeq?: string | null}[];
   samples: readonly {pluginSessionId: string; sourceClockId: string; monotonicNs: string}[];
 }
 /** An ACK written to a pipe: the plugin session and its `throughEventSeq`. */

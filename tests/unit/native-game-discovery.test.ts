@@ -64,6 +64,12 @@ it.each(['abort', 'deadline'])('owns cancellation through actual close after %s'
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('distinguishes a rejected scan with no receipt from malformed output', async () => {
+  const empty = fixture(); empty.child.emit('close', 1);
+  await expect(empty.result).rejects.toMatchObject({transient: false});
+  const partial = fixture(); partial.child.stdout.write(Buffer.from([1])); partial.child.emit('close', 1);
+  await expect(partial.result).rejects.not.toHaveProperty('transient');
+});
 it.each([3, 4])('reports transient discovery exit %s only after close without accepting a partial receipt', async code => {
   const f = fixture(); f.child.emit('close', code); await expect(f.result).rejects.toMatchObject({transient: true});
   const partial = fixture(); partial.child.stdout.write(Buffer.from([1])); partial.child.emit('close', code);

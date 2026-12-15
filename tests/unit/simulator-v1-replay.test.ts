@@ -21,3 +21,13 @@ describe('simulator v1 synthetic corpus (tests/fixtures/simulator-v1)', () => {
     expect(mismatches(result, JSON.parse(readFileSync(expectedPath(id), 'utf8')) as Expected)).toEqual([]);
   });
 });
+
+it('retains the live-only prefix in minor 7 until a recording client connects (REG-003)', () => {
+  const scenario = readFixtureFile(scenarioPath('live-only')) as {source: {highestMinor: number}; transport: {client?: {maxMinor: number}}[]};
+  scenario.source.highestMinor = 7;
+  for (const step of scenario.transport) if (step.client) step.client.maxMinor = 7;
+  const {transcript} = replayV1(scenario);
+  expect(transcript.flatMap(({message}) => message.kind === 'gap' ? [message] : [])).toEqual([]);
+  expect(transcript.flatMap(({message, connection}) => message.kind === 'event' ? [[connection, message.data.record.type, message.data.redelivered]] : []))
+    .toEqual([[2, 'simulation.started', false], [2, 'job.cleared', false]]);
+});

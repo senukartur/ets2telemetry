@@ -6,7 +6,7 @@ import {receiptBatchTimeout, validateRuntimeReceipts} from '../shared/runtime-re
 
 // ET-019 PR-12b: Test-SoakReceipt in scripts/ci/RuntimeReceipt.ps1, through the production Test-RuntimeReceipt in one
 // Windows PowerShell 5.1 batch (tests/shared/runtime-receipt-validator.ts). The intact receipt is a three-minute soak
-// written by hand from the schedule's closed forms (docs/simulator-v1.md): 21 events, three trips (one cancelled, one
+// written by hand from the schedule's closed forms (docs/simulator-v1.md): 21 events, three trips (one cancelled, none
 // partial), one reconnection, 151 cycle samples and a tail of 13. Each other case corrupts one field and must fail with
 // SOAK_RESULT_INCOMPLETE_OR_INVALID; the soak tightens no other scenario.
 type Json = null | boolean | number | string | Json[] | {[key: string]: Json};
@@ -35,14 +35,14 @@ function soakReceipt(): Json {
       {event: 'HISTORY_STORAGE_CLOSED'}, {event: 'SHUTDOWN_STEP', facts: {name: 'history-storage', outcome: 'ok'}}, {event: 'SERVICE_REPORT', detail: {type: 'stopped', clean: true}}],
     soak: {minutes: 3, target: 'synthetic:soak', recordingStatusMatch: true, journalMatch: true, sourceStopped: true, logBudgetKept: true, shutdownClean: true, sourceMatch: true,
       historyDatabaseAbsent: true, sidecarsAbsent: true, rowsMatch: true, invariantsHold: true,
-      recordingAtTail: {state: 'recording', target: 'synthetic', code: null, losses: {lostEvents: 0, eventLoss: 0, notConnected: 1, sampleLoss: 0, restoreLoss: 0, droppedSamples: 0},
+      recordingAtTail: {state: 'recording', target: 'synthetic', code: null, losses: {lostEvents: 0, eventLoss: 0, notConnected: 0, sampleLoss: 0, restoreLoss: 0, droppedSamples: 0},
         trip: {phase: 'idle', completeness: null, untrackedJob: false}},
       journal: {pages: [3], database: {purpose: 'synthetic', schemaVersion: 13}},
       sourceFacts: {cancelled: true, scenarioMs: 192_516, lastEventSeq: '21', maxAckThroughEventSeq: '21', ackCount: 21, snapshots: 3_789, connections: 2, refusedLiveOnly: 1,
         refusedClients: 0, events: 21, gaps: 0, ends: 1, closes: ['disconnect', 'end'], heapUsedBytes: 10_679_920, progressLines: 19, invalidLines: 0},
       files: {magic: 'SQLite format 3', applicationId: 1_163_154_226, userVersion: 13, sidecars: [], syntheticBackups: false, historyDatabase: false},
       database: {integrity: 'ok', foreignKeyViolations: 0, purpose: 'synthetic', acceptedOrigin: 'synthetic',
-        counts: {events: 21, trips: 3, cancelled: 1, partial: 1, attributions: 6, intervals: 1, cycleSamples: 151, tailSamples: 13, gaps: 0},
+        counts: {events: 21, trips: 3, cancelled: 1, partial: 0, attributions: 6, intervals: 1, cycleSamples: 151, tailSamples: 13, gaps: 0},
         tail: {fromSecond: 1180, lastSecond: 1192, samples: 13, expectedLastSecond: [1192, 1192], problems: []}, differences: [], violations: 0},
       sampleExits: [{rows: 5, losses: 0, code: 'WRITTEN'}],
       logs: {main: log(6_804, 35, 4_242, 14), service: log(3_256, 25, 793, 5)},
@@ -68,7 +68,7 @@ function oneMinute(): string {
   const value = soakReceipt();
   const edits: [(string | number)[], Json][] = [[['soak', 'minutes'], 1], [['soak', 'sourceFacts', 'scenarioMs'], 79_700], [['soak', 'sourceFacts', 'lastEventSeq'], '9'],
     [['soak', 'sourceFacts', 'maxAckThroughEventSeq'], '9'], [['soak', 'sourceFacts', 'events'], 9], [['soak', 'sourceFacts', 'connections'], 1],
-    [['soak', 'sourceFacts', 'closes'], ['end']], [['soak', 'recordingAtTail', 'losses', 'notConnected'], 0], [['soak', 'journal', 'pages'], [1]],
+    [['soak', 'sourceFacts', 'closes'], ['end']], [['soak', 'journal', 'pages'], [1]],
     [['soak', 'database', 'counts'], {events: 9, trips: 1, cancelled: 0, partial: 0, attributions: 2, intervals: 0, cycleSamples: 51, tailSamples: 20, gaps: 0}],
     [['soak', 'database', 'tail'], {fromSecond: 1060, lastSecond: 1079, samples: 20, expectedLastSecond: [1079, 1079], problems: []}], [['soak', 'growth', 'samples'], 71]];
   for (const [path, replacement] of edits) corrupt(path, replacement, value);
@@ -83,8 +83,8 @@ function minutesReceipt(minutes: number, pages: number[]): string {
   const edits: [(string | number)[], Json][] = [[['soak', 'minutes'], minutes], [['soak', 'sourceFacts', 'scenarioMs'], minutes * 60_000 + 12_500],
     [['soak', 'sourceFacts', 'lastEventSeq'], String(events)], [['soak', 'sourceFacts', 'maxAckThroughEventSeq'], String(events)], [['soak', 'sourceFacts', 'events'], events],
     [['soak', 'sourceFacts', 'connections'], 1 + r], [['soak', 'sourceFacts', 'closes'], [...Array<string>(r).fill('disconnect'), 'end']],
-    [['soak', 'recordingAtTail', 'losses', 'notConnected'], r], [['soak', 'journal', 'pages'], pages],
-    [['soak', 'database', 'counts'], {events, trips: minutes, cancelled: Math.floor((minutes + 1) / 4), partial: r, attributions: 2 * minutes, intervals: r, cycleSamples: cycle,
+    [['soak', 'journal', 'pages'], pages],
+    [['soak', 'database', 'counts'], {events, trips: minutes, cancelled: Math.floor((minutes + 1) / 4), partial: 0, attributions: 2 * minutes, intervals: r, cycleSamples: cycle,
       tailSamples: 13, gaps: 0}],
     [['soak', 'database', 'tail'], {fromSecond: from, lastSecond: from + 12, samples: 13, expectedLastSecond: [from + 12, from + 12], problems: []}],
     [['soak', 'growth', 'samples'], cycle + 13]];
@@ -140,7 +140,7 @@ const cases: {name: string; body: string; scenario: string; reason: string | nul
   invalid('stopped before the tail', ['soak', 'sourceFacts', 'scenarioMs'], 185_000),
   invalid('status interrupted in the tail', ['soak', 'recordingAtTail', 'state'], 'interrupted'),
   invalid('status with a lost event', ['soak', 'recordingAtTail', 'losses', 'lostEvents'], 1),
-  invalid('status without the reconnection interval', ['soak', 'recordingAtTail', 'losses', 'notConnected'], 0),
+  invalid('status that counts the reconnection as a loss', ['soak', 'recordingAtTail', 'losses', 'notConnected'], 1),
   invalid('status with a dropped sample', ['soak', 'recordingAtTail', 'losses', 'droppedSamples'], 1),
   invalid('status with an open trip in the tail', ['soak', 'recordingAtTail', 'trip', 'phase'], 'active'),
   invalid('status with an untracked job', ['soak', 'recordingAtTail', 'trip', 'untrackedJob'], true),
@@ -155,7 +155,7 @@ const cases: {name: string; body: string; scenario: string; reason: string | nul
   invalid('a missing event', ['soak', 'database', 'counts', 'events'], 20),
   invalid('an extra trip', ['soak', 'database', 'counts', 'trips'], 4),
   invalid('no cancellation', ['soak', 'database', 'counts', 'cancelled'], 0),
-  invalid('no partial trip', ['soak', 'database', 'counts', 'partial'], 0),
+  invalid('a partial trip', ['soak', 'database', 'counts', 'partial'], 1),
   invalid('a missing attribution', ['soak', 'database', 'counts', 'attributions'], 5),
   invalid('an extra interval', ['soak', 'database', 'counts', 'intervals'], 2),
   invalid('a paused sample', ['soak', 'database', 'counts', 'cycleSamples'], 152),

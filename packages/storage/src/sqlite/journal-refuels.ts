@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type {JournalRefuels} from '../../../contracts/src/journal';
 import {FUEL_NOISE_LITERS} from '../../../telemetry-core/src/derived';
-import {READING_HOLE_SECONDS, REFUEL_READING_LIMIT} from '../../../telemetry-core/src/trips/accounting';
+import {ADJACENT_READING_SECONDS, REFUEL_READING_LIMIT} from '../../../telemetry-core/src/trips/accounting';
 import {QUANTITY_POINT_LIMIT} from '../../../telemetry-core/src/trips/quantities';
 import {matchesSavedEndpoint, type SavedEndpoint} from '../../../telemetry-core/src/trips/saved-endpoint';
 import type {LogicalSnapshot} from './logical-snapshot';
@@ -9,7 +9,7 @@ import {ACCOUNTING_PATH} from './logical-trips';
 import {statement} from './writes';
 
 const NOTE_LIMIT = 5_000;
-const READING_HOLE_NS = BigInt(READING_HOLE_SECONDS) * 1_000_000_000n;
+const ADJACENT_NS = BigInt(ADJACENT_READING_SECONDS) * 1_000_000_000n;
 interface Bound {
   id: bigint; member: bigint; at: bigint; clock: string; gameClock: string | null;
 }
@@ -108,7 +108,7 @@ function retainedAmount(detail: Record<string, unknown>, windows: Window[]): {am
     const next = measurement(reading);
     if (!previous || !next || next.at <= previous.at || next.level - previous.level <= FUEL_NOISE_LITERS) return {amount: 0, omitted: true};
     const from = previous.at, to = next.at;
-    if (to - from < READING_HOLE_NS && windows.some(({first, last}) => first.at <= from && to <= last.at)) amount += next.level - previous.level;
+    if (to - from < ADJACENT_NS && windows.some(({first, last}) => first.at <= from && to <= last.at)) amount += next.level - previous.level;
     else omitted = true;
     previous = next;
   }

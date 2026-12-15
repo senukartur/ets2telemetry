@@ -277,10 +277,10 @@ describe('ET-012d card, cluster and HUD containment observation', () => {
   const HERO = ['speed', 'gear', 'rpm', 'speed-limit'];
   const domOrder = (layout: string) => layout === 'hud' ? EXPECTED : [...HERO, ...EXPECTED.filter(id => !HERO.includes(id))];
   // The smoke pair shows seventeen sections and the fixed Hard Mode indicator.
-  const WINDOWS = {card: {width: 210, height: 337}, cluster: {width: 308, height: 233}, hud: {width: 224, height: 317}};
+  const WINDOWS = {card: {width: 210, height: 354}, cluster: {width: 308, height: 248}, hud: {width: 224, height: 334}};
   const ZOOM = 0.7;
-  const VIEWPORTS = {card: {width: 300, height: 481}, cluster: {width: 440, height: 333}, hud: {width: 320, height: 453}};
-  const RESERVED = {card: 480, cluster: 332, hud: 452};
+  const VIEWPORTS = {card: {width: 300, height: 506}, cluster: {width: 440, height: 354}, hud: {width: 320, height: 477}};
+  const RESERVED = {card: 504, cluster: 353, hud: 476};
   type LayoutName = keyof typeof WINDOWS;
   type Box = {left: number; top: number; width: number; height: number};
   interface Containment {layout?: string; sections?: string[]; roots?: number; indicators?: number; freshness?: string; viewport?: {innerWidth: number; innerHeight: number};
@@ -467,19 +467,19 @@ describe('ET-012d card, cluster and HUD containment observation', () => {
     expect(verifyLayoutContainment(valid, WINDOWS.cluster, RESERVED.cluster, ZOOM)).toBe(valid);
     expect(() => verifyLayoutContainment({...valid, outside: ['game-time']}, WINDOWS.cluster, RESERVED.cluster, ZOOM)).toThrow('Enabled overlay sections lie outside the overlay window');
     expect(() => verifyLayoutContainment({...valid, clipped: ['fuel']}, WINDOWS.cluster, RESERVED.cluster, ZOOM)).toThrow('Overlay section values are clipped by their rows');
-    // At zoom 0.7 the window is 440 CSS px wide and approximately 332.86 CSS px high. Allow one DIP of rounding plus half a CSS pixel.
+    // At zoom 0.7 the window is 440 CSS px wide and approximately 354.29 CSS px high. Allow one DIP of rounding plus half a CSS pixel.
     expect(zoomedViewportTolerance(ZOOM)).toBeCloseTo(1 / 0.7 + 0.5, 12);
-    for (const viewport of [{innerWidth: 439, innerHeight: 332}, {innerWidth: 441, innerHeight: 334}, {innerWidth: 440, innerHeight: 333}])
+    for (const viewport of [{innerWidth: 439, innerHeight: 353}, {innerWidth: 441, innerHeight: 355}, {innerWidth: 440, innerHeight: 354}])
       expect(verifyLayoutContainment({...valid, viewport}, WINDOWS.cluster, RESERVED.cluster, ZOOM), JSON.stringify(viewport)).toBeTruthy();
-    for (const viewport of [{innerWidth: 438, innerHeight: 330}, {innerWidth: 442, innerHeight: 330}, {innerWidth: 440, innerHeight: 330},
-      {innerWidth: 440, innerHeight: 335}, {innerWidth: 440, innerHeight: 271}, {innerWidth: 440, innerHeight: 249}])
+    for (const viewport of [{innerWidth: 438, innerHeight: 354}, {innerWidth: 442, innerHeight: 354}, {innerWidth: 440, innerHeight: 352},
+      {innerWidth: 440, innerHeight: 357}, {innerWidth: 440, innerHeight: 271}, {innerWidth: 440, innerHeight: 249}])
       expect(() => verifyLayoutContainment({...valid, viewport}, WINDOWS.cluster, RESERVED.cluster, ZOOM), JSON.stringify(viewport))
         .toThrow('The overlay window must have the reserved size');
     // Compare the viewport with Electron's applied size when it rounds the requested height by one or two DIPs.
-    const actual = verifyAppliedWindow(WINDOWS.cluster, {width: 308, height: 234});
-    for (const viewport of [{innerWidth: 440, innerHeight: 335}, {innerWidth: 440, innerHeight: 334}])
+    const actual = verifyAppliedWindow(WINDOWS.cluster, {width: 308, height: 249});
+    for (const viewport of [{innerWidth: 440, innerHeight: 356}, {innerWidth: 440, innerHeight: 355}])
       expect(verifyLayoutContainment({...valid, viewport}, actual, RESERVED.cluster, ZOOM), JSON.stringify(viewport)).toBeTruthy();
-    expect(() => verifyLayoutContainment({...valid, viewport: {innerWidth: 440, innerHeight: 333}}, verifyAppliedWindow(WINDOWS.cluster, {width: 308, height: 235}),
+    expect(() => verifyLayoutContainment({...valid, viewport: {innerWidth: 440, innerHeight: 355}}, verifyAppliedWindow(WINDOWS.cluster, {width: 308, height: 250}),
       RESERVED.cluster, ZOOM)).toThrow('The overlay window must have the reserved size');
     // At zoom 1 the CSS viewport is the DIP window, which getBounds can round up by one DIP: 300 x 360 and 301 x 361 pass
     // for a 300 x 360 window; one pixel short or two over fails.
@@ -492,16 +492,16 @@ describe('ET-012d card, cluster and HUD containment observation', () => {
   });
   it('accepts an applied window within one DIP below and two above the request and refuses any other', async () => {
     const {verifyAppliedWindow} = await import(observationModule);
-    // ET-071: the requested cluster is 308 x 233, so widths 307 to 310 and heights 232 to 235 pass.
-    for (const actual of [{width: 308, height: 233}, {width: 309, height: 234}, {width: 307, height: 235}, {width: 310, height: 232}])
+    // The cluster is 308 x 248, so widths 307 to 310 and heights 247 to 250 pass.
+    for (const actual of [{width: 308, height: 248}, {width: 309, height: 249}, {width: 307, height: 250}, {width: 310, height: 247}])
       expect(verifyAppliedWindow(WINDOWS.cluster, actual), JSON.stringify(actual)).toBe(actual);
-    for (const actual of [{width: 306, height: 233}, {width: 311, height: 233}, {width: 308, height: 231}, {width: 308, height: 236},
-      {width: Number.NaN, height: 233}, undefined])
+    for (const actual of [{width: 306, height: 248}, {width: 311, height: 248}, {width: 308, height: 246}, {width: 308, height: 251},
+      {width: Number.NaN, height: 248}, undefined])
       expect(() => verifyAppliedWindow(WINDOWS.cluster, actual), JSON.stringify(actual)).toThrow('The overlay window was not applied at the requested size');
   });
   it('requires the lowest section to end within the reserved height of the shown sections', async () => {
     const {verifyLayoutContainment} = await import(observationModule);
-    // A card row below the reserve of 480 CSS px but inside the 481 px window and its body.
+    // A card row below the reserve of 504 CSS px but inside the 506 px window and its body.
     const low = await observeLayout('card', {item: {'mandatory-break': {left: 10, top: VIEWPORTS.card.height - 18, width: 200, height: 18}}});
     expect(low).toMatchObject({outside: [], clipped: [], bottom: VIEWPORTS.card.height});
     expect(() => verifyLayoutContainment(low, WINDOWS.card, RESERVED.card, ZOOM)).toThrow('Overlay sections extend below the height the row model reserves');
@@ -510,9 +510,9 @@ describe('ET-012d card, cluster and HUD containment observation', () => {
     expect(lowIndicator).toMatchObject({outside: [], clipped: [], bottom: VIEWPORTS.card.height});
     expect(() => verifyLayoutContainment(lowIndicator, WINDOWS.card, RESERVED.card, ZOOM)).toThrow('Overlay sections extend below the height the row model reserves');
     const valid = await observeLayout('card');
-    expect(verifyLayoutContainment({...valid, bottom: 480}, WINDOWS.card, RESERVED.card, ZOOM)).toBeTruthy();
-    expect(verifyLayoutContainment({...valid, bottom: 480.005}, WINDOWS.card, RESERVED.card, ZOOM)).toBeTruthy();
-    for (const bottom of [480.02, Number.NaN]) expect(() => verifyLayoutContainment({...valid, bottom}, WINDOWS.card, RESERVED.card, ZOOM), String(bottom))
+    expect(verifyLayoutContainment({...valid, bottom: 504}, WINDOWS.card, RESERVED.card, ZOOM)).toBeTruthy();
+    expect(verifyLayoutContainment({...valid, bottom: 504.005}, WINDOWS.card, RESERVED.card, ZOOM)).toBeTruthy();
+    for (const bottom of [504.02, Number.NaN]) expect(() => verifyLayoutContainment({...valid, bottom}, WINDOWS.card, RESERVED.card, ZOOM), String(bottom))
       .toThrow('Overlay sections extend below the height the row model reserves');
     expect(() => verifyLayoutContainment(valid, WINDOWS.card, undefined, ZOOM)).toThrow('Overlay sections extend below the height the row model reserves');
   });
@@ -533,8 +533,8 @@ describe('ET-012d card, cluster and HUD containment observation', () => {
     const {verifyLayoutContainment} = await import(observationModule);
     const grown = await observeLayout('cluster', {clip: GROWN_PANEL}) as {surfaces: Record<string, unknown>[]};
     expect(() => verifyLayoutContainment(grown, WINDOWS.cluster, RESERVED.cluster, ZOOM)).toThrow('The overlay surface lies outside the overlay window');
-    // Even with the surface inside, the lowest row 345 below the panel's top exceeds the 332 reserve.
-    const inside = {...grown, surfaces: [{...grown.surfaces[0], inside: true}]};
+    // An inside surface can still report a row beyond the 353 px model reserve.
+    const inside = {...grown, bottom: 354, surfaces: [{...grown.surfaces[0], inside: true}]};
     expect(() => verifyLayoutContainment(inside, WINDOWS.cluster, RESERVED.cluster, ZOOM)).toThrow('Overlay sections extend below the height the row model reserves');
     // A 20 px margin above the card body leaves its lowest row below the root's reserve but within the body's reserve.
     const pushed = await observeLayout('card', {clip: {left: 0, top: 20, width: 300, height: VIEWPORTS.card.height - 20}, item: {'hard-mode': {left: 10, top: VIEWPORTS.card.height - 18, width: 200, height: 18}}});

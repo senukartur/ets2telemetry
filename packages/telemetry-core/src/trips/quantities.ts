@@ -7,7 +7,7 @@
 // Schema version 10, describes the stored columns.
 import {FUEL_NOISE_LITERS} from '../derived';
 import {READING_HOLE_SECONDS} from './accounting';
-import {gameDistanceStep} from './game-distance';
+import {ADJACENT_READING_SECONDS, gameDistanceStep} from './game-distance';
 import {matchesSavedEndpoint} from './saved-endpoint';
 
 export const QUANTITY_ENGINE_VERSION = 1;
@@ -129,17 +129,21 @@ export function advanceQuantities<R extends QuantityRun>(previous: QuantityPoint
   } else if (step.seconds >= READING_HOLE_SECONDS) {
     // ET-112 E4 and REG-008: distance bridges a hole only inside one recorder connection. A step across the hole that is
     // not continuous movement is also a jump, so the trip's odometer difference never covers it.
-    const moved = gameDistanceStep(e, anchor, step.seconds);
+    const moved = gameDistanceStep(e, anchor, step.seconds, step.linked ? 0 : step.seconds);
     if (step.linked && moved.kind === 'continuous') { credit(moved.meters); flags |= F.distanceBridged; }
     else { run = 'new'; flags |= F.distanceHole | (moved.kind === 'continuous' ? 0 : F.distanceJump); }
     flags |= F.fuelHole;
   } else {
-    const moved = gameDistanceStep(e, anchor, step.seconds);
+    const moved = gameDistanceStep(e, anchor, step.seconds, step.linked ? 0 : step.seconds);
     if (moved.kind === 'continuous') credit(moved.meters);
     else if (moved.kind === 'discontinuity' && moved.cause === 'odometer-regressed') restore('member');
     else { run = 'new'; flags |= F.distanceJump; }
-    // A decrease adds, an increase within the noise band is subtracted, and a refuel adds nothing.
-    if (!cut && !unproven) { if (fuelDelta > FUEL_NOISE_LITERS) flags |= F.fuelRefuelExcluded; else consume(); }
+    // A decrease adds, an increase within the noise band is subtracted, and a refuel adds nothing. A refuel between
+    // readings that are not adjacent hides the consumption before it, so it breaks fuel as a hole does.
+    if (!cut && !unproven) {
+      if (fuelDelta <= FUEL_NOISE_LITERS) consume();
+      else flags |= F.fuelRefuelExcluded | (step.seconds >= ADJACENT_READING_SECONDS ? F.fuelHole : 0);
+    }
   }
   if (step.kind === 'running' && step.linked) flags |= F.linked;
   return {point: {anchor, distanceM: distance, fuelUsedL: fuel, flags}, run, cut, unproven, savePoint,

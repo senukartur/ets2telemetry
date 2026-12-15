@@ -17,17 +17,17 @@ vi.mock('@/components/ui/badge', () => ({
   Badge: ({variant, children, ...props}: {variant?: string; children?: React.ReactNode}) => React.createElement('span', {...props, 'data-variant': variant}, children)
 }));
 
-const ROUTES = ['live', 'hardMode', 'journal', 'settings', 'account'] as const satisfies readonly ShellRoute[];
-const nav = (route: ShellRoute, language: AppLanguage) => renderToStaticMarkup(React.createElement(SidebarNav, {route, language, onNavigate: () => undefined}));
+const ROUTES = ['live', 'hardMode', 'journal', 'account', 'settings'] as const satisfies readonly ShellRoute[];
+const nav = (route: ShellRoute, language: AppLanguage, qualification: boolean) => renderToStaticMarkup(React.createElement(SidebarNav, {route, language, qualification, onNavigate: () => undefined}));
 const chips = {connection: {text: 'ETS2 · Single-player', tone: 'ok'}, plugin: {text: 'Plugin 2/2', tone: 'ok'}, hardMode: {text: 'Hard Mode 10/13', tone: 'warn'}} as const;
 const bar = (route: ShellRoute, language: AppLanguage, sync?: React.ReactNode) => renderToStaticMarkup(React.createElement(TopBar, {route, language, ...chips}, sync));
 
 it.each([
-  ['en', ['Drive', 'Application', 'Company'], ['Live', 'Hard Mode', 'Journal', 'Settings', 'Account &amp; sync']],
-  ['ru', ['Вождение', 'Программа', 'Компания'], ['Сейчас', 'Hard Mode', 'Журнал', 'Настройки', 'Аккаунт и синхронизация']]
-] as const)('groups the sidebar into three labelled sections with wrapping labels in %s', (language, groups, labels) => {
+  ['en', ['Drive', 'Company', 'Application'], ['Live', 'Hard Mode', 'Journal', 'Account &amp; sync', 'Settings'], 'My qualification'],
+  ['ru', ['Вождение', 'Компания', 'Программа'], ['Сейчас', 'Hard Mode', 'Журнал', 'Аккаунт и синхронизация', 'Настройки'], 'Моя квалификация']
+] as const)('groups the sidebar with Settings last in %s', (language, groups, labels, qualificationLabel) => {
   for (const route of ROUTES) {
-    const html = nav(route, language);
+    const html = nav(route, language, false);
     expect([...html.matchAll(/<p class="yu-nav-group"[^>]*>([^<]+)<\/p>/g)].map(match => match[1])).toEqual(groups);
     expect([...html.matchAll(/data-testid="(tab-[a-zA-Z]+)"/g)].map(match => match[1])).toEqual(ROUTES.map(id => `tab-${id}`));
     // Each label sits in its own span, the element the stylesheet lets wrap; the icon is decorative.
@@ -37,6 +37,11 @@ it.each([
     expect(html).toMatch(new RegExp(`aria-current="page"[^>]*data-testid="tab-${route}"`));
     expect(html.match(/<svg[^>]*aria-hidden="true"/g)).toHaveLength(5);
   }
+  const withQualification = nav('qualification', language, true);
+  expect([...withQualification.matchAll(/data-testid="(tab-[a-zA-Z]+)"/g)].map(match => match[1])).toEqual([
+    'tab-live', 'tab-hardMode', 'tab-journal', 'tab-account', 'tab-qualification', 'tab-settings'
+  ]);
+  expect(withQualification).toContain(`<span class="yu-nav-label">${qualificationLabel}</span>`);
 });
 
 it.each([

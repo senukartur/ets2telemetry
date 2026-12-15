@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {readFile, readdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import type {DurableSink, SinkResult} from '../../apps/desktop/src/durable-sink';
+import type {DurableSink, RecorderSavepoint, SinkResult} from '../../apps/desktop/src/durable-sink';
 import {EmergencyDelivery} from '../../apps/desktop/src/emergency-delivery';
 import {EmergencyJournal, EmergencyJournalFull, type EmergencyEntry} from '../../apps/desktop/src/emergency-journal';
 import type {StorageClient} from '../../packages/storage/src/client';
@@ -297,4 +297,49 @@ it('bounds the intake backlog and accepts retransmission once the writer catches
     release.resolve();
     await delivery.stop();
   }
+});
+
+it.each([
+  {failure: 'TIMEOUT', accepted: true, opened: 1, resumed: 1},
+  {failure: 'TIMEOUT', accepted: false, opened: 2, resumed: 1},
+  {failure: 'TRIP_ORDER_VIOLATION', accepted: true, opened: 2, resumed: 0},
+  {failure: 'exception', accepted: true, opened: 2, resumed: 0},
+  {failure: 'unlink', accepted: true, opened: 1, resumed: 1}
+] as const)('continues a replaced recorder only after a storage outage that storage confirms ($failure, accepted=$accepted)', async ({failure, accepted, opened, resumed}) => {
+  const [first, next] = frames();
+  if (next.message.kind !== 'event') throw new Error('Expected authored event');
+  const journal = new EmergencyJournal(resources.directory, first.welcome.source.origin);
+  const drained = deferred(), consume = journal.consume.bind(journal);
+  let consumed = 0;
+  vi.spyOn(journal, 'consume').mockImplementation(async name => {
+    // The event is stored, but its journal file cannot be removed yet.
+    if (failure === 'unlink' && consumed === 1 && commit.mock.calls.length === 1) throw Object.assign(new Error('synthetic EBUSY'), {code: 'EBUSY', syscall: 'unlink'});
+    await consume(name);
+    if (++consumed === 2) drained.resolve();
+  });
+  const savepoint = {} as RecorderSavepoint;
+  const openSession = vi.fn(() => ok({committedThroughEventSeq: '0'})), resume = vi.fn(() => ok(accepted));
+  const commit = vi.fn<DurableSink['commit']>(() => ok({status: 'committed', committedThroughEventSeq: '1'}));
+  if (failure !== 'unlink') commit.mockImplementationOnce(() => failure === 'exception' ? Promise.reject(new Error('synthetic exception'))
+    : Promise.resolve({ok: false, error: {code: failure, retryable: false, message: 'synthetic failure'}}));
+  let client = {} as StorageClient;
+  const delivery = new EmergencyDelivery(journal, () => client, () => ({openSession, commit, resume, savepoint: () => savepoint,
+    checkpoint: () => ok(undefined), observe: () => ({ok: true, value: undefined})}), () => undefined, () => undefined, (event, facts) => {
+    if (event !== 'EMERGENCY_JOURNAL_REPLAY_WAIT') return;
+    expect(facts).toEqual({code: failure === 'exception' || failure === 'unlink' ? 'IO_ERROR' : failure});
+    // The replacement worker opens once the failed attempt has settled.
+    client = {} as StorageClient;
+    setImmediate(() => delivery.storageChanged());
+  });
+  try {
+    await delivery.start();
+    const source = delivery.connect(first.welcome, {current: () => true, close: vi.fn(), write: vi.fn()});
+    source.checkpoint(first.checkpoint, 1);
+    source.enqueue({firstEventSeq: '1', lastEventSeq: '1'}, next.message, 2);
+    await drained.promise;
+    expect(openSession).toHaveBeenCalledTimes(opened);
+    expect(resume).toHaveBeenCalledTimes(resumed);
+    if (resumed) expect(resume).toHaveBeenCalledWith(savepoint, next.message);
+    expect(commit).toHaveBeenCalledTimes(2);
+  } finally { await delivery.stop(); }
 });

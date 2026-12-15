@@ -583,7 +583,7 @@ function journalReceipt(path: (string | number)[] = [], replacement?: Json): str
       pagingSamples: {kinds: ['sample'], firstSpeed: '72 km/h', nextOnSecond: true},
       filters: {none: [trip(5), trip(4), trip(3)], noneNext: false, partial: 41, partialNext: false},
       restartLauncherExit: 0, files: {magic: 'SQLite format 3', applicationId: 1163154226, userVersion: 13, sidecars: [], syntheticBackups: false},
-      exportNoteShown: true, exportsSaved: true, exportCancelledWritesNothing: true, exportTargetRefused: true, dataFolderUnchanged: true,
+      exportNoteAbsent: true, exportsSaved: true, exportCancelledWritesNothing: true, exportTargetRefused: true, dataFolderUnchanged: true,
       exportFolder: ['delivered.json', 'paging.json'],
       pagingExport: {events: 105, firstEvent: '1', lastEvent: '105', intervals: 104, samples: 3600, snapshot: true, outcome: 'open'},
       deliveredExport: {bounds: {committedThroughEventSeq: '29', lastSampleId: '4', lastIntervalId: null, snapshot: false},
@@ -656,7 +656,7 @@ function journalCases() {
       numbers: 'int64' as const, code: 0, available: true, reason: 'JOURNAL_RESULT_INCOMPLETE_OR_INVALID'},
     // ET-016 PR-5 trip export, additive.
     invalid('export flag missing', ['journal', 'exportsSaved']),
-    invalid('uninstall note not shown', ['journal', 'exportNoteShown'], false),
+    invalid('uninstall note still shown', ['journal', 'exportNoteAbsent'], false),
     invalid('data folder changed by a refused export', ['journal', 'dataFolderUnchanged'], false),
     invalid('partial file left in the export folder', ['journal', 'exportFolder'], ['delivered.json', 'paging.json', 'paging.json.0badc0de.partial']),
     invalid('cancelled export wrote a file', ['journal', 'exportFolder'], ['cancelled.json', 'delivered.json', 'paging.json']),

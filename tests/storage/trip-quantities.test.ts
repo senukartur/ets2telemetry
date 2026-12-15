@@ -154,6 +154,21 @@ it.each([
   expect(history.filter(interval => interval.cause === 'refuel').map(interval => interval.detail?.addedLiters))
     .toEqual([discarded - before, after - loaded, after - loaded, 42]);
 });
+// The adjacency of refill readings is its own 5 s rule, shorter than a reading hole: at one pump the level rises 10 L over
+// 4 s and 20 L over the next 5 s. Only the first step is measured; the second is omitted.
+it('measures a refill step under 5 s and omits one of 5 s, both shorter than a reading hole', async () => {
+  const storage = await ws.open(), member = openMember(storage, 'A', 'root', []);
+  const levels: [number, number][] = [[0, 100], [4, 110], [9, 130]];
+  for (const [t, fuelL] of levels) {
+    const reading = s(t, {odometerM: 1_000, x: 0, speedMps: 0, fuelL});
+    ok(storage.appendSamples(member.script.session, [sampleOf(member, reading, true)], {uniqueSeconds: true}));
+    member.previous = reading;
+  }
+  ok(storage.commitEvent({message: member.script.event(r.fined()), effects: [{kind: 'completeness.add', interval: {kind: 'discontinuity', tripUuid: member.uuid, detail: {
+    annotation: true, cause: 'refuel', powertrain: 'diesel', addedLiters: 30, atMonotonicNs: ns(4),
+    readingClock: member.script.clockId, readingGameClock: GAME_CLOCK_1, refuelReadings: levels.map(([t, level]) => [ns(t), level])}}}]}));
+  expect(validateJournalTripDetail(ok(storage.journalTrip(member.uuid))).refuels).toEqual({dieselL: 10, electricKWh: 0, omitted: true});
+});
 
 describe('Journal refill verification limits', () => {
   function markRefill(storage: Storage, member: Member) {
@@ -439,12 +454,16 @@ describe('REG-008 engine 1 corpus recorded live and reconstructed', () => {
   // right after its snapshot, so that reading can reach storage before its `simulation.started` event. Either order is
   // 0.2 s of running time, no reading hole: both quantities stay complete, and the reconstruction equals the live head.
   const shortDrive: QuantityExpectation = {distanceM: 42, distance: 'complete', fuelUsedL: 0.02, fuel: 'complete', flags: [], cut: false};
-  // T17: when A instead drives 10 s (200 m on 0.1 L) without a reading before the pause, the step is a reading hole in
-  // either order. The odometer difference 1240 - 1000 m keeps the trip distance complete; fuel across the hole is not counted.
+  // When A instead drives 10 s (200 m on 0.1 L) without a reading before the pause, as a game that renders no frames, the
+  // step is still ordinary in either order: 20 + 200 + 20 m and 0.01 + 0.1 + 0.01 L, both complete.
+  const stalledDrive: QuantityExpectation = {distanceM: 240, distance: 'complete', fuelUsedL: 0.12, fuel: 'complete', flags: [], cut: false};
+  // T17: 70 s of such driving (1400 m on 0.7 L) is a reading hole in either order. The odometer difference 2440 - 1000 m
+  // keeps the trip distance complete; fuel across the hole is not counted.
   const longDrive: QuantityExpectation = {distanceM: 40, distance: 'partial', fuelUsedL: 0.02, fuel: 'partial', flags: ['distanceHole', 'fuelHole'], cut: false,
-    trip: {distanceM: 240, distance: 'complete'}};
+    trip: {distanceM: 1440, distance: 'complete'}};
   it.each([
-    ['start first', 0.2, shortDrive], ['reading first', 0.2, shortDrive], ['start first', 10, longDrive], ['reading first', 10, longDrive]
+    ['start first', 0.2, shortDrive], ['reading first', 0.2, shortDrive], ['start first', 10, stalledDrive], ['reading first', 10, stalledDrive],
+    ['start first', 70, longDrive], ['reading first', 70, longDrive]
   ] as const)('counts only the running time around a pause when the resumed reading is stored %s, %s s after the last reading', async (order, drive, expected) => {
     const storage = await ws.open(), a = openMember(storage, 'A', 'root', []);
     const append = (reading: QuantityReading) => { ok(storage.appendSamples(a.script.session, [sampleOf(a, reading, true)], {uniqueSeconds: true})); a.previous = reading; };
@@ -456,7 +475,7 @@ describe('REG-008 engine 1 corpus recorded live and reconstructed', () => {
     append(s(0));
     append(s(1));
     lifecycle(r.paused(), 1 + drive, 'paused');
-    const odometerM = drive === 10 ? 1220 : 1022, fuelL = drive === 10 ? 399.89 : 399.99;
+    const [odometerM, fuelL] = drive === 70 ? [2420, 399.29] : drive === 10 ? [1220, 399.89] : [1022, 399.99];
     const resumed = s(173, {odometerM, x: odometerM - 1000, fuelL, linked: false});
     if (order === 'start first') { lifecycle(r.started(), 172.994, 'running'); append(resumed); }
     else { append(resumed); lifecycle(r.started(), 172.994, 'running'); }
@@ -464,7 +483,7 @@ describe('REG-008 engine 1 corpus recorded live and reconstructed', () => {
     expectJournal(storage, a.uuid, expected);
     const found = ledger(storage, a.uuid);
     expectLedger(found, expected);
-    expect(found.annotations).toEqual(drive === 10
+    expect(found.annotations).toEqual(drive === 70
       ? [{annotation: true, cause: 'accounting-chain-break', version: 2, engine: 1, distanceFlags: F.distanceHole, fuelFlags: F.fuelHole}] : []);
   });
   it('Q1 at storage level: a reading without predecessor and with a coalesced-snapshot reset is an ordinary step without annotation', async () => {
@@ -595,7 +614,7 @@ describe('REG-003/005/006/014 engine 1 storage lifecycle', () => {
     expect(found.facts).toEqual(accounting);
     expect(found.summary).toEqual(accounting);
   });
-  // A delivered trip whose readings stopped for 8 s mid-trip without the recorder link, as after a reconnect: the upload
+  // A delivered trip whose readings stopped for 60 s mid-trip without the recorder link, as after a reconnect: the upload
   // carries the whole odometer difference 1220 - 1000 m as complete, not the 60 m before the hole as partial.
   it('uploads the odometer difference across a reading hole as complete distance', async () => {
     gameOrigin = true;
@@ -912,7 +931,7 @@ describe('ET-112g2 a legacy engine-0 group recalculated with engine 1', () => {
   });
   // B records with engine 1 in its own group until its proof joins it to A's engine-0 group, where nothing is spliced.
   // A: 1000 to 1060 m on 0.03 L, stopping at its save point. B starts there (the junction continues), drives 20 m on
-  // 10 ml, then after an 8 s hole without the recorder link at 1240 m (both quantities break, hole bits) drives 20 m on
+  // 10 ml, then after a 60 s hole without the recorder link at 1240 m (both quantities break, hole bits) drives 20 m on
   // 10 ml more with its joining reading: 80 + 20 = 100 m and 0.04 + 0.01 = 0.05 L, both partial.
   it('annotates a joined engine-1 member\'s own break once when its engine-0 group is recalculated', async () => {
     let storage = await ws.open({accountingEngine: 0});
@@ -922,7 +941,7 @@ describe('ET-112g2 a legacy engine-0 group recalculated with engine 1', () => {
     storage = await ws.open();
     const later = openMember(storage, 'B', 'pre-join', []);
     const readings = [s(0, {member: 'B', odometerM: 1060, fuelL: 399.97, x: 60, speedMps: 0, linked: false}), s(1, {member: 'B', odometerM: 1080, fuelL: 399.96, x: 80}),
-      s(9, {member: 'B', odometerM: 1240, fuelL: 399.95, x: 240, linked: false}), s(10, {member: 'B', odometerM: 1260, fuelL: 399.94, x: 260})];
+      s(9, {member: 'B', t: 61, odometerM: 1240, fuelL: 399.95, x: 240, linked: false}), s(10, {member: 'B', t: 62, odometerM: 1260, fuelL: 399.94, x: 260})];
     readings.forEach((reading, index) => {
       ok(storage.appendSamples(later.script.session, [sampleOf(later, reading, index === readings.length - 1)], {uniqueSeconds: true}));
       later.previous = reading;

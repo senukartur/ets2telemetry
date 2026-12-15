@@ -44,7 +44,10 @@ export class QualificationService {
       const activeJob=live?.source.game===game&&live.state.configuration.job.available;
       if(this.#states[game].activeJob!==activeJob)this.#emit(game,{activeJob});
     }
-    if((resumed||transition==='trip-started')&&live?.state.simulation==='running'&&live.state.configuration.job.available)this.#requestPreview(active,live);
+    if((resumed||transition==='trip-started'||transition==='trailer-configured')&&
+      live?.state.simulation==='running'&&live.state.configuration.job.available){
+      this.#requestPreview(active,live);
+    }
   }
   #requestPreview(active:Active,live:QualificationLive):void{
     active.previewRequest={source:qualificationSourceKey(live),retried:false};

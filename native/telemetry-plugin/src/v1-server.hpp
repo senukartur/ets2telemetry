@@ -61,6 +61,8 @@ class Server final {
   // the channel. Moving the channel to the same eventSeq reaches the end of the range; moving only the store provokes
   // the invariant violation that retires the endpoint.
   bool skip_store_for_test(std::uint64_t next) noexcept;
+  // Force kernel backpressure with small, deterministic inputs before starting the worker.
+  void small_pipe_for_test() noexcept { outbound_bytes_ = 65540; }
 #endif
 
  private:
@@ -91,7 +93,9 @@ class Server final {
   transport::CancelWindow cancel_window_;
 
   sdk::Adapter& adapter_; const Origin origin_;
+  DWORD outbound_bytes_ = 1024 * 1024;
   std::unique_ptr<EventChannel> channel_; std::unique_ptr<EventStore> store_; std::optional<Encoder> encoder_;
+  bool legacy_client_ = false;
   WelcomeInfo welcome_{};
   std::string plugin_session_id_;
   std::thread worker_; transport::Handle stop_event_;
