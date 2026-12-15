@@ -1,7 +1,7 @@
 import {afterEach, expect, it, vi} from 'vitest';
 import {GameSourceCoordinator} from '../../apps/desktop/src/game-source-coordinator';
 import {resolveSourceMode} from '../../apps/desktop/src/source-mode';
-import {NativeDiscoveryError} from '../../apps/desktop/src/native-game-discovery';
+import {NativeDiscoveryError, parseDiscoveryReceipt} from '../../apps/desktop/src/native-game-discovery';
 import type {Game, GameDiscovery, GameTarget} from '../../apps/desktop/src/native-game-discovery';
 import type {BrokerProtocol} from '../../apps/desktop/src/native-pipe-client';
 
@@ -50,7 +50,7 @@ it.each(['game', 'ets2'] as const)('recovers %s after a crash interrupts discove
   f.coordinator.select({kind: 'game', selection}, broker); await settle();
   f.coordinator.observe('v1', {status: 'disconnected', reason: 'Source closed'});
   f.coordinator.observe('v0', {status: 'disconnected', reason: 'Source closed'});
-  f.discover.mockResolvedValueOnce(availability(old)).mockRejectedValueOnce(new Error('Incomplete discovery receipt'));
+  f.discover.mockResolvedValueOnce(availability(old)).mockRejectedValueOnce(new NativeDiscoveryError('Discovery rejected', false));
   await vi.advanceTimersByTimeAsync(250);
   expect(f.publish).toHaveBeenLastCalledWith('waiting', 'Game discovery failed; retrying');
   expect(f.attach).toHaveBeenCalledTimes(1);
@@ -68,16 +68,32 @@ it.each(['game', 'ets2'] as const)('recovers %s after a crash interrupts discove
   expect(f.attach).toHaveBeenLastCalledWith('ets2', restarted);
   expect(f.discover.mock.calls.slice(4).map(call => call[1])).toEqual(['v0', 'v1', 'v0', 'v1']);
 });
-it('keeps rejecting failed discovery scans on bounded backoff until stopped', async () => {
-  const f = fixture();
-  f.discover.mockRejectedValue(new Error('Invalid discovery receipt'));
-  f.coordinator.select({kind: 'game', selection: 'game'}, broker);
-  await vi.advanceTimersByTimeAsync(250 + 500 + 1000 + 2000 + 4000 + 4000);
-  expect(f.discover).toHaveBeenCalledTimes(7);
+it.each(['initial', 'recovery'] as const)('rejects malformed protocol markers during %s discovery without retrying', async phase => {
+  const f = fixture(availability(target()));
+  if (phase === 'recovery') {
+    f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();
+    f.coordinator.observe('v1', {status: 'disconnected', reason: 'Source ended (plugin-shutdown)'});
+    f.attach.mockClear();
+  }
+  f.discover.mockImplementationOnce(() => Promise.resolve(parseDiscoveryReceipt({type: 'discovery', schemaVersion: 1, protocolMajor: 1, games: availability()}, 'v0')));
+  if (phase === 'initial') f.coordinator.select({kind: 'game', selection: 'game'}, broker);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(f.publish).toHaveBeenLastCalledWith('incompatible', 'Game discovery rejected');
   expect(f.attach).not.toHaveBeenCalled();
-  await f.coordinator.stop();
+});
+it('retries empty rejections after losing a game but resets recovery on explicit selection', async () => {
+  const f = fixture(availability(target()));
+  f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();
+  f.coordinator.observe('v1', {status: 'disconnected', reason: 'Source ended (plugin-shutdown)'});
+  f.discover.mockClear().mockRejectedValue(new NativeDiscoveryError('Discovery rejected', false));
+  await vi.advanceTimersByTimeAsync(250 + 500 + 1000 + 2000 + 4000 + 4000);
+  expect(f.discover).toHaveBeenCalledTimes(6);
+  expect(f.publish).toHaveBeenLastCalledWith('waiting', 'Game discovery failed; retrying');
+  f.coordinator.select({kind: 'game', selection: 'ats'}, broker); await settle();
+  expect(f.publish).toHaveBeenLastCalledWith('incompatible', 'Game discovery rejected');
   await vi.advanceTimersByTimeAsync(4000);
   expect(f.discover).toHaveBeenCalledTimes(7);
+  expect(f.attach).toHaveBeenCalledTimes(1);
 });
 it('retires terminal sessions and binds a restarted game to its new plugin session', async () => {
   const f = fixture(availability(target())); f.coordinator.select({kind: 'game', selection: 'game'}, broker); await settle();

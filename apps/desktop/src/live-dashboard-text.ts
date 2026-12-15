@@ -137,7 +137,8 @@ export function connectionReasonText(reason: string, language: AppLanguage = 'en
   if (reason === 'Game discovery failed; retrying') return strings.sourceDiscoveryRetry;
   if (reason === 'Multiple game instances are ambiguous') return strings.sourceAmbiguous;
   if (reason.includes('target mismatch')) return strings.sourceMismatch;
-  if (reason === 'Game attachment failed' || reason === 'Native source authority or transport failed' || reason === 'Verified native game pipe client is not configured') return strings.sourceRejected;
+  if (reason === 'Game discovery rejected' || reason === 'Game attachment failed' || reason === 'Native source authority or transport failed' ||
+      reason === 'Verified native game pipe client is not configured') return strings.sourceRejected;
   return reason;
 }
 export function gameConnectionText(live: LiveTelemetry | undefined, language: AppLanguage = 'en'): string {
