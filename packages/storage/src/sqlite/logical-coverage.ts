@@ -172,11 +172,40 @@ export function cleanLoadWindow(db: Database.Database, row: Row, requireStarted 
   if (!Number.isSafeInteger(proof.loadGeneration) || proof.loadGeneration! < 1 || payload.occurred.simulation !== 'paused') return false;
   const started = get(db, "SELECT id FROM events WHERE plugin_session_id=? AND id>? AND type='simulation.started' ORDER BY id LIMIT 1", row.plugin_session_ref, event.id);
   if (requireStarted && !started) return false;
-  const forbidden = get(db, "SELECT id FROM events WHERE plugin_session_id=? AND id<? AND (type LIKE 'job.%' OR type IN ('player.use.ferry','player.use.train')) LIMIT 1", row.plugin_session_ref, event.id);
+  // A clear before any other job event only says that no job is loaded yet: protocol 1.7 stores the clears a game session
+  // starts with, and earlier minors lose them as the gap 1-2 below.
+  const forbidden = get(db, "SELECT id FROM events WHERE plugin_session_id=? AND id<? AND (type LIKE 'job.%' AND type<>'job.cleared' OR type IN ('player.use.ferry','player.use.train')) LIMIT 1", row.plugin_session_ref, event.id);
   if (forbidden) return false;
   const gaps = db.prepare('SELECT first_event_seq,last_event_seq FROM event_gaps WHERE plugin_session_ref=? ORDER BY id LIMIT 2').all(row.plugin_session_ref) as Row[];
   return gaps.length === 0 || gaps.length === 1 && event.event_seq === '00000000000000000003'
     && gaps[0].first_event_seq === '00000000000000000001' && gaps[0].last_event_seq === '00000000000000000002';
+}
+/** The group's member before `row` that the same plugin session closed as `reason` without an outcome; the proof of `row` must have the group's scope. */
+function closedPredecessor(db: Database.Database, row: Row, reason: string): {uuid: string; closedBy: string; proof: Row} | null {
+  const membership = get(db, 'SELECT m.logical_ref,m.proof_json,l.profile_scope FROM logical_memberships m JOIN logical_trips l ON l.id=m.logical_ref WHERE m.trip_ref=?', row.id);
+  if (typeof membership?.proof_json !== 'string' || typeof membership.profile_scope !== 'string') return null;
+  const proof = JSON.parse(membership.proof_json) as Row;
+  if (proof.scope !== membership.profile_scope) return null;
+  const previous = get(db, 'SELECT t.* FROM logical_memberships m JOIN trips t ON t.id=m.trip_ref WHERE m.logical_ref=? AND m.trip_ref<? ORDER BY m.trip_ref DESC LIMIT 1',
+    membership.logical_ref, row.id);
+  return previous && previous.plugin_session_ref === row.plugin_session_ref && previous.closed_by_session_ref === row.plugin_session_ref && previous.outcome === 'none'
+    && previous.close_reason === reason && typeof previous.closed_by_event_seq === 'string' && typeof previous.trip_uuid === 'string'
+    ? {uuid: previous.trip_uuid, closedBy: previous.closed_by_event_seq, proof} : null;
+}
+/**
+ * The stored sequence number of the pause that holds the event position `n`, or null. Every event between them is stored
+ * without a gap and has one of the `allowed` types.
+ */
+function pauseBefore(db: Database.Database, row: Row, n: string, allowed: ReadonlySet<string>): string | null {
+  // The lookup reads at most the 65 events before N; an older pause is rejected by the window bound below anyway.
+  const floor = BigInt(n) > 65n ? (BigInt(n) - 65n).toString().padStart(20, '0') : '00000000000000000000';
+  const pause = get(db, `SELECT event_seq,type FROM events WHERE plugin_session_id=? AND event_seq<? AND event_seq>=? AND type IN ('simulation.started','simulation.paused')
+    ORDER BY event_seq DESC LIMIT 1`, row.plugin_session_ref, n, floor);
+  if (pause?.type !== 'simulation.paused' || typeof pause.event_seq !== 'string') return null;
+  const p = pause.event_seq, between = BigInt(n) - BigInt(p) - 1n;
+  const window = db.prepare('SELECT type FROM events WHERE plugin_session_id=? AND event_seq>? AND event_seq<? ORDER BY event_seq LIMIT 65').all(row.plugin_session_ref, p, n) as Row[];
+  if (between > 64n || BigInt(window.length) !== between || window.some(event => !allowed.has(String(event.type)))) return null;
+  return get(db, 'SELECT id FROM event_gaps WHERE plugin_session_ref=? AND last_event_seq>=? AND first_event_seq<=? LIMIT 1', row.plugin_session_ref, p, n) ? null : p;
 }
 const ALLOWED_IN_PAUSE = new Set(['job.configured', 'truck.configured', 'trailer.configured', 'timers.restart']);
 /**
@@ -191,31 +220,39 @@ export function pausedReconnect(db: Database.Database, row: Row, requireStarted 
   if (row.opened_by !== 'checkpoint' || row.opened_event_ref !== null) return null;
   const n = get(db, "SELECT checkpoint_next_event_seq FROM job_configurations WHERE id=? AND plugin_session_ref=? AND source='checkpoint'", row.job_configuration_ref, row.plugin_session_ref)
     ?.checkpoint_next_event_seq;
-  const membership = get(db, 'SELECT m.logical_ref,m.proof_json,l.profile_scope FROM logical_memberships m JOIN logical_trips l ON l.id=m.logical_ref WHERE m.trip_ref=?', row.id);
-  if (typeof n !== 'string' || typeof membership?.proof_json !== 'string' || typeof membership.profile_scope !== 'string'
-    || (JSON.parse(membership.proof_json) as Row).scope !== membership.profile_scope) return null;
-  const previous = get(db, 'SELECT t.* FROM logical_memberships m JOIN trips t ON t.id=m.trip_ref WHERE m.logical_ref=? AND m.trip_ref<? ORDER BY m.trip_ref DESC LIMIT 1',
-    membership.logical_ref, row.id);
-  if (!previous || previous.plugin_session_ref !== row.plugin_session_ref || previous.closed_by_session_ref !== row.plugin_session_ref || previous.outcome !== 'none'
-    || previous.close_reason !== 'discontinuity' || typeof previous.closed_by_event_seq !== 'string' || typeof previous.trip_uuid !== 'string') return null;
+  const previous = closedPredecessor(db, row, 'discontinuity');
+  if (typeof n !== 'string' || !previous) return null;
   const next = BigInt(n).toString(), notes = db.prepare('SELECT kind,detail_json FROM completeness_intervals WHERE trip_ref=? ORDER BY id LIMIT 8').all(row.id) as Row[];
   const details = notes.map(note => ({kind: note.kind, detail: typeof note.detail_json === 'string' ? JSON.parse(note.detail_json) as Row : {}}))
     .filter(({detail}) => detail.source === 'checkpoint' && detail.nextEventSeq === next);
   if (details.filter(({kind, detail}) => kind === 'not-connected' && detail.cause === 'late-attach').length !== 1
     || details.filter(({kind, detail}) => kind === 'discontinuity' && detail.cause === 'discontinuity' && detail.decision === 'not-merged'
-      && detail.continuationOf === previous.trip_uuid).length !== 1) return null;
-  // The lookup reads at most the 65 events before N; an older pause is rejected by the window bound below anyway.
-  const floor = BigInt(n) > 65n ? (BigInt(n) - 65n).toString().padStart(20, '0') : '00000000000000000000';
-  const pause = get(db, `SELECT event_seq,type FROM events WHERE plugin_session_id=? AND event_seq<? AND event_seq>=? AND type IN ('simulation.started','simulation.paused')
-    ORDER BY event_seq DESC LIMIT 1`, row.plugin_session_ref, n, floor);
-  if (pause?.type !== 'simulation.paused' || typeof pause.event_seq !== 'string') return null;
-  const p = pause.event_seq, between = BigInt(n) - BigInt(p) - 1n;
-  const window = db.prepare('SELECT type FROM events WHERE plugin_session_id=? AND event_seq>? AND event_seq<? ORDER BY event_seq LIMIT 65').all(row.plugin_session_ref, p, n) as Row[];
-  if (between > 64n || BigInt(window.length) !== between || window.some(event => !ALLOWED_IN_PAUSE.has(String(event.type)))
-    || !(p < previous.closed_by_event_seq && previous.closed_by_event_seq < n)) return null;
-  if (get(db, 'SELECT id FROM event_gaps WHERE plugin_session_ref=? AND last_event_seq>=? AND first_event_seq<=? LIMIT 1', row.plugin_session_ref, p, n)) return null;
+      && detail.continuationOf === previous.uuid).length !== 1) return null;
+  const p = pauseBefore(db, row, n, ALLOWED_IN_PAUSE);
+  if (p === null || !(p < previous.closedBy && previous.closedBy < n)) return null;
   if (requireStarted && get(db, 'SELECT type FROM events WHERE plugin_session_id=? AND event_seq=?', row.plugin_session_ref, n)?.type !== 'simulation.started') return null;
-  return {continuationOf: previous.trip_uuid, nextEventSeq: next};
+  return {continuationOf: previous.uuid, nextEventSeq: next};
+}
+const ALLOWED_IN_RELOAD = new Set(['job.cleared', 'job.configured', 'truck.cleared', 'truck.configured', 'trailer.cleared', 'trailer.configured', 'source.gameMode']);
+/**
+ * A load through the main menu within one plugin session (docs/trips.md): the recording `row`, with a proof of its
+ * group's scope from after the load, opened at the paused timer reset of the load, which closed the group's previous
+ * member after its job was cleared and configured again. Every event from the pause to the reset is stored without a gap and only clears or
+ * configures the job, truck and trailers; only the game mode can follow before the start, which `requireStarted` demands.
+ * Returns the continued recording's UUID and the decimal sequence number of the game-time regression that ends the load,
+ * null without one; or null.
+ */
+export function menuReload(db: Database.Database, row: Row, requireStarted = true): {continuationOf: string; regression: string | null} | null {
+  if (row.opened_by !== 'event' || row.opened_event_ref === null) return null;
+  const opened = get(db, `SELECT e.event_seq,e.occurred_monotonic_ns,c.clock_uuid FROM events e JOIN clocks c ON c.id=e.source_clock_ref
+    WHERE e.id=? AND e.plugin_session_id=? AND e.type='timers.restart' AND e.occurred_simulation='paused' AND e.first_redelivered=0`, row.opened_event_ref, row.plugin_session_ref);
+  const previous = closedPredecessor(db, row, 'configuration-cleared'), reset = opened?.event_seq;
+  if (typeof reset !== 'string' || typeof opened?.occurred_monotonic_ns !== 'string' || previous?.closedBy !== reset || previous.proof.sourceClockId !== opened.clock_uuid
+    || BigInt(String(previous.proof.afterMonotonicNs)) < BigInt(opened.occurred_monotonic_ns) || pauseBefore(db, row, reset, ALLOWED_IN_RELOAD) === null) return null;
+  const after = (db.prepare('SELECT event_seq,type,first_redelivered FROM events WHERE plugin_session_id=? AND event_seq>? ORDER BY event_seq LIMIT 5').all(row.plugin_session_ref, reset) as Row[])
+    .filter((event, i) => event.event_seq === (BigInt(reset) + BigInt(i) + 1n).toString().padStart(20, '0') && event.first_redelivered === 0n).filter(event => event.type !== 'source.gameMode');
+  if (after.length > 0 ? after[0].type !== 'simulation.started' : requireStarted) return null;
+  return {continuationOf: previous.uuid, regression: after[1]?.type === 'gameTime.regression' ? BigInt(String(after[1].event_seq)).toString() : null};
 }
 /** The candidate must refer to a live, stored regression of this member on its capture clock. */
 function rollbackBoundary(db: Database.Database, row: Row, detail: Row): PendingRollback | undefined {
@@ -250,6 +287,8 @@ export function advanceCoverage(db: Database.Database, id: unknown, group: Row, 
   if (intervals.length > 128) coverage.losses |= COVERAGE_LOSS.unknown;
   let reconnect: ReturnType<typeof pausedReconnect> | undefined;
   const reconnected = () => reconnect === undefined ? reconnect = pausedReconnect(db, row, false) : reconnect;
+  let reload: ReturnType<typeof menuReload> | undefined;
+  const reloaded = () => reload === undefined ? reload = menuReload(db, row, false) : reload;
   for (const interval of intervals) {
     const detail = interval.detail_json === null ? {} : JSON.parse(interval.detail_json as string) as Row;
     if(beforeJobWindow(db,id,row,interval))continue;
@@ -297,6 +336,10 @@ export function advanceCoverage(db: Database.Database, id: unknown, group: Row, 
       const found = reconnected();
       if (found && detail.nextEventSeq === found.nextEventSeq && (interval.kind === 'not-connected' || detail.continuationOf === found.continuationOf)) continue;
     }
+    // Engine 1: so do the causes of a load through the main menu.
+    if (group.accounting_engine === 1n && interval.kind === 'discontinuity' && interval.trip_ref === row.id && coverage.member === String(row.id) && coverage.phase !== 'active'
+      && (detail.cause === 'reload' && detail.continuationOf === reloaded()?.continuationOf
+        || detail.cause === 'save-load' && typeof detail.atEventSeq === 'string' && detail.atEventSeq === reloaded()?.regression)) continue;
     if (interval.kind === 'discontinuity' && detail.annotation === true && (detail.label === 'crossing'
       || detail.cause === 'game-time-jump' && detail.label === 'possible-sleep' && detail.stationary === true)) continue;
     if (interval.kind === 'event-loss') coverage.losses |= COVERAGE_LOSS.event;

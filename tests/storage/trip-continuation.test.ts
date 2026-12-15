@@ -1063,7 +1063,7 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
     expect(ok(storage.journalTrip(uuid)).trip.recordingCompleteness).toBe(cause==='truck-change'?'unknown':'partial');storage.close();
   });
   it.each(['verified', 'delayed proof', 'one minute', 'two minutes', 'timeout', 'closed pending', 'reopened pending', 'stale proof',
-    'moved before proof', 'odometer only', 'unobserved start', 'earlier loss', 'different job', 'different profile', 'engine zero'] as const)(
+    'moved before proof', 'ten metres away', 'odometer only', 'unobserved start', 'earlier loss', 'different job', 'different profile', 'engine zero'] as const)(
     'keeps recording completeness across a same-session save rollback only with verified retained coverage (%s)', async variant => {
       const s = new Script(ETS2_A), context = {receivedUtcMs: 1000};
       const openClient = async () => {
@@ -1119,7 +1119,7 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       const waiting = ['delayed proof','one minute','two minutes','timeout','closed pending','reopened pending','moved before proof'].includes(variant);
       if (waiting) profile = undefined;
       else if (variant !== 'stale proof') profile = freshProfile;
-      const loaded = variant === 'odometer only' ? 30 : 20;
+      const loaded = variant === 'odometer only' ? 300 : variant === 'ten metres away' ? 30 : 20;
       await capture(20, loaded, 99.5, 0, '12346', GAME_CLOCK_2);
       await flush();
       if (waiting) {
@@ -1144,7 +1144,7 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       await flush();
       await commit(s.event(r.delivered()));
       const detail = ok(await client.journalTrip(uuid)), {trip: finished} = detail;
-      const confirmed = ['verified', 'delayed proof', 'one minute', 'reopened pending'].includes(variant);
+      const confirmed = ['verified', 'delayed proof', 'one minute', 'reopened pending', 'ten metres away'].includes(variant);
       expect(finished).toMatchObject({outcome: 'delivered', recordingCompleteness: confirmed ? 'complete' : 'partial'});
       if (variant === 'engine zero') {
         expect(finished.accounting).toBeUndefined();
@@ -1237,6 +1237,85 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
         lost === 'none' ? [] : [real ? ['not-connected', 'disconnected'] : ['discontinuity', 'short-reconnect']]);
       expect(await client.close()).toEqual({clean: true});
     });
+  // REG-003/008: a load of the last save, or of an earlier one at most 100 km back, keeps the trip complete, whether it
+  // follows a game crash, happens inside the game or goes through the main menu. The readings before the load end at
+  // 40,084 m plus the rollback; a negative rollback is a save from 500 m after the last reading. The save is 84 m and
+  // 4.86 m of position past the 40 km reading, one game minute later and 0.1 L below it. The new proof arrives 1 s after
+  // the first reading, while the truck stands.
+  it.each([
+    ['after a game crash', -500, 'complete'], ['after a game crash', 0, 'complete'], ['after a game crash', 30_000, 'complete'], ['after a game crash', 100_000, 'complete'], ['after a game crash', 100_001, 'partial'],
+    ['inside the game', 30_000, 'complete'], ['inside the game', 100_000, 'complete'], ['inside the game', 100_001, 'partial'],
+    ['through the main menu', -500, 'complete'], ['through the main menu', 0, 'complete'], ['through the main menu', 30_000, 'complete'], ['through the main menu', 100_000, 'complete'], ['through the main menu', 100_001, 'partial'],
+    ['through the main menu with a fine in the menu', 0, 'partial'], ['through the main menu with a lost event', 30_000, 'partial'],
+    ['through the main menu with a proof from before the load', 30_000, 'partial']
+  ] as const)('a load %s that goes %i m back keeps the trip %s', async (way, rollbackM, completeness) => {
+    const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
+    ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
+    let s = new Script(ETS2_A, 'ets2', {minor: 7}), clockId: string = GAME_CLOCK_1;
+    let profile: ProfileObservation | undefined = proof(s);
+    const recorder = new TripRecorderSink(client, {profileEvidence: () => profile}), paused = {simulation: 'paused'} as const;
+    const commit = async (...records: Parameters<Script['event']>[0][]) => {for (const record of records) succeeded(await recorder.commit(s.event(record, paused), context));};
+    const read = async (distance: number, x: number, fuel: number, minutes: number, speed: number, advanceMs = 1000, simulation: 'running' | 'paused' = 'running') => {
+      const {configuration} = s.checkpoint(job()).data.state, message = s.snapshot({configuration, simulation, odometer: {available: true, value: 1_000_000 + distance, unit: 'm'},
+        fuel: {available: true, value: fuel, unit: 'L'}, speed: {available: true, value: speed, unit: 'm/s'}, gameTime: {available: true, value: minutes.toString(), unit: 'min', clockId},
+        worldPlacement: {available: true, value: {position: {x, y: 0, z: 0}, orientation: {heading: 0, pitch: 0, roll: 0}}}}, advanceMs);
+      succeeded(recorder.observe(message, context));
+      if (recorder.attach.due()) succeeded(await recorder.attach.open(context));
+      return message.capture.monotonicNs;
+    };
+    // 5 km, 20 m of position, 0.5 L and one game minute between two readings.
+    const minuteAt = (distance: number) => 12_345 + Math.floor(distance / 5000);
+    const drive = (distance: number) => read(distance, distance / 250, 100 - distance / 10_000, minuteAt(distance), 20);
+    succeeded(await recorder.openSession(s.welcome()));
+    succeeded(recorder.observe(s.checkpoint(null), context));
+    succeeded(await recorder.commit(s.event(r.started()), context));
+    const configured = s.event(r.jobConfigured()), uuid = tripUuidFor(s.session, configured.data.eventSeq);
+    succeeded(await recorder.commit(configured, context));
+    const end = 40_084 + rollbackM;
+    for (let distance = 0; distance < end; distance += 5000) await drive(distance);
+    const save = {distance: 40_084, x: 164.86, fuel: 95.9, minutes: minuteAt(40_000) + 1};
+    if (rollbackM !== 0) await drive(end); else await read(save.distance, save.x, save.fuel, save.minutes, 0);
+    const load = [r.jobCleared(), r.truckCleared(), r.trailerCleared(), r.jobConfigured(), r.truckConfigured(), r.trailerConfigured()];
+    if (way === 'after a game crash') {
+      s = new Script(ETS2_B, 'ets2', {minor: 7}); clockId = s.clockId; profile = undefined;
+      succeeded(await recorder.openSession(s.welcome()));
+      // Protocol 1.7 keeps the two clears that a game session starts with until the service connects.
+      const retained = [s.event(r.jobCleared(), paused), s.event(r.truckCleared(), paused)];
+      succeeded(recorder.observe(s.checkpoint(null, retained.length, paused), context));
+      for (const message of retained) succeeded(await recorder.commit(message, context));
+      await commit(...load.slice(3), r.timersRestart());
+    } else {
+      await commit(r.paused());
+      const last = rollbackM !== 0 ? [end, end / 250, 100 - end / 10_000, minuteAt(end)] as const : [save.distance, save.x, save.fuel, save.minutes] as const;
+      await read(...last, 0, 100, 'paused');
+      // The service stores buffered readings every five seconds, so a load never outruns them.
+      succeeded(await recorder.samples.write(3600, true));
+      if (way !== 'through the main menu with a proof from before the load') profile = undefined;
+      if (way === 'through the main menu with a fine in the menu') await commit(r.fined());
+      await commit(...load.slice(0, 3));
+      if (way === 'through the main menu with a lost event') succeeded(await recorder.commit(s.gap(1), context));
+      await commit(...load.slice(3), ...way === 'inside the game' ? [] : [r.timersRestart()]);
+    }
+    succeeded(await recorder.commit(s.event(r.started()), context));
+    if (way !== 'after a game crash' && rollbackM > 0) {
+      succeeded(await recorder.commit(s.event(r.regression(String(minuteAt(end)), String(save.minutes)), {advanceMs: 0}), context));
+      clockId = GAME_CLOCK_2;
+    }
+    const loadedNs = await read(save.distance, save.x, save.fuel, save.minutes, 0, 250);
+    profile ??= {...proof(s), loadGeneration: 2, afterMonotonicNs: loadedNs};
+    await read(save.distance, save.x, save.fuel, save.minutes, 0, 1000);
+    await read(save.distance + 5000, save.x + 20, save.fuel - 0.5, save.minutes + 1, 20);
+    succeeded(await recorder.samples.write(3600, true));
+    succeeded(await recorder.commit(s.event(r.delivered()), context));
+    expect([ok(await client.listTrips()).trips.length, ok(await client.journalTrips()).trips.length]).toEqual([way === 'inside the game' ? 1 : 2, 1]);
+    const {trip} = ok(await client.journalTrip(uuid));
+    expect(trip).toMatchObject({outcome: 'delivered', recordingCompleteness: completeness});
+    // 40,084 m to the save and 5 km after it; 4.1 L and 0.5 L.
+    expect(trip.observedDistanceM).toEqual({available: true, value: 45_084});
+    expect(trip.fuelUsedL).toEqual({available: true, value: expect.closeTo(4.6, 8)});
+    expect([trip.accounting?.distance.status, trip.accounting?.fuel.status]).toEqual(['complete', 'complete']);
+    expect(await client.close()).toEqual({clean: true});
+  });
   it.each(['a short drive', 'a long pause', 'a minute of driving', 'no stored reading', 'opened at load'] as const)(
     'keeps a trip complete across a service restart only below a minute of driving (REG-003, REG-012): %s', async restart => {
       const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};

@@ -14,7 +14,7 @@ import {JOURNAL_DISTANCE_BREAKS, JOURNAL_DISTANCE_QUALITY, JOURNAL_FUEL_BREAKS, 
 import {MAX_RESOLVE_MEMBERSHIPS, MAX_SAMPLE_BATCH, type SampleInput} from '../api';
 import type {UploadAccounting} from '../upload-projection';
 import {registeredAccountingEngine} from './connection';
-import {cleanLoadWindow, COVERAGE_LOSS, finishRollback, pausedReconnect, type LogicalCoverage} from './logical-coverage';
+import {cleanLoadWindow, COVERAGE_LOSS, finishRollback, menuReload, pausedReconnect, type LogicalCoverage} from './logical-coverage';
 
 type Row = Record<string, unknown>;
 const F = QUANTITY_FLAGS, CUMULATIVE = 0x3fff, BREAKS = DISTANCE_BREAK_FLAGS | FUEL_BREAK_FLAGS, GAP = F.distanceGap | F.fuelBoundary;
@@ -152,17 +152,18 @@ function gapAdvance<R extends QuantityRun>(previous: QuantityPoint | null, ancho
  * newly set break bits. A sample before the first complete anchor writes nothing. A replayed sample keeps `sample_ref`
  * NULL (its row in the member's chain owns it) and starts a run at its own row there, so ACCOUNTING_PATH reads the run's
  * sample range. `carried` is the head a replay keeps in memory; live recording reads it. Returns the savePoint of a member
- * junction, null for any other step and undefined when nothing was written, with the head after the step.
+ * junction, null for any other step and undefined when nothing was written, with the head after the step; `restored` is
+ * whether a boundary inside one member continues the recorded path (QuantityAdvance.savePoint).
  */
 function advanceLedger(db: Database.Database, logical: bigint, trip: Row, b: Stored, truckRef: unknown, link: (a: Stored) => boolean, replay: Replay | null, now: unknown,
-  carried?: Carried, gap?: Stored): {decided: boolean | null | undefined; carried: Carried; previous: Stored | undefined; restoredMinute?: string} {
+  carried?: Carried, gap?: Stored): {decided: boolean | null | undefined; carried: Carried; previous: Stored | undefined; restored: boolean} {
   const headId = carried ? carried.headId : get(db, 'SELECT progress_head FROM logical_trips WHERE id=?', logical)!.progress_head;
   const head = headId === null ? undefined : ledgerRow(db, headId), a = carried ? carried.a : anchorOf(db, head);
   const previous = pointAt(head, a);
   const linked = !gap && !!a && link(a), step: QuantityStep = a ? stepOf(db, a, b, linked) : {kind: 'member'};
   const advance: QuantityAdvance<LedgerRun> = gap ? gapAdvance(previous, b.anchor) : advanceQuantities(previous, b.anchor, step, ledgerPath(db, logical, head));
   const point = advance.point;
-  if (!point) return {decided: undefined, carried: {headId, a}, previous: a};
+  if (!point) return {decided: undefined, carried: {headId, a}, previous: a, restored: false};
   const own = replay?.own ?? null;
   let prefix: unknown, start: unknown, startOdometer: unknown, flags = point.flags;
   if (!completeAnchor(b.anchor)) {
@@ -195,11 +196,8 @@ function advanceLedger(db: Database.Database, logical: bigint, trip: Row, b: Sto
       VALUES(?,?,'discontinuity',?,?,?,?,?)`, at.session, trip.id, at.utcMs, at.anchor.monotonicNs.padStart(20, '0'), at.clock, JSON.stringify(detail), now);
   }
   const decided = gap ? false : previous && step.kind === 'member' && completeAnchor(b.anchor) ? advance.savePoint : null;
-  const matched = advance.cut?.matched?.anchor;
-  const restoredMinute = step.kind === 'boundary' && matched?.pluginSessionId === b.anchor.pluginSessionId
-    && matched.sourceClockId === b.anchor.sourceClockId ? matched.gameMinutes : null;
   return {decided, carried: {headId: inserted.lastInsertRowid, a: completeAnchor(b.anchor) ? b : a}, previous: a,
-    ...(restoredMinute ? {restoredMinute} : {})};
+    restored: step.kind === 'boundary' && advance.savePoint === true};
 }
 
 interface RollbackProof {
@@ -218,7 +216,7 @@ export function projectQuantitySample(db: Database.Database, logical: bigint, ro
   evidence?: RollbackProof): {junction: boolean | null; rollback?: LogicalCoverage} {
   const current = stored(db, sampleId, sample.recording?.truck ?? null), link = recorderLink(row, sample);
   const write = advanceLedger(db, logical, row, current, truckRef, link, null, now);
-  return {junction: write.decided ?? null, ...(evidence ? {rollback: decideRollback(db, row, evidence, current, write.previous, write.restoredMinute, link)} : {})};
+  return {junction: write.decided ?? null, ...(evidence ? {rollback: decideRollback(db, row, evidence, current, write.previous, write.restored, link)} : {})};
 }
 /** The recorder link of a live sample of raw trip `row`: its recorded predecessor is the anchor `a` of the same raw trip. */
 function recorderLink(row: Row, sample: SampleInput): (a: Stored) => boolean {
@@ -302,26 +300,25 @@ export function spliceMember(db: Database.Database, target: bigint, member: Row,
 /** Whether `coverage` is pending for raw member `row` in its own plugin session. */
 const pendingFor = (row: Row, coverage: LogicalCoverage | undefined): coverage is LogicalCoverage => coverage?.phase === 'pending'
   && coverage.member === String(row.id) && coverage.window?.session === String(row.plugin_session_ref);
-/** A junction decision: `resume` with a clean load window or a paused reconnect within the plugin session resumes, else an unknown loss. */
+/** A junction decision: `resume` with a clean load window, or a paused reconnect or main-menu load within the plugin session, resumes, else an unknown loss. */
 function decideJunction(db: Database.Database, row: Row, coverage: LogicalCoverage, resume: boolean): LogicalCoverage {
-  return resume && (cleanLoadWindow(db, row) || pausedReconnect(db, row) !== null) ? {...coverage, phase: 'resumed', window: null, sampleResumePending: false, proofPending: undefined}
+  return resume && (cleanLoadWindow(db, row) || pausedReconnect(db, row) !== null || menuReload(db, row) !== null) ? {...coverage, phase: 'resumed', window: null, sampleResumePending: false, proofPending: undefined}
     : {...coverage, sampleResumePending: false, proofPending: undefined, losses: coverage.losses | COVERAGE_LOSS.unknown};
 }
 /**
- * Engine 1 (docs/trips.md): the junction of a pending member decides its resume. The same save point with an admitted
- * proof and either a clean load window or a paused reconnect within the plugin session (pausedReconnect) resumes the
- * coverage; any other junction records an unknown loss. A live junction `reading` (the stored sample `sampleId` with its
- * input) without an admitted proof waits for one instead (proofPending, proofWait), since a save load admits its new proof
- * only after its first reading, but only when the reading matches the coverage's frozen endpoint, the latest recorded
- * point, by the save-point rule: a restore onto an older retained point without proof still decides at once. Undefined
- * when this coverage is not pending for the member or `savePoint` is not a junction's.
+ * Engine 1 (docs/trips.md): the junction of a pending member decides its resume. A junction that continues the recorded
+ * path (QuantityAdvance.savePoint) with an admitted proof and a clean load window, or a paused reconnect or a main-menu
+ * load within the plugin session (pausedReconnect, menuReload), resumes the coverage; any other junction records an
+ * unknown loss. A stationary live junction `reading` (the stored sample `sampleId` with its input) without an admitted
+ * proof waits for one instead (proofPending, proofWait), since a save load admits its new proof only after its first
+ * reading. Undefined when this coverage is not pending for the member or `savePoint` is not a junction's.
  */
 export function junctionCoverage(db: Database.Database, row: Row, coverage: LogicalCoverage | undefined, savePoint: boolean | null, proof: boolean,
   reading?: {sample: SampleInput; sampleId: bigint}): LogicalCoverage | undefined {
   if (savePoint === null || !pendingFor(row, coverage)) return undefined;
   if (savePoint && !proof && reading && coverage.endpoint !== null) {
     const y = stored(db, reading.sampleId, reading.sample.recording?.truck ?? null).anchor;
-    if (completeAnchor(y) && matchesSavedEndpoint(coverage.endpoint.anchor, y, true, y.gameMinutes!)) return {...coverage, sampleResumePending: false, proofPending: y.monotonicNs};
+    if (stopped(y)) return {...coverage, sampleResumePending: false, proofPending: y.monotonicNs};
   }
   return decideJunction(db, row, coverage, savePoint && proof);
 }
@@ -331,7 +328,7 @@ const LINK_NS = BigInt(ADJACENT_READING_SECONDS) * 1_000_000_000n;
 const stopped = (point: QuantityAnchor) => point.speedMps !== null && Math.abs(point.speedMps) <= 0.05;
 
 function decideRollback(db: Database.Database, row: Row, {coverage, sameJob, scope, profile}: RollbackProof, current: Stored,
-  previous: Stored | undefined, restoredMinute: string | undefined, link: (a: Stored) => boolean): LogicalCoverage | undefined {
+  previous: Stored | undefined, restored: boolean, link: (a: Stored) => boolean): LogicalCoverage | undefined {
   const pending = coverage.rollback!, y = current.anchor, elapsed = BigInt(y.monotonicNs) - BigInt(pending.atNs);
   if (y.sourceClockId === pending.sourceClockId && elapsed < 0n) return undefined; // Buffered readings before the load.
 
@@ -343,15 +340,14 @@ function decideRollback(db: Database.Database, row: Row, {coverage, sameJob, sco
   const admitted = profile && BigInt(profile.afterMonotonicNs) > BigInt(pending.atNs);
   if (pending.sample === null) {
     const x = previous.anchor;
-    if (y.gameMinutes !== pending.toMinutes || restoredMinute !== pending.toMinutes || x.gameClockId !== pending.fromClockId
-      || BigInt(x.monotonicNs) >= BigInt(pending.atNs)) return fail();
+    if (!restored || BigInt(y.gameMinutes!) < BigInt(pending.toMinutes) || x.gameClockId !== pending.fromClockId || BigInt(x.monotonicNs) >= BigInt(pending.atNs)) return fail();
     if (admitted) return finishRollback(coverage, true);
     return stopped(y) ? {...coverage, rollback: {...pending, sample: String(current.id)}} : fail();
   }
 
   const firstId = BigInt(pending.sample), first = stored(db, firstId, truckOf(db, sampleTruckRef(db, firstId)));
   const stepNs = BigInt(y.monotonicNs) - BigInt(previous.anchor.monotonicNs);
-  // The cut itself still requires the exact loaded minute. After it, one forward stationary tick can occur before proof arrives.
+  // One forward stationary tick can occur before the proof arrives.
   const minute = y.gameMinutes!, lastMinute = previous.anchor.gameMinutes;
   if (!link(previous) || previous.anchor.gameClockId !== pending.toClockId || stepNs <= 0n || stepNs >= LINK_NS
     || lastMinute === null || BigInt(minute) < BigInt(lastMinute) || !stopped(y)
@@ -360,19 +356,19 @@ function decideRollback(db: Database.Database, row: Row, {coverage, sameJob, sco
 }
 /**
  * Engine 1 (ET-112k): a live sample of raw member `row` while its junction waits for an admitted proof, read before the
- * ledger records it. The sample must stand at the coverage's saved endpoint by the junction's save-point rule
- * (matchesSavedEndpoint), at most PROOF_WAIT_NS after the junction reading, and the recorder must link it to the ledger's
+ * ledger records it. At most PROOF_WAIT_NS after the junction reading, the recorder must link the sample to the ledger's
  * last complete anchor of the same member, on the same plugin session, capture and game clock, less than 5 s later, with
- * both stationary (at most 0.05 m/s). Such a sample with an admitted proof decides as the junction would have with it;
- * without one the wait goes on. Any other sample records an unknown loss. Undefined while waiting, and when not waiting.
+ * both stationary (at most 0.05 m/s) at the same save point (matchesSavedEndpoint). Such a sample with an admitted proof
+ * decides as the junction would have with it; without one the wait goes on. Any other sample records an unknown loss.
+ * Undefined while waiting, and when not waiting.
  */
 export function proofWait(db: Database.Database, logical: bigint, row: Row, coverage: LogicalCoverage | undefined, sample: SampleInput, sampleId: bigint, proof: boolean): LogicalCoverage | undefined {
   if (coverage?.proofPending === undefined) return undefined;
   const a = anchorOf(db, headRow(db, logical)), y = stored(db, sampleId, sample.recording?.truck ?? null).anchor, x = a?.anchor;
-  const standing = pendingFor(row, coverage) && coverage.endpoint !== null && !!a && !!x && recorderLink(row, sample)(a) && x.pluginSessionId === y.pluginSessionId
+  const standing = pendingFor(row, coverage) && !!a && !!x && recorderLink(row, sample)(a) && x.pluginSessionId === y.pluginSessionId
     && x.sourceClockId === y.sourceClockId && x.gameClockId === y.gameClockId && BigInt(y.monotonicNs) > BigInt(x.monotonicNs)
     && BigInt(y.monotonicNs) - BigInt(x.monotonicNs) < LINK_NS && BigInt(y.monotonicNs) - BigInt(coverage.proofPending) <= PROOF_WAIT_NS
-    && stopped(x) && stopped(y) && completeAnchor(y) && matchesSavedEndpoint(coverage.endpoint.anchor, y, true, y.gameMinutes!);
+    && stopped(x) && stopped(y) && completeAnchor(y) && matchesSavedEndpoint(x, y, true, y.gameMinutes!);
   if (!standing) return decideJunction(db, row, coverage, false);
   return proof ? decideJunction(db, row, coverage, true) : undefined;
 }

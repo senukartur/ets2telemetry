@@ -299,7 +299,7 @@ async function recorded(readings: readonly QuantityReading[], expected: Quantity
 }
 
 describe('REG-008 retained money after a saved-game cut', () => {
-  it.each(['physical match', 'odometer only', 'same-session suffix', 'two cuts', 'empty subtotal'] as const)('shows the bounded fine subtotal (%s)', async variant => {
+  it.each(['physical match', 'earlier save', 'odometer only', 'same-session suffix', 'two cuts', 'empty subtotal'] as const)('shows the bounded fine subtotal (%s)', async variant => {
     const storage = await ws.open(), a = openMember(storage, 'A', 'root', []);
     const append = (m: Member, reading: QuantityReading) => {
       ok(storage.appendSamples(m.script.session, [sampleOf(m, reading, true)], {uniqueSeconds: true}));
@@ -325,7 +325,7 @@ describe('REG-008 retained money after a saved-game cut', () => {
     fine(a, 2.5, '800'); // In the abandoned suffix of the original drive.
     append(a, s(3));
     append(a, s(4));
-    const x = variant === 'odometer only' || variant === 'empty subtotal' ? 50.7 : 40;
+    const x = variant === 'odometer only' || variant === 'empty subtotal' ? 300.7 : variant === 'earlier save' ? 50.7 : 40;
     append(a, s(5, {odometerM: 1040, fuelL: 399.98, x, speedMps: 0, gameClock: CLOCK_B, linked: false}));
     fine(a, 5, '600'); // The same source instant as the loaded sample has no strict order.
     if (variant === 'two cuts') fine(a, 5.5, '50'); // On the new path after the first load and before the second save.
@@ -407,11 +407,11 @@ describe('REG-008 retained money after a saved-game cut', () => {
   it.each([false,true])('keeps money unavailable when the path exceeds its bound (visible cut %s)', async visibleCut => {
     const storage = await ws.open(), a = openMember(storage, 'A', 'root', []);
     const rows = Array.from({length: 259}, (_, i) => {
-      // Each game-clock change with forward odometer movement creates a separate retained run.
-      const reading = s(i, {gameClock: i % 2 === 0 ? CLOCK_A : CLOCK_B, linked: false});
+      // Each game-clock change with more than 2 km of forward odometer movement creates a separate retained run.
+      const reading = s(i, {odometerM: 1000 + 2020 * i, gameClock: i % 2 === 0 ? CLOCK_A : CLOCK_B, linked: false});
       return sampleOf(a, reading, true);
     });
-    if (visibleCut) rows.push(sampleOf(a, s(259, {odometerM: 6140, fuelL: 397.43, x: 5140, gameClock: 'late-cut', linked: false}), true));
+    if (visibleCut) rows.push(sampleOf(a, s(259, {odometerM: 520_140, fuelL: 397.43, x: 5140, gameClock: 'late-cut', linked: false}), true));
     ok(storage.appendSamples(a.script.session, rows, {uniqueSeconds: true}));
     const fine = a.script.event(r.fined(), {advanceMs: 300_000});
     ok(storage.commitEvent({message: fine, effects: [{kind: 'event.attribute', tripUuid: a.uuid, attribution: 'trip'}]}));
@@ -769,12 +769,23 @@ describe('REG-005/006 engine 1 junction coverage', () => {
   const readings = (b0: Partial<QuantityReading> = {}, b1: Partial<QuantityReading> = {}) => [s(0), s(1), s(2), s(3, {speedMps: 0}),
     s(0, {member: 'B', odometerM: 1060, fuelL: 399.97, x: 60, speedMps: 0, linked: false, ...b0}), s(1, {member: 'B', odometerM: 1080, fuelL: 399.96, x: 80, ...b1})];
   const same: QuantityExpectation = {distanceM: 80, distance: 'complete', fuelUsedL: 0.04, fuel: 'complete', flags: [], cut: false};
-  // Not the same save point: no fuel is credited across the junction, and fuel carries with the boundary bit.
+  // Another tank or place: no fuel is credited across the junction, and fuel carries with the boundary bit.
   const boundary: QuantityExpectation = {distanceM: 80, distance: 'complete', fuelUsedL: 0.04, fuel: 'partial', flags: ['fuelBoundary'], cut: false};
+  // B at 1050 m loads A's earlier save, 10 m past its 1040 m reading (0.02 L): 50 + 20 m, and 0.02 L + 5 ml + 10 ml.
+  const earlier: QuantityExpectation = {distanceM: 70, distance: 'complete', fuelUsedL: 0.035, fuel: 'complete', flags: ['distanceRestored'], cut: true};
   it.each([
     ['an open join at the same save point with proof and a clean load window', 'open', readings(), false, same, 'complete'],
-    ['an open join 25 ml of fuel away from the save point', 'open', readings({fuelL: 399.945}, {fuelL: 399.935}), false, boundary, 'partial'],
-    ['an open join 0.1 m away from the save point', 'open', readings({x: 60.1}), false, boundary, 'partial'],
+    // The 25 ml missing from the tank are fuel used.
+    ['an open join 25 ml of fuel away from the last reading', 'open', readings({fuelL: 399.945}, {fuelL: 399.935}), false, {...same, fuelUsedL: 0.065}, 'complete'],
+    ['an open join 250 m of position away from the last reading', 'open', readings({x: 310}, {x: 330}), false, same, 'complete'],
+    // The truck stood at the last reading for nine more game minutes before the save, on 70 ml.
+    ['an open join nine game minutes after the last reading', 'open', readings({minutes: 609, fuelL: 399.9}, {minutes: 609, fuelL: 399.89}), false, {...same, fuelUsedL: 0.11}, 'complete'],
+    ['an open join 10.1 L of fuel away from the last reading', 'open', readings({fuelL: 389.87}, {fuelL: 389.86}), false, boundary, 'partial'],
+    ['an open join 251 m of position away from the last reading', 'open', readings({x: 311}, {x: 331}), false, boundary, 'partial'],
+    ['an open join at an earlier save', 'open', readings({odometerM: 1050, fuelL: 399.975, x: 44, minutes: 605, gameClock: CLOCK_B},
+      {odometerM: 1070, fuelL: 399.965, x: 64, minutes: 605, gameClock: CLOCK_B}), false, earlier, 'complete'],
+    ['a pre-join splice at an earlier save', 'pre-join', readings({odometerM: 1050, fuelL: 399.975, x: 44, minutes: 605, gameClock: CLOCK_B},
+      {odometerM: 1070, fuelL: 399.965, x: 64, minutes: 605, gameClock: CLOCK_B}), false, earlier, 'complete'],
     ['a pre-join splice at the same save point', 'pre-join', readings(), false, same, 'complete'],
     ['an open join whose junction reading has no proof (F1a)', 'open', readings(), true, same, 'partial'],
     ['a retroactive join at the same save point (E6)', 'retro', readings(), false, same, 'partial']
@@ -784,6 +795,20 @@ describe('REG-005/006 engine 1 junction coverage', () => {
     expect(ok(storage.journalTrip(root)).trip.recordingCompleteness).toBe(completeness);
     expectJournal(storage, root, expected);
     expectLedger(ledger(storage, root), expected);
+  });
+  it.each([[100_000, 'complete'], [100_001, 'partial']] as const)('a game restart that loads a save %i m back keeps the trip %s', async (rollbackM, completeness) => {
+    pausedOpen = true;
+    // A drives 20 m, then on to the rollback distance past 1010 m with 5 km and one game minute between readings, 1 L per 1000 km.
+    const steps = 20, end = 1010 + rollbackM;
+    const driven = [s(0, {minutes: 0}), s(1, {minutes: 0}), ...Array.from({length: steps}, (_, i) => {
+      const odometerM = 1020 + (end - 1020) * (i + 1) / steps;
+      return s(2 + i, {odometerM, x: (odometerM - 1000) / 250, fuelL: 400 - (odometerM - 1000) / 1_000_000, minutes: i + 1});
+    })];
+    const storage = await ws.open(), {root} = record(storage, [...driven, s(0, {member: 'B', odometerM: 1010, fuelL: 400, x: 10, speedMps: 0, minutes: 0, linked: false}),
+      s(1, {member: 'B', odometerM: 1030, fuelL: 399.99, x: 30, minutes: 0})], 'open', []);
+    expect(ok(storage.journalTrip(root)).trip.recordingCompleteness).toBe(completeness);
+    // 10 m to the load, then 20 m on 10 ml: the quantities do not depend on the limit.
+    expectJournal(storage, root, {distanceM: 30, distance: 'complete', fuelUsedL: 0.01, fuel: 'complete', flags: ['distanceRestored'], cut: true});
   });
 });
 
@@ -857,13 +882,11 @@ describe('ET-112c engine 1 captured pause before a reload', () => {
   const moving = [s(0), s(1), s(2), s(3, {speedMps: 1})];
   // A stood still for a second before the pause: the reload at the paused point is A's save point, then B drives 20 m on 10 ml.
   const resumed: QuantityExpectation = {distanceM: 80, distance: 'complete', fuelUsedL: 0.04, fuel: 'complete', flags: [], cut: false};
-  // A moved 1 m after its last sample: the reload at 1061 m is a forward gap; A's 60 m and 0.03 L carry, then B adds 20 m and 10 ml.
-  // The trip shows the odometer difference 1081 - 1000 m, which includes that metre.
-  const gapped: QuantityExpectation = {distanceM: 80, distance: 'partial', fuelUsedL: 0.04, fuel: 'partial', flags: ['distanceGap', 'fuelBoundary'], cut: false,
-    trip: {distanceM: 81, distance: 'complete'}};
+  // A moved 1 m after its last sample: the reload at 1061 m counts that metre, then B adds 20 m and 10 ml.
+  const unread: QuantityExpectation = {distanceM: 81, distance: 'complete', fuelUsedL: 0.04, fuel: 'complete', flags: ['distanceBridged'], cut: false};
   it.each([
     ['stopped for a second before the pause', stopped, 4.5, {odometerM: 1060, x: 60}, resumed, 'complete'],
-    ['moving at 1 m/s in the last second before the pause', moving, 3.5, {odometerM: 1061, x: 61}, gapped, 'partial']
+    ['moving at 1 m/s in the last second before the pause', moving, 3.5, {odometerM: 1061, x: 61}, unread, 'complete']
   ] as const)('%s', async (_name, readings, pausedAt, paused, expected, completeness) => {
     pausedOpen = true;
     const storage = await ws.open(), a = openMember(storage, 'A', 'root', []);
@@ -890,15 +913,15 @@ describe('ET-112c engine 1 captured pause before a reload', () => {
 
 describe('ET-112g2 a legacy engine-0 group recalculated with engine 1', () => {
   // A drives 1000 to 1100 m on one run; its reading at 1050 m has no fuel, so engine 1 holds there while engine 0 keeps
-  // a self-anchored row of the same run. B then loads 1055 m, where no point matches: the newest retained engine-1 point
-  // at or below 1055 m is A's 1040 m reading (0.02 L), so 100 - (1100 - 1055) = 55 m and 0.02 L with the boundary bit,
-  // then B drives 20 + 20 m on 10 + 10 ml.
+  // a self-anchored row of the same run. B then loads 1055 m, an earlier save: the newest retained engine-1 point at or
+  // below 1055 m is A's 1040 m reading (0.02 L, 399.98 L in the tank), so 100 - (1100 - 1055) = 55 m and 0.02 L with the
+  // tank difference of 0.08 L, then B drives 20 + 20 m on 10 + 10 ml.
   const fuelless = s(3, {odometerM: 1050, x: 50, speedMps: 10});
   const a = [s(0), s(1), s(2), fuelless, s(4, {odometerM: 1060, x: 60, fuelL: 399.97, speedMps: 0}), s(5, {odometerM: 1080, x: 80, fuelL: 399.96}),
     s(6, {odometerM: 1100, x: 100, fuelL: 399.95})];
   const b = [s(0, {member: 'B', odometerM: 1055, x: 55, fuelL: 399.9, speedMps: 0, gameClock: CLOCK_B, linked: false}),
     s(1, {member: 'B', odometerM: 1075, x: 75, fuelL: 399.89, gameClock: CLOCK_B}), s(2, {member: 'B', odometerM: 1095, x: 95, fuelL: 399.88, gameClock: CLOCK_B})];
-  const expected: QuantityExpectation = {distanceM: 95, distance: 'complete', fuelUsedL: 0.04, fuel: 'partial', flags: ['distanceRestored', 'fuelBoundary'], cut: true};
+  const expected: QuantityExpectation = {distanceM: 95, distance: 'complete', fuelUsedL: 0.12, fuel: 'complete', flags: ['distanceRestored'], cut: true};
   /** Replays the closed engine-0 group of `uuid` with engine 1 and revises it, as the history repair's action does. */
   function upgrade(uuid: string) {
     const db = new Database(ws.database);
@@ -1058,20 +1081,23 @@ describe('REG-002/003 ET-112j paused within-session reconnect', () => {
   }
   // A's 60 m and 0.03 L continue at the save point, then B adds 20 m and 10 ml.
   const same: QuantityExpectation = {distanceM: 80, distance: 'complete', fuelUsedL: 0.04, fuel: 'complete', flags: [], cut: false};
-  // B's junction 1 m ahead of the save point: a forward gap; A's totals carry and B adds its 20 m and 10 ml. The trip
-  // shows the odometer difference 1081 - 1000 m, which includes the metre before the junction.
+  // B's junction 2,001 m ahead of the save point: a forward gap; A's totals carry and B adds its 20 m and 10 ml. The trip
+  // shows the odometer difference 3081 - 1000 m, which includes the drive before the junction.
   const gapped: QuantityExpectation = {distanceM: 80, distance: 'partial', fuelUsedL: 0.04, fuel: 'partial', flags: ['distanceGap', 'fuelBoundary'], cut: false,
-    trip: {distanceM: 81, distance: 'complete'}};
-  // B's junction 25 ml of fuel away: no fuel is credited across it, and fuel carries with the boundary bit.
+    trip: {distanceM: 2081, distance: 'complete'}};
+  // B's junction 10.1 L of fuel away: no fuel is credited across it, and fuel carries with the boundary bit.
   const boundary: QuantityExpectation = {distanceM: 80, distance: 'complete', fuelUsedL: 0.04, fuel: 'partial', flags: ['fuelBoundary'], cut: false};
   it.each([
     ['a join at the attach', {}],
-    ['a pre-join splice whose proof follows the junction reading', {join: 'pre-join'}]
-  ] as const)('keeps the coverage complete: %s', async (_name, options) => {
+    ['a pre-join splice whose proof follows the junction reading', {join: 'pre-join'}],
+    // The 25 ml missing from the tank are fuel used.
+    ['a junction 25 ml of fuel away', {junction: {fuelL: 399.945}, following: {fuelL: 399.935}}, {...same, fuelUsedL: 0.065}],
+    ['a junction 1 m ahead of the save point', {junction: {odometerM: 1061, x: 61}, following: {odometerM: 1081, x: 81}}, {...same, distanceM: 81, flags: ['distanceBridged']}]
+  ] as [string, Partial<Reconnect>, QuantityExpectation?][])('keeps the coverage complete: %s', async (_name, options, expected = same) => {
     const {storage, root, attached, next, completeness} = await reconnect(options);
     expect(completeness).toBe('complete');
-    expectJournal(storage, root, same);
-    expectLedger(ledger(storage, root), same);
+    expectJournal(storage, root, expected);
+    expectLedger(ledger(storage, root), expected);
     // The control of the isolated conditions below: both checks find the reconnect.
     expect(probe(await ws.open(), attached)).toEqual([{continuationOf: root, nextEventSeq: next}, {continuationOf: root, nextEventSeq: next}]);
   });
@@ -1081,8 +1107,8 @@ describe('REG-002/003 ET-112j paused within-session reconnect', () => {
     ['a simulation start inside the window', {window: 'started'}, same],
     ['another event type inside the window', {window: 'fined'}, same],
     ['an event at nextEventSeq that is not a start', {atNext: 'fined'}, same],
-    ['a junction 1 m ahead of the save point', {junction: {odometerM: 1061, x: 61}, following: {odometerM: 1081, x: 81}}, gapped],
-    ['a junction 25 ml of fuel away', {junction: {fuelL: 399.945}, following: {fuelL: 399.935}}, boundary],
+    ['a junction 2,001 m ahead of the save point', {junction: {odometerM: 3061, x: 61}, following: {odometerM: 3081, x: 81}}, gapped],
+    ['a junction 10.1 L of fuel away', {junction: {fuelL: 389.87}, following: {fuelL: 389.86}}, boundary],
     ['the same continuation job with another deadline', {deadline: true}, same],
     ['a junction reading without proof', {junctionProof: false}, same],
     ['a retroactive join after the delivery (E6)', {join: 'retro'}, same],
@@ -1139,6 +1165,7 @@ describe('REG-003/005 ET-112k engine 1 junction that waits for the profile proof
   /** A reload of A's older retained save point at 1020 m, a restore junction, then B drives 20 m on 10 ml. */
   const restore = (proof: boolean): Step => ({reading: at(0.5, {odometerM: 1020, fuelL: 399.99, x: 20, linked: false}), proof});
   const atRestore = (t: number, proof: boolean): Step => standing(t, proof, {odometerM: 1020, fuelL: 399.99, x: 20});
+  const afterRestore: Step = {reading: s(2.25, {member: 'B', odometerM: 1040, fuelL: 399.98, x: 40}), proof: true};
   /** A stationary proof-bearing reading one game minute after the junction's (the save-point rule's one forward tick). */
   const ticked: Step[] = [junction, standing(1.25, true, {minutes: 601}), {reading: s(2.25, {member: 'B', odometerM: 1080, fuelL: 399.96, x: 80, minutes: 601}), proof: true}];
   // A's 60 m and 0.03 L continue at the save point, then B adds 20 m and 10 ml; C adds 20 m and 10 ml more.
@@ -1191,9 +1218,11 @@ describe('REG-003/005 ET-112k engine 1 junction that waits for the profile proof
     ['a proof-bearing reading 4.5 s after the junction', [junction, standing(5, true), drive(6)], {}, same],
     ['a stationary reading 40 mm from the save point', [junction, standing(1.25, true, {x: 60.04}), drive(2.25)], {}, same],
     ['a stationary proof-bearing reading one game minute later', ticked, {}, same],
-    // The control of the restore below: the same reload of an older retained save point, with proof at its junction.
-    ['a reload of an older retained save point with proof', [restore(true), atRestore(1.25, true),
-      {reading: s(2.25, {member: 'B', odometerM: 1040, fuelL: 399.98, x: 40}), proof: true}], {}, restored]
+    // The 25 ml missing from the tank at the junction are fuel used.
+    ['a junction 25 ml of fuel away', [{reading: at(0.5, {fuelL: 399.945, linked: false}), proof: false}, standing(1.25, true, {fuelL: 399.945}),
+      {reading: s(2.25, {member: 'B', odometerM: 1080, fuelL: 399.935, x: 80}), proof: true}], {}, {...same, fuelUsedL: 0.065}],
+    ['a reload of an older retained save point with proof', [restore(true), atRestore(1.25, true), afterRestore], {}, restored],
+    ['a reload of an older retained save point whose proof arrives with the next reading', [restore(false), atRestore(1.25, true), afterRestore], {}, restored]
   ] as const)('keeps the coverage complete: %s', async (_name, steps, options, expected) => {
     const {storage, root} = await waited(steps, options);
     expect(ok(storage.journalTrip(root)).trip.recordingCompleteness).toBe('complete');
@@ -1244,9 +1273,9 @@ describe('REG-003/005 ET-112k engine 1 junction that waits for the profile proof
   // These junctions decide at once, as before: the stored coverage right after the junction reading alone has the loss and
   // no flag, and the following proof-bearing reading at the same point cannot change it.
   it.each([
-    ['a junction 25 ml of fuel away from the save point (control: the owner\'s case)', {reading: at(0.5, {fuelL: 399.945, linked: false}), proof: false},
-      standing(1.25, true, {fuelL: 399.945})],
-    ['a reload of an older retained save point without proof (control: the same reload with proof)', restore(false), atRestore(1.25, true)]
+    ['a junction 10.1 L of fuel away from the save point (control: 25 ml away)', {reading: at(0.5, {fuelL: 389.87, linked: false}), proof: false},
+      standing(1.25, true, {fuelL: 389.87})],
+    ['a junction that rolls at 1 m/s (control: the owner\'s case)', {reading: at(0.5, {speedMps: 1, linked: false}), proof: false}, standing(1.25, true)]
   ] as const)('decides at once without a wait: %s', async (_name, first, next) => {
     let after: Record<string, unknown> = {};
     const {storage, root} = await waited([first, next], {reopenBefore: 1, whileClosed: root => { after = storedCoverage(root); }});

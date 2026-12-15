@@ -583,9 +583,9 @@ describe('ET-112g2 engine-1 recalculation of legacy distance and fuel (REG-008, 
   it('recalculates the schema 8 restarted group and leaves the roots that already show their distance and fuel', async () => {
     const input = ws.copyFixture('schema-v8-representative.sqlite', fresh('v8.sqlite'));
     const {plan} = await dryRun(input);
-    // Group 2: 40 + 40 = 80 m; its second member starts at the same odometer but 0.5 L fuller at another minute, no save
-    // point: no fuel is credited across it, 0.5 + 0.5 = 1 L with the boundary bit. Engine 0 had lost the fuel.
-    expect(recalculations(plan).map(values)).toEqual([[V8.restarted, near(80), near(1), {distance: 'complete', fuel: 'partial'}]]);
+    // Group 2: 40 + 40 = 80 m; its second member continues at the same odometer with a tank 0.5 L fuller, which takes
+    // nothing off the recorded 0.5 + 0.5 = 1 L. Engine 0 had lost the fuel.
+    expect(recalculations(plan).map(values)).toEqual([[V8.restarted, near(80), near(1), {distance: 'complete', fuel: 'complete'}]]);
     expect(recalculations(plan)[0].before).toMatchObject({distanceM: near(80), fuelUsedL: notObserved});
     // The singletons show 40 m and 0.5 L, which engine 1 gives as well.
     expect(plan.quantityListings).toEqual([{logicalTripUuid: V8.single, reason: 'unchanged'}, {logicalTripUuid: V8.proofless, reason: 'unchanged'},
