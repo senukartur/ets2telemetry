@@ -346,7 +346,8 @@ describe('compact shell chips and Live states (ET-074, REG-009, REG-002)', () =>
     for (const status of ['stale', 'disconnected'] as const) for (const language of ['en', 'ru'] as const) expect(connectionChip(status, 'ETS2', null, language).text).not.toMatch(/12/);
     expect(connectionChip('waiting', '', null, 'en')).toEqual({text: 'Waiting for the game', tone: 'neutral'});
     expect(connectionChip(undefined, '', null, 'ru')).toEqual({text: 'Ожидание игры', tone: 'neutral'});
-    expect(connectionChip('incompatible', 'ETS2', null, 'en')).toEqual({text: 'Version mismatch', tone: 'error'});
+    expect(connectionChip('incompatible', 'ETS2', null, 'en')).toEqual({text: 'Connection failed', tone: 'error'});
+    expect(connectionChip('incompatible', 'ETS2', null, 'ru')).toEqual({text: 'Ошибка подключения', tone: 'error'});
     expect(connectionChip('restarting', '', null, 'ru')).toEqual({text: 'Служба перезапускается', tone: 'neutral'});
   });
   it('counts installed plugins of the managed games and keeps the state words while not all are installed', () => {

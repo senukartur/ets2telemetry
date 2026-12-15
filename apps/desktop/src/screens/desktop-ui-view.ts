@@ -178,8 +178,8 @@ export function hardModeChip(status: Pick<HardModeStatus, 'assessment' | 'trip'>
 
 /**
  * One telemetry stream current and the other not, in either direction, exactly when gameConnectionText shows its
- * "connection is incomplete" text: an incompatible v1 source is not partial, because the banner names the version
- * mismatch instead (a parity test in desktop-ui-view.test.ts keeps the two rules equal).
+ * "connection is incomplete" text. The banner explains a rejected v1 connection separately.
+ * A parity test in desktop-ui-view.test.ts keeps the two rules equal.
  */
 export function liveSourcesPartial(live: LiveTelemetry | undefined): boolean {
   if (!live?.v1 || live.v1.status === 'incompatible') return false;

@@ -357,7 +357,7 @@ export const APP_COPY_KEYS: Readonly<Record<string, I18nKey>> = Object.freeze(ch
   "The plugin could not be checked in a game folder; see the folder line below.": "copy.the-plugin-could-not-be-checked-in-a-game-folder-see-the-folder-line",
   "The plugin is not installed in a game folder. Turn on \"Manage the plugin for this game\" or press Retry.": "copy.the-plugin-is-not-installed-in-a-game-folder-turn-on-manage-the-plug",
   "The game's plugin could not be connected, or it is incompatible, and the connection is not tried again by itself. After the plugin is fixed, choose another source and then the game again in Settings > Diagnostics, or exit Yukon Union Telemetry from the tray and start it again.": "copy.the-game-s-plugin-could-not-be-connected-or-it-is-incompatible-and-t",
-  "The plugin is in place. Start the game to connect.": "copy.the-plugin-is-in-place-start-the-game-to-connect",
+  "The plugin is installed. Waiting for the game to connect.": "copy.the-plugin-is-in-place-start-the-game-to-connect",
   "A game folder still holds an older plugin. If its folder line says it waits for the game, TruckersMP or another program, it is updated once that closes; otherwise resolve the problem shown there, then press Retry.": "copy.a-game-folder-still-holds-an-older-plugin-if-its-folder-line-says-it",
   "Another folder of this game could not be changed because Windows denied access; see its line below.": "copy.another-folder-of-this-game-could-not-be-changed-because-windows-den",
   "Another folder of this game holds a file that this application did not install; see its line below.": "copy.another-folder-of-this-game-holds-a-file-that-this-application-did-n",

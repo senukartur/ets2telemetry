@@ -47,6 +47,7 @@ export const STRINGS = channelCopyTable(Object.freeze({
   sourceLabel: 'Source',
   sourceSelectPrompt: 'Automatic',
   sourceWaiting: 'Waiting for game',
+  sourceDiscoveryRetry: 'Could not verify the telemetry source. Searching for the game again automatically.',
   sourceChoice: 'Both games are available. Choose which game to connect to.',
   sourcePairWaiting: 'Waiting for matching game sources after a session change.',
   sourcePartial: 'Game connection is incomplete. Waiting for the other telemetry stream.',
@@ -155,6 +156,7 @@ export const STRINGS_RU: Readonly<Record<StringKey, string>> = channelCopyTable(
   sourceLabel: 'Источник',
   sourceSelectPrompt: 'Автоматически',
   sourceWaiting: 'Ожидание игры',
+  sourceDiscoveryRetry: 'Не удалось проверить источник телеметрии. Повторяем поиск игры автоматически.',
   sourceChoice: 'Доступны обе игры. Выберите игру для подключения.',
   sourcePairWaiting: 'Ожидание согласованных источников игры после смены сессии.',
   sourcePartial: 'Подключение к игре неполное. Ожидание второго потока телеметрии.',
@@ -1076,7 +1078,7 @@ export const CONNECTION_DIAGNOSIS_TEXT: Readonly<Record<ConnectionDiagnosisCode,
   PLUGIN_NOT_CHECKED: 'The plugin could not be checked in a game folder; see the folder line below.',
   PLUGIN_MISSING: 'The plugin is not installed in a game folder. Turn on "Manage the plugin for this game" or press Retry.',
   TRANSPORT_FAILED: 'The game\'s plugin could not be connected, or it is incompatible, and the connection is not tried again by itself. After the plugin is fixed, choose another source and then the game again in Settings > Diagnostics, or exit Yukon Union Telemetry from the tray and start it again.',
-  NO_RUNNING_SOURCE: 'The plugin is in place. Start the game to connect.'
+  NO_RUNNING_SOURCE: 'The plugin is installed. Waiting for the game to connect.'
 }));
 export const CONNECTION_DIAGNOSIS_NOTE_TEXT: Readonly<Record<ConnectionDiagnosisNote, string>> = channelCopyTable(Object.freeze({
   PLUGIN_OUTDATED_ON_DISK: 'A game folder still holds an older plugin. If its folder line says it waits for the game, TruckersMP or another program, it is updated once that closes; otherwise resolve the problem shown there, then press Retry.',

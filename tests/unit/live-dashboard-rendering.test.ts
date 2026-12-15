@@ -164,7 +164,14 @@ describe('partial', () => {
   });
 });
 
-it('beside an incompatible v1 source stays connected and the banner names the version mismatch', () => {
+it('shows automatic discovery recovery with no previous readings after losing a game', () => {
+  const live: LiveTelemetry = {...smokeV0(), selection: 'game', status: 'waiting', reason: 'Game discovery failed; retrying', fresh: false, observation: undefined};
+  const html = render(live, 'ru');
+  expect(state(html)).toBe('waiting');
+  expect(between(html, 'live.waiting', 'live.instrument')).toContain('<strong>Ожидание игры</strong><p>Не удалось проверить источник телеметрии. Повторяем поиск игры автоматически.</p>');
+  expect(html).toContain('data-testid="live-speed-number">—</text>');
+});
+it('keeps current v0 data and explains the v1 source mismatch in the banner', () => {
   const live = smokePair(); live.v1 = {selection: 'synthetic', status: 'incompatible', reason: 'Game protocol target mismatch', fresh: false};
   const html = render(live, 'en');
   expect(state(html)).toBe('connected');

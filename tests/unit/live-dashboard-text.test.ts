@@ -537,6 +537,8 @@ describe('gearbox-aware gear labels (ET-050b)', () => {
 it('localizes automatic waiting, simultaneous choice, partial attachment and mismatch messages', () => {
   expect(connectionReasonText('Waiting for game', 'en')).toBe('Waiting for game');
   expect(connectionReasonText('Waiting for game', 'ru')).toBe('Ожидание игры');
+  expect(connectionReasonText('Game discovery failed; retrying', 'ru')).toBe('Не удалось проверить источник телеметрии. Повторяем поиск игры автоматически.');
+  expect(connectionReasonText('Game discovery failed; retrying', 'en')).toBe('Could not verify the telemetry source. Searching for the game again automatically.');
   expect(connectionReasonText('Both games are available; choose ETS2 or ATS', 'ru')).toBe('Доступны обе игры. Выберите игру для подключения.');
   const partial = smokePair(); partial.v1 = {selection: 'synthetic', status: 'waiting', reason: 'Waiting for game', fresh: false};
   expect(gameConnectionText(partial)).toBe('Game connection is incomplete. Waiting for the other telemetry stream.');

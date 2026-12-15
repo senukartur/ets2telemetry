@@ -205,7 +205,7 @@ describe('the connection diagnosis and the diagnostics export', () => {
     PLUGIN_NOT_CHECKED: 'The plugin could not be checked in a game folder; see the folder line below.',
     PLUGIN_MISSING: 'The plugin is not installed in a game folder. Turn on "Manage the plugin for this game" or press Retry.',
     TRANSPORT_FAILED: 'The game\'s plugin could not be connected, or it is incompatible, and the connection is not tried again by itself. After the plugin is fixed, choose another source and then the game again in Settings > Diagnostics, or exit Yukon Union Telemetry from the tray and start it again.',
-    NO_RUNNING_SOURCE: 'The plugin is in place. Start the game to connect.'
+    NO_RUNNING_SOURCE: 'The plugin is installed. Waiting for the game to connect.'
   };
   it.each(Object.entries(DIAGNOSES))('describes %s', (code, line) => {
     expect(connectionDiagnosisText({code: code as ConnectionDiagnosisCode, notes: []})).toEqual({line, notes: []});

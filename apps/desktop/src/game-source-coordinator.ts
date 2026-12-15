@@ -95,11 +95,14 @@ export class GameSourceCoordinator {
       this.retry(generation);
     } catch (error) {
       if (!this.current(generation)) return;
-      if (error instanceof DiscoveryTargetChanged) {
-        this.ports.publish('waiting', 'Game protocol targets changed; retrying discovery'); this.retry(generation);
-      } else if (error instanceof NativeDiscoveryError && error.transient) {
-        this.ports.publish('waiting', 'Game discovery did not complete; retrying'); this.retry(generation);
-      } else this.ports.publish('incompatible', 'Game discovery or protocol target mismatch');
+      // An attachment can already own relays. Never start discovery over a pinned target.
+      if (this.target) {this.ports.publish('incompatible', 'Game attachment failed'); return;}
+      // A game can exit during either scan. Discard both hints and require a fresh, validated pair of scans.
+      const reason = error instanceof DiscoveryTargetChanged ? 'Game protocol targets changed; retrying discovery'
+        : error instanceof NativeDiscoveryError && error.transient ? 'Game discovery did not complete; retrying'
+        : 'Game discovery failed; retrying';
+      this.ports.publish('waiting', reason);
+      this.retry(generation);
     }
   }
   private retry(generation: number): void {
