@@ -46,7 +46,7 @@ export function LiveDashboard({live, units, gearDisplay, recording, language = '
   const title = (key: 'live.job' | 'live.trip' | 'live.truck' | 'live.session') => <CardTitle><h2>{t(key, undefined, language)}</h2></CardTitle>;
 
   // The waiting banner: no current game, one current stream of two (partial, in either direction), or an incompatible v1
-  // source beside current v0 data, where the banner names the version mismatch. A stream that went stale with no current
+  // source beside current v0 data, where the banner explains the failure. A stream that went stale with no current
   // source shows its badge and dimmed dashes instead.
   const waiting = state === 'waiting' || state === 'partial' || state !== 'stale' && live?.v1?.status === 'incompatible';
   const status = live?.status ?? 'waiting';

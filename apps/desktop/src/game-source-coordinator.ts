@@ -37,7 +37,7 @@ export class GameSourceCoordinator {
       if (mode.kind === 'blocked') {this.ports.publish('incompatible', mode.reason); return;}
       if (mode.kind === 'fixture') {this.ports.attach(mode.selection); return;}
       if (!broker || !v1BrokerConfiguration(broker)) {this.ports.publish('unavailable', 'Verified native game pipe client is not configured'); return;}
-      await this.cycle(generation);
+      await this.cycle(generation, 'initial');
     });
   }
   /** A partial attachment keeps its sibling and retries the same target. Hard failures stay visible. */
@@ -52,7 +52,7 @@ export class GameSourceCoordinator {
       this.work = this.work.then(async () => {
         await this.ports.retire();
         // Retirement clears old publications immediately; discovery waits for actual close and backoff.
-        if (this.current(generation)) this.retry(generation);
+        if (this.current(generation)) this.retry(generation, 'recovery');
       });
     }
   }
@@ -68,7 +68,7 @@ export class GameSourceCoordinator {
     ++this.generation; this.abort?.abort(); clearTimeout(this.timer); this.timer = undefined;
     this.target = undefined; this.lost = {v0: false, v1: false}; this.hardFailure = false;
   }
-  private async cycle(generation: number): Promise<void> {
+  private async cycle(generation: number, phase: 'initial' | 'recovery'): Promise<void> {
     if (!this.current(generation)) return;
     const controller = this.abort = new AbortController();
     try {
@@ -86,23 +86,31 @@ export class GameSourceCoordinator {
       const games = this.mode!.selection === 'game' ? ['ets2', 'ats'] as const : [this.mode!.selection as Game];
       const available = games.map(game => merge(game)).filter(entry => entry.status !== 'absent');
       if (available.some(entry => entry.status === 'ambiguous')) {
-        this.ports.publish('incompatible', 'Multiple game instances are ambiguous'); this.retry(generation); return;
+        this.ports.publish('incompatible', 'Multiple game instances are ambiguous'); this.retry(generation, phase); return;
       }
       if (available.length === 1 && available[0].status === 'unique') {
         this.target = available[0].target; this.ports.attach(this.target.source.game, this.target); return;
       }
       this.ports.publish('waiting', available.length > 1 ? 'Both games are available; choose ETS2 or ATS' : 'Waiting for game');
-      this.retry(generation);
+      this.retry(generation, phase);
     } catch (error) {
       if (!this.current(generation)) return;
+      // An attachment can already own relays. Never start discovery over a pinned target.
+      if (this.target) {this.ports.publish('incompatible', 'Game attachment failed'); return;}
       if (error instanceof DiscoveryTargetChanged) {
-        this.ports.publish('waiting', 'Game protocol targets changed; retrying discovery'); this.retry(generation);
+        this.ports.publish('waiting', 'Game protocol targets changed; retrying discovery');
       } else if (error instanceof NativeDiscoveryError && error.transient) {
-        this.ports.publish('waiting', 'Game discovery did not complete; retrying'); this.retry(generation);
-      } else this.ports.publish('incompatible', 'Game discovery or protocol target mismatch');
+        this.ports.publish('waiting', 'Game discovery did not complete; retrying');
+      } else if (phase === 'recovery' && error instanceof NativeDiscoveryError) {
+        // Only a rejection without a receipt can be an exit race. Discard both scans.
+        this.ports.publish('waiting', 'Game discovery failed; retrying');
+      } else {
+        this.ports.publish('incompatible', 'Game discovery rejected'); return;
+      }
+      this.retry(generation, phase);
     }
   }
-  private retry(generation: number): void {
-    this.timer = setTimeout(() => {this.timer = undefined; this.work = this.work.then(() => this.cycle(generation));}, Math.min(250 * 2 ** Math.min(this.attempt++, 4), 4000));
+  private retry(generation: number, phase: 'initial' | 'recovery'): void {
+    this.timer = setTimeout(() => {this.timer = undefined; this.work = this.work.then(() => this.cycle(generation, phase));}, Math.min(250 * 2 ** Math.min(this.attempt++, 4), 4000));
   }
 }

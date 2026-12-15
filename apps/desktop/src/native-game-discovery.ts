@@ -64,6 +64,8 @@ export function discoverGames(configuration: BrokerConfiguration, protocol: Brok
       try {
         if (failure) throw failure;
         if ((code === 3 || code === 4) && buffer.length === 0) throw new NativeDiscoveryError('Discovery did not complete', true);
+        // An exiting process can disappear during native verification. Keep malformed output distinct.
+        if (code === 1 && buffer.length === 0) throw new NativeDiscoveryError('Discovery rejected', false);
         if (code !== 0 || buffer.length < 4 || buffer.readUInt32LE() !== buffer.length - 4) throw new Error('Incomplete discovery receipt');
         resolve(parseDiscoveryReceipt(JSON.parse(buffer.subarray(4).toString('utf8')), protocol));
       } catch (error) {reject(error instanceof Error ? error : new Error('Discovery rejected'));}

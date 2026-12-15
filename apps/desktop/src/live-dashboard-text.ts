@@ -134,9 +134,11 @@ export function connectionReasonText(reason: string, language: AppLanguage = 'en
   if (reason === 'Waiting for game' || reason === 'Game discovery did not complete; retrying' || reason === 'Discovering selected game process' || reason === 'No selected game discovery record' || reason === 'Native authority check did not complete; retrying') return strings.sourceWaiting;
   if (reason === 'Both games are available; choose ETS2 or ATS') return strings.sourceChoice;
   if (reason === 'Game protocol targets changed; retrying discovery') return strings.sourcePairWaiting;
+  if (reason === 'Game discovery failed; retrying') return strings.sourceDiscoveryRetry;
   if (reason === 'Multiple game instances are ambiguous') return strings.sourceAmbiguous;
   if (reason.includes('target mismatch')) return strings.sourceMismatch;
-  if (reason === 'Native source authority or transport failed' || reason === 'Verified native game pipe client is not configured') return strings.sourceRejected;
+  if (reason === 'Game discovery rejected' || reason === 'Game attachment failed' || reason === 'Native source authority or transport failed' ||
+      reason === 'Verified native game pipe client is not configured') return strings.sourceRejected;
   return reason;
 }
 export function gameConnectionText(live: LiveTelemetry | undefined, language: AppLanguage = 'en'): string {

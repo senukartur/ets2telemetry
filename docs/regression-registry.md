@@ -190,8 +190,8 @@ Columns:
 | `tests/unit/live-sources.test.ts` | Node unit (Vitest) | REG-002, REG-009, REG-010 | R | ET-010c (#73), ET-056 | PR (tests job, `npm test`) | — |
 | `tests/unit/live-v1.test.ts` | Node unit (Vitest) | REG-010 | R | ET-010c (#73) | PR (tests job, `npm test`) | security |
 | `tests/unit/main-boundaries.test.ts` | Node unit (Vitest) | REG-010, REG-011, REG-012, REG-014, REG-015, REG-016, REG-017 | R, F | ET-006a (#13) | PR (tests job, `npm test`) | security, regression, pending upload candidate retirement through destroyed-window closure, selected-mode-only private plugin test check composition |
-| `tests/unit/game-source-coordinator.test.ts` | Node unit (Vitest) | REG-003, REG-010, REG-011, REG-012 | R, F | ET-056 | PR (tests job, `npm test`) | security, recovery, fixture isolation |
-| `tests/unit/native-game-discovery.test.ts` | Node unit (Vitest) | REG-003, REG-010, REG-011 | R, T | ET-056 | PR (tests job, `npm test`) | security, bounded ownership |
+| `tests/unit/game-source-coordinator.test.ts` | Node unit (Vitest) | REG-003, REG-010, REG-011, REG-012 | R, F | ET-056 | PR (tests job, `npm test`) | security, recovery after failed discovery on game exit, fixture isolation |
+| `tests/unit/native-game-discovery.test.ts` | Node unit (Vitest) | REG-003, REG-010, REG-011 | R, T | ET-056 | PR (tests job, `npm test`) | security, bounded ownership, empty rejection versus malformed discovery output |
 | `tests/unit/source-mode.test.ts` | Node unit (Vitest) | REG-010, REG-012 | R, F | ET-056 | PR (tests job, `npm test`) | fixture isolation |
 | `tests/unit/native-pipe-client.test.ts` | Node unit (Vitest) | REG-003, REG-005, REG-010, REG-011 | R, T | ET-006a (#13) | PR (tests job, `npm test`) | security |
 | `tests/unit/overlay-bounds.test.ts` | Node unit (Vitest) | REG-016 | R, F | ET-045c | PR (tests job, `npm test`) | regression |
