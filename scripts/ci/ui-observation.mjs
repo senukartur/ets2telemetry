@@ -344,6 +344,7 @@ function clusterSteps(parts, speedUnit, rpmUnit) {
   if (parts.length === 3) steps.push({...base, speed: '100', gear: '12', rpm: '9999'});
   return steps;
 }
+/** Resizes the overlay window and waits until its page has the new viewport: a measurement before that sees the old size. */
 async function overlayFrame(application, overlay, frame) {
   await application.evaluate(({BrowserWindow}, {zoom, width, height}) => {
     const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay'));
@@ -1551,7 +1552,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         for (const layout of layouts) {
           await settingsPanel(dashboard, 'overlay'); await dashboard.locator(`#overlay-layout-${layout}`).click();
           await until(() => dashboard.evaluate(() => globalThis.desktop.getAppState()), state => state.settings.overlay.layout === layout, 'UI_LAYOUT_SAVED');
-          await application.evaluate(({BrowserWindow}, size) => {const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')); window.webContents.setZoomFactor(1); window.setContentSize(size.width, size.height);}, dimensions[layout]);
+          await overlayFrame(application, overlay, {zoom: 1, ...dimensions[layout]});
           await waitForOverlayState(overlay, layout => globalThis.document.querySelector('[data-testid="overlay-root"]')?.getAttribute('data-layout') === layout, layout, {timeout: 5000});
           const overflow = await overlay.evaluate(overlayOverflow); assert.deepEqual(overflow.outside, []); assert.equal(overflow.alignment?.aligned, true);
           // ET-045d value typography: slightly smaller values, never below the 12 px labels (units 12 px except the 11 px Cluster RPM unit).
@@ -1621,7 +1622,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
   if (config.uiCase === 'overlay') {
     const all = (await dashboard.evaluate(() => globalThis.desktop.getAppState())).settings.overlay.sections;
     await dashboard.evaluate(() => globalThis.desktop.setOverlayLayout('card'));
-    await application.evaluate(({BrowserWindow}) => {const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')); window.setContentSize(300, 360);});
+    await overlayFrame(application, overlay, {zoom: 1, width: 300, height: 360});
     const ids = ['speed', 'gear', 'rpm'];
     for (let mask = 0; mask < 8; mask++) {
       const selected = ids.filter((_id, index) => (mask & (1 << index)) !== 0);
@@ -1647,7 +1648,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
     }
     await dashboard.evaluate(all => globalThis.desktop.setOverlaySections(all), all);
     record.flags.heroSubsets = true;
-    await application.evaluate(({BrowserWindow}, size) => {const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')); window.setContentSize(size.width, size.height);}, dimensions.card);
+    await overlayFrame(application, overlay, {zoom: 1, ...dimensions.card});
     for (const language of ['en', 'ru']) {
       await chooseLanguage(dashboard, language);
       for (const profile of ['metric', 'us-customary']) {
@@ -1661,7 +1662,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
     record.cssDisplayGeometry = [];
     for (const layout of layouts) {
       await dashboard.evaluate(layout => globalThis.desktop.setOverlayLayout(layout), layout);
-      await application.evaluate(({BrowserWindow}, size) => {BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')).setContentSize(size.width, size.height);}, dimensions[layout]);
+      await overlayFrame(application, overlay, {zoom: 1, ...dimensions[layout]});
       const bounds = () => application.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')).getBounds());
       const nativeBefore = await bounds();
       for (const sparse of [false, true]) {
