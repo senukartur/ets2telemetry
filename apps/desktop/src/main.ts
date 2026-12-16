@@ -365,6 +365,8 @@ function runApplication(profileError: unknown): void {
   let nowEditDiagnostic:{epoch:number;minimum:number;seen:Set<string>}|undefined;
   let nowValidatedArtwork: MediaTrack['artwork'] = null;
   const nowWindowBudget = new RecoveryBudget();
+  const nowChannelBudget = new RecoveryBudget();
+  let nowReconnect: ReturnType<typeof setTimeout> | undefined;
   let nowReaderIdle: Promise<void> | undefined;
   let nowPlayingView: NowPlayingView = {state: 'disabled', sources: [], selection: {kind: 'automatic'}, error: null, edit: {active: false, placement: 'unavailable'}};
   const nowSnapshot = (): NowPlayingDisplay => {
@@ -454,7 +456,27 @@ function runApplication(profileError: unknown): void {
     nowSubscriptions.publish(nowSnapshot());traceNowDelivery({...nowSubscriptions.snapshot(nowPort),stage:'queued'});
     nowController?.update(nowTrack !== null); pushAppState();traceNowState();
   }
+  function cancelNowReconnect(): void {
+    clearTimeout(nowReconnect);
+    nowReconnect = undefined;
+  }
+  function reconnectNowPlaying(created: BrowserWindow, document: number): void {
+    const active = () => nowWindow === created && nowDocument === document && !nowPort && !lifecycle.exiting &&
+      settingsStore.view().nowPlaying.enabled && !created.isDestroyed() && !created.webContents.isDestroyed();
+    if (nowReconnect !== undefined || !active()) return;
+    const cooldown = nowChannelBudget.take() === undefined;
+    nowReconnect = setTimeout(() => {
+      nowReconnect = undefined;
+      if (!active()) return;
+      if (cooldown) {reconnectNowPlaying(created, document); return;}
+      // Preload accepts one port per generation. Renew the handshake without reloading the window or restarting the reader.
+      const generation = ++nowDocument;
+      try {created.webContents.postMessage('now-playing:port', {generation});}
+      catch {reconnectNowPlaying(created, generation);}
+    }, cooldown ? 60000 : 250);
+  }
   function retireNowDocument(): void {
+    cancelNowReconnect();
     if(timeline)diagnosticEvent('NOW_PLAYING_DOCUMENT_RETIRED',nowDiagnosticState());nowEditDiagnostic=undefined;
     nowValidatedArtwork = null; nowDocument++; nowPort = undefined; nowSubscriptions.close(); nowController?.loaded(false); nowFocus.stop();
     traceNowState();
@@ -518,16 +540,28 @@ function runApplication(profileError: unknown): void {
   }
   const trustedNowWidget = (event: IpcMainEvent) => Boolean(nowWindow && !nowWindow.isDestroyed() && event.sender === nowWindow.webContents && event.senderFrame === nowWindow.webContents.mainFrame && event.senderFrame?.url === pathToFileURL(path.join(__dirname, 'renderer', 'now-playing.html')).href);
   ipcMain.on('now-playing:subscribe', (event, ...args: unknown[]) => {
-    if (!trustedNowWidget(event) || args.length !== 1 || args[0] !== nowDocument || nowPort || lifecycle.exiting || !settingsStore.view().nowPlaying.enabled) return;
+    if (!trustedNowWidget(event) || args.length !== 1 || args[0] !== nowDocument || nowPort || nowReconnect !== undefined || lifecycle.exiting || !settingsStore.view().nowPlaying.enabled) return;
     const document = nowDocument, created = nowWindow!;
     const {port1, port2} = new MessageChannelMain(); nowPort = port1;nowSubscriptionDocument=document;
     if(timeline)diagnosticEvent('NOW_PLAYING_CHANNEL_ATTACH',nowDiagnosticState());
-    port1.on('close', () => {if (nowPort === port1 && nowWindow === created && nowDocument === document) {nowPort = undefined; nowController?.loaded(false);traceNowState();}});
-    try {nowSubscriptions.attach(port1); created.webContents.postMessage('now-playing:port', {generation: document}, [port2]); nowController?.loaded(true); publishNowPlaying();}
-    catch {port1.close(); port2.close(); retireNowDocument();}
+    const disconnected = () => {
+      if (nowPort !== port1 || nowWindow !== created || nowDocument !== document) return;
+      nowPort = undefined;
+      nowController?.loaded(false);
+      traceNowState();
+      reconnectNowPlaying(created, document);
+    };
+    port1.on('close', disconnected);
+    try {
+      if (!nowSubscriptions.attach(port1) || nowPort !== port1) {port2.close(); disconnected(); return;}
+      created.webContents.postMessage('now-playing:port', {generation: document}, [port2]);
+      nowController?.loaded(true);
+      publishNowPlaying();
+    } catch {disconnected(); port1.close(); port2.close();}
   });
   ipcMain.on('now-playing:unsubscribe', (event, ...args: unknown[]) => {
     if (!trustedNowWidget(event) || args.length !== 1 || args[0] !== nowDocument) return;
+    cancelNowReconnect();
     nowPort = undefined; nowSubscriptions.close(); nowController?.loaded(false); nowFocus.stop();
     traceNowState();
   });
