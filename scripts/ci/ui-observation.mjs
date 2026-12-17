@@ -293,12 +293,9 @@ function waitOverlayVisibility(page, {enabled, writable = true, saveError = null
     observed.interactable === writable && observed.editEnabled === (writable && enabled) &&
     (errorVisible === undefined || observed.errorShown === errorVisible), message, timeoutMs);
 }
-async function settled(page) {await page.evaluate(async () => {
-  await globalThis.document.fonts.ready;
-  // Capture final status colours without spending the bounded journey's time on cosmetic transitions.
-  const animations = Array.from(globalThis.document.querySelectorAll('[data-slot="badge"]')).flatMap(node => node.getAnimations());
-  for (const animation of animations) if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
-});}
+async function waitForFonts(page) {
+  await page.evaluate(async () => {await globalThis.document.fonts.ready;});
+}
 // Isolated CSS display probe only: it does not exercise committed y, native drag or game authority.
 function cssDisplayGeometry() {
   const root = globalThis.document.querySelector('[data-testid="overlay-root"]');
@@ -356,7 +353,7 @@ async function overlayFrame(application, overlay, frame) {
     const tolerance = Math.max(1.5, 1 + zoom / 2);
     return Math.abs(globalThis.innerWidth * zoom - width) <= tolerance && Math.abs(globalThis.innerHeight * zoom - height) <= tolerance;
   }, frame, {timeout: 5000});
-  await settled(overlay);
+  await waitForFonts(overlay);
 }
 /** Self-contained: every strip section's and the strip row's edges in CSS px. */
 function stripBoxes() {
@@ -671,9 +668,13 @@ async function observeScaleRange({application, dashboard, overlay, language, siz
 }
 async function capture({page, application, config, record, name, language, size, progress, overlay = false}) {
   const file = `ui-${config.uiCase}-${name}-${language}-${size.width}x${size.height}.png`;
-  await settled(page);
+  await waitForFonts(page);
   if (!overlay) {
     const badges = await page.locator('[data-slot="badge"]').evaluateAll(nodes => {
+      // A live status can change between Playwright calls. Finish transitions and read the variant and colours in one turn.
+      for (const animation of nodes.flatMap(node => node.getAnimations())) {
+        if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+      }
       // Compare with a literal 1 CSS px reference in the same renderer: Chromium snaps borders at fractional zoom.
       const reference = globalThis.document.createElement('span');
       reference.style.cssText = 'position:fixed;visibility:hidden;border:1px solid transparent';
