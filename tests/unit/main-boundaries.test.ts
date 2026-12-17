@@ -3628,6 +3628,131 @@ it('diagnoses actual overlay500ms/current-track5000ms retirement while ignoring 
   expect(dashboardChannel.close).toHaveBeenCalledOnce();expect(removed).toContainEqual(expect.objectContaining({consumer:'dashboard',origin:'ack-deadline',ackTimeoutMs:5000}));
   expect(removed).toContainEqual(expect.objectContaining({consumer:'current-track',origin:'ack-deadline',subscriptionDocument:document,ackTimeoutMs:5000}));
 });
+it('REG-020 reconnects the current-track widget after missed credit with the latest track and fresh game visibility', async () => {
+  vi.stubEnv('ETS2TELEMETRY_SOURCE_KIND', 'ets2');
+  const widget = await readyCurrentTrack(), first = channels.at(-1)!.port1;
+  const sender = {sender: widget.webContents, senderFrame: widget.webContents.mainFrame};
+  const messages = widget.webContents.postMessage.mock;
+  const previous = messages.lastCall![1].generation;
+  const source = {id: 's1', sourceAppId: 'Synthetic player', playback: 'playing' as const, current: true};
+  const play = (title: string) => nowReaderOptions.snapshot({version: 1, type: 'snapshot', requestId: 1, sessions: [source], error: null,
+    selected: {id: source.id, revision: 1, title, artist: null, album: null, playback: 'playing', timeline: null, artwork: null}}, 1);
+  play('Before');
+  await vi.advanceTimersByTimeAsync(4999);
+  deliver(currentGame());
+  expect(widget.visible).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(widget.visible).toBe(false);
+  play('After');
+  const count = messages.calls.length;
+  await vi.advanceTimersByTimeAsync(250);
+  expect(messages.calls).toHaveLength(count + 1);
+  const generation = messages.lastCall![1].generation;
+  expect(messages.lastCall).toEqual(['now-playing:port', {generation}]);
+  expect(generation).toBeGreaterThan(previous);
+  ipc.emit('now-playing:subscribe', sender, previous);
+  expect(channels.at(-1)!.port1).toBe(first);
+  ipc.emit('now-playing:subscribe', sender, generation);
+  const replacement = channels.at(-1)!.port1;
+  expect(replacement).not.toBe(first);
+  expect(replacement.postMessage.mock.lastCall![0].update.track.title).toBe('After');
+  expect(widget.visible).toBe(false);
+  first.emit('close');
+  ipc.emit('now-playing:unsubscribe', sender, previous);
+  const fresh = currentGame();
+  fresh.observation!.windowReceivedMonotonicMs = 5250;
+  deliver(fresh, 2);
+  expect(widget.visible).toBe(true);
+  expect(widget.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true);
+  play('Next');
+  expect((await latestCurrentTrack()).track?.title).toBe('Next');
+});
+it.each(['transfer failure', 'occupied slot'] as const)('frees the current-track subscription immediately after %s without a local close event', async failure => {
+  const widget = await readyCurrentTrack(), sender = {sender: widget.webContents, senderFrame: widget.webContents.mainFrame};
+  const post = widget.webContents.postMessage;
+  channels.at(-1)!.port1.close();
+  await vi.advanceTimersByTimeAsync(250);
+  const generation = post.mock.lastCall![1].generation;
+  if (failure === 'transfer failure') {
+    post.mockImplementationOnce(() => {
+      channels.at(-1)!.port1.close.mockImplementation(() => {});
+      throw new Error('Port transfer failed');
+    });
+  } else {
+    // Leave an earlier client in the single slot so the real attach rejects the incoming port.
+    const {LiveSubscriptions} = await import('../../apps/desktop/src/live-subscriptions');
+    const attach = LiveSubscriptions.prototype.attach;
+    const stale = Object.assign(new EventEmitter(), {postMessage: vi.fn(), start: vi.fn(), close: vi.fn()});
+    vi.spyOn(LiveSubscriptions.prototype, 'attach').mockImplementationOnce(function (this: InstanceType<typeof LiveSubscriptions>, port) {
+      attach.call(this, stale);
+      return attach.call(this, port);
+    });
+  }
+  ipc.emit('now-playing:subscribe', sender, generation);
+  const failed = channels.at(-1)!;
+  expect(failed.port2.close).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(250);
+  const renewed = post.mock.lastCall![1].generation;
+  expect(renewed).toBeGreaterThan(generation);
+  ipc.emit('now-playing:subscribe', sender, renewed);
+  const current = channels.at(-1)!;
+  expect(post).toHaveBeenLastCalledWith('now-playing:port', {generation: renewed}, [current.port2]);
+  failed.port1.emit('close');
+  expect(current.port1.close).not.toHaveBeenCalled();
+  expect((await latestCurrentTrack()).editing).toBe(false);
+});
+it('retries an unanswered current-track renewal and accepts only the new reply', async () => {
+  const widget = await readyCurrentTrack(), messages = widget.webContents.postMessage.mock;
+  const sender = {sender: widget.webContents, senderFrame: widget.webContents.mainFrame};
+  channels.at(-1)!.port1.close();
+  await vi.advanceTimersByTimeAsync(250);
+  const unanswered = messages.lastCall![1].generation, count = messages.calls.length;
+  await vi.advanceTimersByTimeAsync(5249);
+  expect(messages.calls).toHaveLength(count);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(messages.calls).toHaveLength(count + 1);
+  const renewed = messages.lastCall![1].generation;
+  expect(renewed).toBeGreaterThan(unanswered);
+  ipc.emit('now-playing:subscribe', sender, unanswered);
+  expect(messages.calls).toHaveLength(count + 1);
+  ipc.emit('now-playing:subscribe', sender, renewed);
+  const current = channels.at(-1)!;
+  expect(messages.lastCall).toEqual(['now-playing:port', {generation: renewed}, [current.port2]]);
+  await latestCurrentTrack();
+  current.port1.emit('message', {data: {type: 'consumed', delivery: current.port1.postMessage.mock.lastCall![0].delivery}});
+  await vi.advanceTimersByTimeAsync(66000);
+  expect(messages.calls).toHaveLength(count + 2);
+  expect(current.port1.close).not.toHaveBeenCalled();
+});
+it('paces repeated current-track channel loss and recovers after the cooldown without another media update', async () => {
+  const widget = await readyCurrentTrack(), messages = widget.webContents.postMessage.mock;
+  const sender = {sender: widget.webContents, senderFrame: widget.webContents.mainFrame};
+  for (let loss = 0; loss < 3; loss++) {
+    const port = channels.at(-1)!.port1, count = messages.calls.length;
+    port.close();
+    port.emit('close');
+    await vi.advanceTimersByTimeAsync(loss < 2 ? 249 : 60249);
+    expect(messages.calls).toHaveLength(count);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(messages.calls).toHaveLength(count + 1);
+    ipc.emit('now-playing:subscribe', sender, messages.lastCall![1].generation);
+    expect(channels.at(-1)!.port1).not.toBe(port);
+  }
+});
+it.each([0, 250].flatMap(delay => ['unsubscribe', 'navigation', 'disable', 'exit'].map(reason => ({delay, reason}))))(
+  'cancels current-track recovery on $reason at +$delay ms', async ({delay, reason}) => {
+  const widget = await readyCurrentTrack(), messages = widget.webContents.postMessage.mock;
+  channels.at(-1)!.port1.close();
+  await vi.advanceTimersByTimeAsync(delay);
+  const count = messages.calls.length, generation = messages.lastCall![1].generation;
+  if (reason === 'unsubscribe') ipc.emit('now-playing:unsubscribe', {sender: widget.webContents, senderFrame: widget.webContents.mainFrame}, generation);
+  if (reason === 'navigation') widget.webContents.emit('did-start-loading');
+  if (reason === 'disable') await handlers.get('settings:set-now-playing-enabled')!(trusted(), false);
+  if (reason === 'exit') app.emit('before-quit', {preventDefault: vi.fn()});
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(messages.calls).toHaveLength(count);
+});
 it.each(['close', 'destroyed'] as const)('releases current-track ownership on %s before late live and media callbacks', async boundary => {
   vi.stubEnv('ETS2TELEMETRY_SOURCE_KIND', 'ets2');
   const widget = await readyCurrentTrack();

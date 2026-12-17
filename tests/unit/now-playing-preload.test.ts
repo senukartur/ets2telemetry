@@ -42,6 +42,24 @@ it('exposes only a frozen readonly subscription and clears quiet/closed channels
   await vi.advanceTimersByTimeAsync(1); expect(receive.mock.lastCall?.[0]).toMatchObject({source: null, track: null});
   unsubscribe(); expect(ipc.send).toHaveBeenLastCalledWith('now-playing:unsubscribe', 1); expect(vi.getTimerCount()).toBe(0);
 });
+it('resubscribes after peer loss only when main renews the generation and ignores the retired port', async () => {
+  await import('../../apps/desktop/src/now-playing/preload');
+  const receive = vi.fn(); unsubscribe = bridge.subscribeNowPlaying(receive);
+  ipc.emit('now-playing:port', {ports: []}, {generation: 1});
+  const first = new Port(); ipc.emit('now-playing:port', {ports: [first]}, {generation: 1});
+  first.deliver(display, 1);
+  first.events.emit('close');
+  expect(receive.mock.lastCall?.[0].track).toBeNull();
+  expect(ipc.send).toHaveBeenCalledOnce();
+  ipc.emit('now-playing:port', {ports: []}, {generation: 2});
+  expect(ipc.send).toHaveBeenLastCalledWith('now-playing:subscribe', 2);
+  const next = new Port(); ipc.emit('now-playing:port', {ports: [next]}, {generation: 2});
+  const latest = {...display, generation: 2, track: {...display.track!, title: 'After reconnect'}};
+  next.deliver(latest, 2);
+  first.deliver(display, 3); first.events.emit('close');
+  expect(receive).toHaveBeenLastCalledWith(latest);
+  expect(next.postMessage).toHaveBeenCalledWith({type: 'consumed', delivery: 2});
+});
 it('retires replaced documents, rejects backwards generations and never acknowledges malformed display data', async () => {
   await import('../../apps/desktop/src/now-playing/preload'); const receive = vi.fn(); unsubscribe = bridge.subscribeNowPlaying(receive);
   ipc.emit('now-playing:port', {ports: []}, {generation: 1}); const first = new Port(); ipc.emit('now-playing:port', {ports: [first]}, {generation: 1}); first.deliver(display, 1);
