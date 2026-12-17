@@ -367,6 +367,7 @@ function runApplication(profileError: unknown): void {
   const nowWindowBudget = new RecoveryBudget();
   const nowChannelBudget = new RecoveryBudget();
   let nowReconnect: ReturnType<typeof setTimeout> | undefined;
+  let nowSubscribeDeadline: ReturnType<typeof setTimeout> | undefined;
   let nowReaderIdle: Promise<void> | undefined;
   let nowPlayingView: NowPlayingView = {state: 'disabled', sources: [], selection: {kind: 'automatic'}, error: null, edit: {active: false, placement: 'unavailable'}};
   const nowSnapshot = (): NowPlayingDisplay => {
@@ -459,6 +460,21 @@ function runApplication(profileError: unknown): void {
   function cancelNowReconnect(): void {
     clearTimeout(nowReconnect);
     nowReconnect = undefined;
+    clearTimeout(nowSubscribeDeadline);
+    nowSubscribeDeadline = undefined;
+  }
+  function offerNowPlayingChannel(created: BrowserWindow): void {
+    cancelNowReconnect();
+    const generation = nowDocument;
+    // Delivery credit starts only after subscribe. Bound the wait for that first reply too.
+    const unanswered = () => {
+      if (nowWindow !== created || nowDocument !== generation || nowPort) return;
+      cancelNowReconnect();
+      reconnectNowPlaying(created, generation);
+    };
+    nowSubscribeDeadline = setTimeout(unanswered, 5000);
+    try {created.webContents.postMessage('now-playing:port', {generation});}
+    catch {unanswered();}
   }
   function reconnectNowPlaying(created: BrowserWindow, document: number): void {
     const active = () => nowWindow === created && nowDocument === document && !nowPort && !lifecycle.exiting &&
@@ -470,9 +486,8 @@ function runApplication(profileError: unknown): void {
       if (!active()) return;
       if (cooldown) {reconnectNowPlaying(created, document); return;}
       // Preload accepts one port per generation. Renew the handshake without reloading the window or restarting the reader.
-      const generation = ++nowDocument;
-      try {created.webContents.postMessage('now-playing:port', {generation});}
-      catch {reconnectNowPlaying(created, generation);}
+      nowDocument++;
+      offerNowPlayingChannel(created);
     }, cooldown ? 60000 : 250);
   }
   function retireNowDocument(): void {
@@ -516,7 +531,11 @@ function runApplication(profileError: unknown): void {
     const retire = () => {if (nowWindow === created) retireNowDocument();};
     created.webContents.on('did-start-loading', retire);
     created.webContents.on('did-navigate', retire);
-    created.webContents.on('did-finish-load', () => {if (nowWindow === created) {if(timeline)diagnosticEvent('NOW_PLAYING_DOCUMENT_READY',nowDiagnosticState());created.webContents.postMessage('now-playing:port', {generation: nowDocument});}});
+    created.webContents.on('did-finish-load', () => {
+      if (nowWindow !== created) return;
+      if (timeline) diagnosticEvent('NOW_PLAYING_DOCUMENT_READY', nowDiagnosticState());
+      offerNowPlayingChannel(created);
+    });
     const observeVisibility=()=>{if(nowWindow===created)traceNowState();};
     created.on('show',observeVisibility);created.on('hide',observeVisibility);created.on('focus',observeVisibility);created.on('blur',observeVisibility);
     created.on('system-context-menu', event => event.preventDefault());
@@ -541,6 +560,7 @@ function runApplication(profileError: unknown): void {
   const trustedNowWidget = (event: IpcMainEvent) => Boolean(nowWindow && !nowWindow.isDestroyed() && event.sender === nowWindow.webContents && event.senderFrame === nowWindow.webContents.mainFrame && event.senderFrame?.url === pathToFileURL(path.join(__dirname, 'renderer', 'now-playing.html')).href);
   ipcMain.on('now-playing:subscribe', (event, ...args: unknown[]) => {
     if (!trustedNowWidget(event) || args.length !== 1 || args[0] !== nowDocument || nowPort || nowReconnect !== undefined || lifecycle.exiting || !settingsStore.view().nowPlaying.enabled) return;
+    cancelNowReconnect();
     const document = nowDocument, created = nowWindow!;
     const {port1, port2} = new MessageChannelMain(); nowPort = port1;nowSubscriptionDocument=document;
     if(timeline)diagnosticEvent('NOW_PLAYING_CHANNEL_ATTACH',nowDiagnosticState());
@@ -552,12 +572,21 @@ function runApplication(profileError: unknown): void {
       reconnectNowPlaying(created, document);
     };
     port1.on('close', disconnected);
+    const failed = () => {
+      // This widget has a single slot. A rejected attach can leave its previous occupant behind.
+      // Release it before retrying even if local close does not emit a close event.
+      if (nowWindow === created && nowDocument === document && (!nowPort || nowPort === port1)) {
+        nowSubscriptions.close('send-failure');
+      }
+      disconnected();
+      port2.close();
+    };
     try {
-      if (!nowSubscriptions.attach(port1) || nowPort !== port1) {port2.close(); disconnected(); return;}
+      if (!nowSubscriptions.attach(port1) || nowPort !== port1) {failed(); return;}
       created.webContents.postMessage('now-playing:port', {generation: document}, [port2]);
       nowController?.loaded(true);
       publishNowPlaying();
-    } catch {disconnected(); port1.close(); port2.close();}
+    } catch {failed();}
   });
   ipcMain.on('now-playing:unsubscribe', (event, ...args: unknown[]) => {
     if (!trustedNowWidget(event) || args.length !== 1 || args[0] !== nowDocument) return;
