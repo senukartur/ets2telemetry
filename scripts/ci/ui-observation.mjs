@@ -5,7 +5,7 @@ import path from 'node:path';
 import {readFile, writeFile, rename, mkdir, rmdir} from 'node:fs/promises';
 import {screen, settingsPanel, chooseLanguage, isolateDashboardPointer} from './ui-navigation.mjs';
 import {until} from './lifecycle-observation.mjs';
-import {clusterCentreProbe, clusterSpeedArcProbe, overlayOverflow, stripNumberProbe, waitForPartialLive, zeroLiveObservation} from './renderer-observation.mjs';
+import {clusterCentreProbe, clusterSpeedArcProbe, overlayOverflow, stripNumberProbe, waitForHeldNotCurrentLive, waitForPartialLive, waitForPlaceholderLive, LIVE_PLACEHOLDER_CAPTION, zeroLiveObservation} from './renderer-observation.mjs';
 import {overlayTagObservation, SCALE_RANGE_FRAMES, SCALE_RANGE_ZOOM, SCALE_REFERENCE_FRAMES} from './overlay-observation.mjs';
 import {stubSaveDialog} from './journal-observation.mjs';
 import {pluginActionResult} from './plugin-fixture.mjs';
@@ -265,7 +265,7 @@ const waitState = (page, state) => until(() => page.getByTestId('telemetry-statu
 /** Navigation and a source resume do not establish freshness. Capture all current instrument assertions in one DOM observation. */
 async function waitLiveInstrument(page, language) {
   const handle = await page.waitForFunction(dashboardObservation, {speed: language === 'en' ? 'Speed: 90 km/h' : 'Скорость: 90 км/ч',
-    fuel: language === 'en' ? 'Fuel: 73.0 L' : 'Топливо: 73.0 л', tankHeight: '7.3%'}, {timeout: 5000});
+    fuel: language === 'en' ? 'Fuel: 73.0 L' : 'Топливо: 73.0 л', tankHeight: '7.3%'}, {timeout: 8000}); // after the placeholder, the dashboard returns 2 s into current data
   try {assert.deepEqual((await handle.jsonValue()).tank, {state: 'value', height: '7.3%', unavailable: 0});} finally {await handle.dispose();}
   const typography = await page.evaluate(() => {
     const metrics = [...globalThis.document.querySelectorAll('.yu-gauge-number,.yu-gauge-caption,.yu-gear strong,.yu-fuel strong,.yu-job-metrics strong,.yu-kv dd')];
@@ -341,6 +341,7 @@ function clusterSteps(parts, speedUnit, rpmUnit) {
   if (parts.length === 3) steps.push({...base, speed: '100', gear: '12', rpm: '9999'});
   return steps;
 }
+/** Resizes the overlay window and waits until its page has the new viewport: a measurement before that sees the old size. */
 async function overlayFrame(application, overlay, frame) {
   await application.evaluate(({BrowserWindow}, {zoom, width, height}) => {
     const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay'));
@@ -1196,12 +1197,13 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
           assert.equal(partial.text?.includes(partialText), true, `UI_LIVE_PARTIAL_TEXT_${language}`);
           assert.equal(partial.title, language === 'en' ? 'Connection incomplete' : 'Подключение неполное', `UI_LIVE_PARTIAL_TITLE_${language}`);
           assert.equal(partial.staleBadges, 0, `UI_LIVE_PARTIAL_STALE_BADGE_${language}`);
-          // Both streams stopped: the stale state, with its badge in the instrument and without the waiting banner.
+          // Both streams stopped: during the display hold the dashboard shows the stale badge and dashes, never frozen
+          // values; after it the placeholder scene with its one caption replaces it, and the state stays stale underneath.
           sourceV1.hold();
-          await until(() => dashboard.getByTestId('live-telemetry').getAttribute('data-live-state'), value => value === 'stale', `UI_LIVE_STATE_STALE_${language}`, 5000);
-          assert.equal(await dashboard.locator('.yu-gauge-number').textContent(), '—');
-          assert.equal(await dashboard.getByTestId('live.instrument').getByTestId('live.stale').isVisible(), true, `UI_LIVE_STALE_BADGE_${language}`);
-          assert.equal(await dashboard.getByTestId('live.waiting').count(), 0, `UI_LIVE_STALE_WAITING_${language}`);
+          const held = await waitForHeldNotCurrentLive(dashboard, '^stale:');
+          assert.deepEqual(held, {state: 'stale', gauge: '—', staleBadges: 1, banners: 0, placeholders: 0}, `UI_LIVE_STALE_HELD_${language}`);
+          const placeholder = await waitForPlaceholderLive(dashboard, '^stale:', LIVE_PLACEHOLDER_CAPTION[language]);
+          assert.equal(placeholder.state, 'stale', `UI_LIVE_STATE_STALE_${language}`);
           await save('stale', language, size);
         } finally {source.resume(); sourceV1.resume();}
         await waitLiveInstrument(dashboard, language);
@@ -1551,7 +1553,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
         for (const layout of layouts) {
           await settingsPanel(dashboard, 'overlay'); await dashboard.locator(`#overlay-layout-${layout}`).click();
           await until(() => dashboard.evaluate(() => globalThis.desktop.getAppState()), state => state.settings.overlay.layout === layout, 'UI_LAYOUT_SAVED');
-          await application.evaluate(({BrowserWindow}, size) => {const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')); window.webContents.setZoomFactor(1); window.setContentSize(size.width, size.height);}, dimensions[layout]);
+          await overlayFrame(application, overlay, {zoom: 1, ...dimensions[layout]});
           await waitForOverlayState(overlay, layout => globalThis.document.querySelector('[data-testid="overlay-root"]')?.getAttribute('data-layout') === layout, layout, {timeout: 5000});
           const overflow = await overlay.evaluate(overlayOverflow); assert.deepEqual(overflow.outside, []); assert.equal(overflow.alignment?.aligned, true);
           // ET-045d value typography: slightly smaller values, never below the 12 px labels (units 12 px except the 11 px Cluster RPM unit).
@@ -1621,7 +1623,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
   if (config.uiCase === 'overlay') {
     const all = (await dashboard.evaluate(() => globalThis.desktop.getAppState())).settings.overlay.sections;
     await dashboard.evaluate(() => globalThis.desktop.setOverlayLayout('card'));
-    await application.evaluate(({BrowserWindow}) => {const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')); window.setContentSize(300, 360);});
+    await overlayFrame(application, overlay, {zoom: 1, width: 300, height: 360});
     const ids = ['speed', 'gear', 'rpm'];
     for (let mask = 0; mask < 8; mask++) {
       const selected = ids.filter((_id, index) => (mask & (1 << index)) !== 0);
@@ -1647,7 +1649,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
     }
     await dashboard.evaluate(all => globalThis.desktop.setOverlaySections(all), all);
     record.flags.heroSubsets = true;
-    await application.evaluate(({BrowserWindow}, size) => {const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')); window.setContentSize(size.width, size.height);}, dimensions.card);
+    await overlayFrame(application, overlay, {zoom: 1, ...dimensions.card});
     for (const language of ['en', 'ru']) {
       await chooseLanguage(dashboard, language);
       for (const profile of ['metric', 'us-customary']) {
@@ -1661,7 +1663,7 @@ export async function runUiSmoke({application, dashboard, overlay, source, sourc
     record.cssDisplayGeometry = [];
     for (const layout of layouts) {
       await dashboard.evaluate(layout => globalThis.desktop.setOverlayLayout(layout), layout);
-      await application.evaluate(({BrowserWindow}, size) => {BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')).setContentSize(size.width, size.height);}, dimensions[layout]);
+      await overlayFrame(application, overlay, {zoom: 1, ...dimensions[layout]});
       const bounds = () => application.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('?view=overlay')).getBounds());
       const nativeBefore = await bounds();
       for (const sparse of [false, true]) {
