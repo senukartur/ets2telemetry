@@ -198,6 +198,7 @@ Json state(const StatePod& s, const Currency& currency, unsigned minor) {
   // SDK m/s unscaled, speed's bounds: zero and negative are values meaning no limit; non-finite or above-bound is `invalid`.
   if (minor >= 4) o.emplace("speedLimit", measure(scaled(s.speed_limit_mps, 1, -1000, 1000, "m/s")));
   if (minor >= 5) o.emplace("restState", game_duration(s.rest_state_min));
+  if (minor >= 8) o.emplace("multiplayerTimeOffset", game_duration(s.multiplayer_time_offset_min));
   if (minor >= 6) {
     const auto damage = scaled(s.cargo_damage_fraction, 1, 0, 1, "fraction");
     auto encoded = measure(damage);

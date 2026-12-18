@@ -12,4 +12,5 @@ truck.cruise_control
 truck.navigation.speed.limit
 rest.stop
 job.cargo.damage
+multiplayer.time.offset
 truck.world.placement

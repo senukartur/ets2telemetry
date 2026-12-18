@@ -122,7 +122,11 @@ const DASH = '—';
  * the same localization as the value, so the Russian "ч" and "мин" are never under-reserved.
  */
 const DURATION_RESERVE = '00 h 00 min';
-const reserveFor = (id: OverlaySectionId, language: AppLanguage): string | undefined => {
+const reserveFor = (id: OverlaySectionId, language: AppLanguage, text?: string): string | undefined => {
+  if (id === 'game-time' && text?.includes('  MP ')) {
+    // Use the wider sign and all ten digits of the s32 diagnostic. Older plugins keep the short clock.
+    return `00:00  MP ${t('fmt.min', {m: '+0000000000'}, language)}`;
+  }
   if (id === 'mandatory-break' || id === 'rest-state') return localizeDeadlineString(DURATION_RESERVE, language);
   if (id === 'cargo-damage') return formatCargoDamage(1, language);
   return VALUE_RESERVES[id];
@@ -167,13 +171,14 @@ export function overlayView(presentation: OverlayPresentation = OVERLAY_PLACEHOL
   const strings = getStrings(language);
   const items = presentation.sections.map((section): OverlayItem => {
     const available = section.state === 'value';
+    const reserve = reserveFor(section.id, language, available ? section.text : undefined);
     const base = {
       id: section.id,
       testId: `overlay-${section.id}` as const,
       label: getOverlaySectionText(section.id, language),
       short: getOverlaySectionShortText(section.id, language),
       unavailable: !available,
-      ...(reserveFor(section.id, language) ? {reserve: reserveFor(section.id, language)} : {})
+      ...(reserve ? {reserve} : {})
     };
     // Speed and fuel keep the separate number and unit of the ET-008 smoke contract; the unit stays visible beside a dash.
     if (section.id === 'speed') return {...base, value: available ? presentation.speed : DASH, unit: translateUnit(presentation.speedUnit, language),

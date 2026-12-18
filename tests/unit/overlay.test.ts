@@ -615,20 +615,15 @@ it('re-places a visible strip for saved sections once, raising it without showin
   expect(screen.screenToDipRect).toHaveBeenCalledTimes(2);
 });
 it('neither moves nor raises a visible strip when saved sections keep its reserved rows', () => {
-  // ET-052 re-derived: the fifteenth section made every section three rows at 1280 DIP (the break wraps), and removing RPM and
-  // cargo would give two, so the case uses the default 928 DIP strip (inner 1298), where every section reserves three rows
-  // (ceil(114 × 0.7 + 2) = 82) and so does the set without RPM and cargo: the first row ends at the SDK mean (1066), the second
-  // at the deadline (1176; income would reach 1490), the third holds income, game time and the break (678).
-  // ET-071: every section is four rows at 928 DIP with the indicator alone on the fourth, so removing any section gives
-  // three; the case starts from sixteen sections (cruise control off, ET-084's speed limit on), three rows (1256, 1256, 1026),
-  // and removes RPM and cargo from them as before (1112, 1176, 792). Cargo Damage is disabled in both sets.
+  // At 928 DIP (inner width 1298 CSS px), these sections pack into rows of 1288, 1256 and 1196 px.
+  // Removing RPM and cargo leaves 1144, 1176 and 962 px. Both states need ceil(114 × 0.7 + 2) = 82 DIP.
   const {window, overlay} = controller(), current = live();
-  const withoutCruise = {...DEFAULT_OVERLAY_SECTIONS, 'cruise-control': false, 'cargo-damage': false};
-  overlay.setLayout('strip', DEFAULT_OVERLAY_PLACEMENTS.strip, withoutCruise);
+  const sections = {...DEFAULT_OVERLAY_SECTIONS, 'cruise-control': false, 'cargo-damage': false, 'rest-state': false};
+  overlay.setLayout('strip', DEFAULT_OVERLAY_PLACEMENTS.strip, sections);
   overlay.loaded(true); overlay.update(current);
   expect(window.setBounds.mock.calls).toEqual([[{x: -944, y: 8, width: 928, height: 82}]]);
   window.setAlwaysOnTop.mockClear(); window.moveTop.mockClear();
-  overlay.setLayout('strip', DEFAULT_OVERLAY_PLACEMENTS.strip, {...withoutCruise, rpm: false, cargo: false});
+  overlay.setLayout('strip', DEFAULT_OVERLAY_PLACEMENTS.strip, {...sections, rpm: false, cargo: false});
   expect(window.setBounds).toHaveBeenCalledOnce(); expect(window.setAlwaysOnTop).not.toHaveBeenCalled(); expect(window.moveTop).not.toHaveBeenCalled();
   expect(window.showInactive).toHaveBeenCalledOnce(); noActivation(window);
 });

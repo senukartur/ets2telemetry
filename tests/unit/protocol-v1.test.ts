@@ -586,7 +586,7 @@ describe('ET-052 protocol v1 minor-2 corpus', () => {
   });
   // ET-084: minor 4 exists, so the first unsupported caller maximum is 5 (it was 3 in ET-052 and 4 in ET-071).
   it('rejects a caller maximum minor above the highest implemented one and accepts 0, 1 and 2', () => {
-    for (const maxMinor of [8, -1, 0.5]) {
+    for (const maxMinor of [9, -1, 0.5]) {
       expect(() => decodePayload(bytes('welcome'), 'server', {maxMinor})).toThrow(ProtocolError);
       expect(() => new FrameDecoder('server', {maxMinor})).toThrow(ProtocolError);
       expect(() => negotiateV1(client('hello'), {allowDurable: true, maxMinor})).toThrow(ProtocolError);
@@ -772,7 +772,7 @@ describe('ET-071 protocol v1 minor-3 corpus', () => {
   });
   // ET-084: minor 4 exists, so the first unsupported caller maximum is 5 (it was 4 in ET-071).
   it('rejects a caller maximum minor above the highest implemented one and accepts 0 to 3', () => {
-    for (const maxMinor of [8, -1, 0.5]) {
+    for (const maxMinor of [9, -1, 0.5]) {
       expect(() => decodePayload(bytes('welcome'), 'server', {maxMinor})).toThrow(ProtocolError);
       expect(() => new FrameDecoder('server', {maxMinor})).toThrow(ProtocolError);
       expect(() => negotiateV1(client('hello'), {allowDurable: true, maxMinor})).toThrow(ProtocolError);
@@ -923,7 +923,7 @@ describe('ET-084 protocol v1 minor-4 corpus', () => {
     decoder.end(); expect(found).toEqual([m4Server('checkpoint-worst')]);
   });
   it('declares the latest supported minor and a not-supported limit for older minors', () => {
-    expect(V1_MAX_MINOR).toBe(7); expect(PROTOCOL_V1).toEqual({major: 1, minor: 0});
+    expect(V1_MAX_MINOR).toBe(8); expect(PROTOCOL_V1).toEqual({major: 1, minor: 0});
     expect(NOT_SUPPORTED_SPEED_LIMIT).toEqual({available: false, reason: 'not-supported', unit: 'm/s'}); expect(Object.isFrozen(NOT_SUPPORTED_SPEED_LIMIT)).toBe(true);
     const snapshot = structuredClone(m4Server('snapshot')) as Extract<ServerMessage, {kind: 'snapshot'}>;
     snapshot.data.state.speedLimit = {...NOT_SUPPORTED_SPEED_LIMIT}; expect(() => encodeFrame(snapshot, M4)).not.toThrow();
@@ -955,13 +955,13 @@ describe('ET-084 protocol v1 minor-4 corpus', () => {
     expect(() => decodePayload(m4Bytes('hello-envelope-minor-4'), 'client', M4)).toThrow(/Unsupported protocol version/);
     expect(() => decodePayload(m4Bytes('ack-minor-5'), 'client', M4)).toThrow(/Unsupported protocol version/);
   });
-  it('rejects a caller maximum minor above 7 and accepts 0 to 7', () => {
-    for (const maxMinor of [8, -1, 0.5]) {
+  it('rejects a caller maximum minor above 8 and accepts 0 to 8', () => {
+    for (const maxMinor of [9, -1, 0.5]) {
       expect(() => decodePayload(bytes('welcome'), 'server', {maxMinor})).toThrow(ProtocolError);
       expect(() => new FrameDecoder('server', {maxMinor})).toThrow(ProtocolError);
       expect(() => negotiateV1(client('hello'), {allowDurable: true, maxMinor})).toThrow(ProtocolError);
     }
-    for (const maxMinor of [0, 1, 2, 3, 4, 5, 6, 7]) expect(() => new FrameDecoder('client', {maxMinor})).not.toThrow();
+    for (const maxMinor of [0, 1, 2, 3, 4, 5, 6, 7, 8]) expect(() => new FrameDecoder('client', {maxMinor})).not.toThrow();
   });
   // The live observation requires the later-minor fields even when the producer cannot supply a reading.
   it('requires the limit in the live observation and validates it with the minor-4 rules', () => {
@@ -1087,7 +1087,25 @@ describe('ET-118 protocol v1 minor 5', () => {
   });
 });
 
-it('selects offline retention only at 1.7 and checks its exact limit (REG-010)', () => {
+describe('REG-010 shared 1.8 multiplayer clock messages', () => {
+  const directory = resolve(dir, 'minor8'), options = {maxMinor: 8};
+  const manifest = rows(readFileSync(resolve(directory, 'manifest.txt'), 'utf8'));
+  it('covers each fixture once', () => {
+    expect(manifest.map(([file]) => file).sort()).toEqual(readdirSync(directory).filter(file => file.endsWith('.json')).sort());
+  });
+  for (const [file, outcome] of manifest) it(`${outcome}: ${file}`, () => {
+    const payload = new Uint8Array(readFileSync(resolve(directory, file)));
+    const decode = () => decodePayload(payload, 'server', options);
+    if (outcome === 'invalid') { expect(decode).toThrow(ProtocolError); return; }
+    expect(outcome).toBe('valid');
+    const message = decode();
+    expect(message.version.minor).toBe(8);
+    expect(decodePayload(encodeFrame(message, options).subarray(4), 'server', options)).toEqual(message);
+    expect(() => decodePayload(payload, 'server', {maxMinor: 7})).toThrow(ProtocolError);
+  });
+});
+
+it('selects offline retention from 1.7 and checks its exact limit (REG-010)', () => {
   const payload = (minor: number, name: string) => new Uint8Array(readFileSync(resolve(dir, 'minor' + minor, name + '.json')));
   for (const [offer, server, selected] of [[6, 7, 6], [7, 6, 6], [7, 7, 7]]) {
     const hello = decodePayload(payload(offer, 'hello'), 'client');

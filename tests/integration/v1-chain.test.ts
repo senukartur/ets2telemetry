@@ -16,7 +16,7 @@ import {nativeTreeIdentity} from '../shared/native-tree-channel';
 // It proves that the plugin accepts the policy the broker provisions, that a client ACK relayed through the broker
 // releases retained entries, and that V1Ingestion with a game selection fails closed on the test DLL's fixed synthetic
 // origin under game authority. Production sends no ACK (E2); the ACK here comes from a test-level durable driver.
-// The driver exercises the current minor-7 state, including Rest State and the unavailable cargo damage reading and reconnects separately at each prior minor.
+// The driver exercises the current minor-8 state, including Rest State and the unavailable cargo damage reading and reconnects separately at each prior minor.
 // Synthetic only: no game, game directory or user history is touched.
 const root = path.resolve(import.meta.dirname, '../..');
 const artifacts = {
@@ -89,10 +89,10 @@ it('relays a broker-provisioned v1 session and its ACK, and fails a synthetic or
   const mode = {mode: 'single-player', method: 'module-scan', confidence: 'weak', module: {available: false, reason: 'not-observed'}};
   expect(welcome.data.gameMode).toEqual(mode);
   for (const message of messages) if (message.kind === 'checkpoint' || message.kind === 'snapshot') expect(message.data.status.gameMode).toEqual(mode);
-  // ET-050b B1, ET-052, ET-071, ET-084: the plugin selected minor 7, and every message of the connection carries it.
-  expect(V1_CLIENT_MAX_MINOR).toBe(7);
-  expect({envelope: welcome.version, minor: welcome.data.minor, consumer: consumer.minor}).toEqual({envelope: {major: 1, minor: 7}, minor: 7, consumer: 7});
-  expect(messages.every(message => message.version.minor === 7)).toBe(true);
+  // ET-050b B1, ET-052, ET-071, ET-084: the plugin selected minor 8, and every message of the connection carries it.
+  expect(V1_CLIENT_MAX_MINOR).toBe(8);
+  expect({envelope: welcome.version, minor: welcome.data.minor, consumer: consumer.minor}).toEqual({envelope: {major: 1, minor: 8}, minor: 8, consumer: 8});
+  expect(messages.every(message => message.version.minor === 8)).toBe(true);
   const breakOf = (message: ServerMessage) => message.kind === 'checkpoint' || message.kind === 'snapshot' ? message.data.state.nextMandatoryBreak : undefined;
   // The registered channel was never called back: not-observed on the checkpoint and on every later state, never zero.
   expect(breakOf(messages.find(message => message.kind === 'checkpoint')!)).toEqual({available: false, reason: 'not-observed', unit: 'min'});
@@ -105,6 +105,7 @@ it('relays a broker-provisioned v1 session and its ACK, and fails a synthetic or
   const restOf = (message: ServerMessage) => message.kind === 'checkpoint' || message.kind === 'snapshot' ? message.data.state.restState : undefined;
   expect(restOf(messages.find(message => message.kind === 'checkpoint')!)).toEqual({available: true, value: 660, unit: 'min'});
   const firstCheckpoint = messages.find(message => message.kind === 'checkpoint');
+  expect(firstCheckpoint?.data.state.multiplayerTimeOffset).toEqual({available: true, value: -240, unit: 'min'});
   expect(firstCheckpoint?.data.state.cargoDamage).toEqual({available: false, reason: 'not-observed', unit: 'fraction'});
   const gearboxOf = (message: ServerMessage): GearboxState | undefined => message.kind === 'checkpoint' || message.kind === 'snapshot' ? message.data.state.gearbox : undefined;
   // Before any truck or hshifter callback every part is not-observed.
@@ -134,8 +135,8 @@ it('relays a broker-provisioned v1 session and its ACK, and fails a synthetic or
   expect(diagnostics).toEqual([]);
 
   const ackAt = messages.length;
-  const M7 = {major: 1, minor: 7} as const;
-  driver.write(encodeFrame({version: M7, kind: 'ack', data: {pluginSessionId: welcome.source.pluginSessionId, throughEventSeq: through.toString()}}, {maxMinor: 7}));
+  const M8 = {major: 1, minor: 8} as const;
+  driver.write(encodeFrame({version: M8, kind: 'ack', data: {pluginSessionId: welcome.source.pluginSessionId, throughEventSeq: through.toString()}}, {maxMinor: 8}));
   const released = () => messages.slice(ackAt).map(delivery).find(status => status?.ackedThroughEventSeq === through.toString());
   expect(await until(() => released() !== undefined || errors.length > 0, 10_000), 'a later snapshot reports the cumulative ACK through source and lifecycle events').toBe(true);
   expect(errors).toEqual([]);
@@ -156,12 +157,12 @@ it('relays a broker-provisioned v1 session and its ACK, and fails a synthetic or
   expect(recorded()).toEqual(['simulation.started', 'source.gameMode', 'simulation.paused', 'simulation.started', 'truck.configured']);
   const truckThrough = covered, probeAt = messages.length;
   consumer.expectClockReply('1');
-  driver.write(encodeFrame({version: M7, kind: 'clock.probe', data: {probeId: '1'}}, {maxMinor: 7}));
-  driver.write(encodeFrame({version: M7, kind: 'ack', data: {pluginSessionId: welcome.source.pluginSessionId, throughEventSeq: truckThrough.toString()}}, {maxMinor: 7}));
-  expect(await until(() => messages.slice(probeAt).some(message => message.kind === 'clock.reply') || errors.length > 0, 10_000), 'the relayed {1,7} clock probe is answered').toBe(true);
+  driver.write(encodeFrame({version: M8, kind: 'clock.probe', data: {probeId: '1'}}, {maxMinor: 8}));
+  driver.write(encodeFrame({version: M8, kind: 'ack', data: {pluginSessionId: welcome.source.pluginSessionId, throughEventSeq: truckThrough.toString()}}, {maxMinor: 8}));
+  expect(await until(() => messages.slice(probeAt).some(message => message.kind === 'clock.reply') || errors.length > 0, 10_000), 'the relayed {1,8} clock probe is answered').toBe(true);
   expect(await until(() => messages.slice(probeAt).some(message => delivery(message)?.ackedThroughEventSeq === truckThrough.toString()) || errors.length > 0, 10_000)).toBe(true);
   expect(errors).toEqual([]);
-  expect(messages.every(message => message.version.minor === 7)).toBe(true);
+  expect(messages.every(message => message.version.minor === 8)).toBe(true);
   // The break, cruise control and the speed limit stayed not-observed on every state of the connection, including those after the gearbox commands.
   expect(messages.flatMap(message => { const b = breakOf(message); return b ? [b] : []; }).every(b => !b.available && b.reason === 'not-observed' && b.unit === 'min')).toBe(true);
   const cruises = messages.flatMap(message => { const c = cruiseOf(message); return c ? [c] : []; });
@@ -175,7 +176,7 @@ it('relays a broker-provisioned v1 session and its ACK, and fails a synthetic or
   // A live-only client that offers less gets the lower minor of the same session: minor 3 with cruise control and without the
   // speed limit, minor 2 with the gearbox and the break and without cruise control, minor 1 with the gearbox only, minor 0 with
   // none of them (the bytes before ET-084, ET-071, ET-052 and ET-050b), through the same broker.
-  for (const offered of [6, 5, 4, 3, 2, 1, 0] as const) {
+  for (const offered of [7, 6, 5, 4, 3, 2, 1, 0] as const) {
     const old = new NativePipeClient({executable: artifacts.broker, discoveryDirectory: v1}, 'ets2', diagnostic => diagnostics.push(diagnostic), 'v1');
     owned.push(old);
     const oldMax = { maxMinor: offered }, oldDecoder = new FrameDecoder('server', oldMax), oldConsumer = new V1Consumer(false, oldMax), oldMessages: ServerMessage[] = [];
@@ -196,6 +197,7 @@ it('relays a broker-provisioned v1 session and its ACK, and fails a synthetic or
     expect(oldCheckpoint?.kind === 'checkpoint' && Object.hasOwn(oldCheckpoint.data.state, 'cruiseControl')).toBe(offered >= 3);
     expect(oldCheckpoint?.kind === 'checkpoint' && Object.hasOwn(oldCheckpoint.data.state, 'speedLimit')).toBe(offered >= 4);
     expect(oldCheckpoint?.kind === 'checkpoint' && Object.hasOwn(oldCheckpoint.data.state, 'restState')).toBe(offered >= 5);
+    expect(oldCheckpoint?.kind === 'checkpoint' && Object.hasOwn(oldCheckpoint.data.state, 'multiplayerTimeOffset')).toBe(false);
     expect(oldCheckpoint?.kind === 'checkpoint' && Object.hasOwn(oldCheckpoint.data.state, 'cargoDamage')).toBe(offered >= 6);
     expect(oldMessages.every(message => message.version.minor === offered)).toBe(true);
     old.destroy(); await old.completion;

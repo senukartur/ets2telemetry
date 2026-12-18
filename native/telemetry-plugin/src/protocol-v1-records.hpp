@@ -144,7 +144,7 @@ struct StatePod {
   Field<double> speed_mps, fuel_l, fuel_capacity_l, engine_rpm; Field<std::int32_t> gear;
   Field<double> odometer_km, average_consumption_l_per_km, estimated_range_km, navigation_distance_m;
   GameTimePod game_time; Field<std::uint64_t> capture_utc_unix_ms; std::uint64_t boundary_order = 0;
-  Field<PlacementPod> world_placement; ConfigurationPod configuration; Field<WindowPod> window; GearboxPod gearbox; Field<std::int32_t> next_mandatory_break_min, rest_state_min;
+  Field<PlacementPod> world_placement; ConfigurationPod configuration; Field<WindowPod> window; GearboxPod gearbox; Field<std::int32_t> next_mandatory_break_min, rest_state_min, multiplayer_time_offset_min;
   Field<double> cargo_damage_fraction; std::uint64_t v0_configuration_revision = 0;
   Field<double> cruise_control_mps, speed_limit_mps;
 };
