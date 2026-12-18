@@ -35,6 +35,13 @@ describe('local check plan', () => {
     expect(plan.areas).toEqual(['native-plugin']);
   });
 
+  it.each(['tests/fixtures/sdk-channels.txt', 'tools/telemetry-simulator/src/v1/source.ts', 'native/telemetry-plugin/src/sdk-adapter.cpp'])(
+    'checks both sides of the SDK registration contract for %s', file => {
+      const plan = planChecks({changed: [file]});
+      expect(command(plan, 'vitest')).toContain('tests/unit/simulator-v1-source.test.ts');
+      expect(command(plan, 'native:test')).toBe('npm run native:test');
+    });
+
   it('treats the shared protocol fixtures as inputs of the native, simulator and importing tests', () => {
     const plan = planChecks({changed: ['tests/fixtures/protocol-v0/snapshot.json'], references: {'tests/fixtures/protocol-v0/snapshot.json': ['tests/unit/protocol-v0.test.ts']}});
     expect(ids(plan)).toEqual(['typecheck', 'vitest', 'native:configure', 'build', 'ctest:client', 'native:build', 'native:test', 'cap0-chain', 'v1-chain', 'plugin-lock']);

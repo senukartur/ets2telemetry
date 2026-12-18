@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
 import {AdapterModel, CHANNELS, ScenarioClock, hshifterLayout, seededId, type SdkAttribute, type SourceConfig} from '../../tools/telemetry-simulator/src/v1/source';
 
@@ -203,9 +204,11 @@ describe('simulator v1 gearbox capture (ET-050b)', () => {
 // registration not-supported, and a copy that does not advance the shared boundary order.
 describe('simulator v1 mandatory break capture (ET-052)', () => {
   const breakOf = (a: AdapterModel) => a.published.nextMandatoryBreak;
-  it('lists the channel before the placement in registration order', () => {
-    // The optional readings after the mandatory break retain their registration order.
-    expect(CHANNELS.slice(-7)).toEqual(['mandatory.break', 'cruise_control', 'navigation.speed.limit', 'rest.stop', 'job.cargo.damage', 'multiplayer.time.offset', 'world.placement']);
+  it('matches the complete registration order shared with the native SDK export test', () => {
+    // The simulator omits the SDK truck namespace. Game and job names are already fully qualified.
+    const expected = readFileSync('tests/fixtures/sdk-channels.txt', 'utf8').trim().split(/\s+/).map(name => name.replace(/^truck\./, ''));
+    expect(new Set(expected).size).toBe(expected.length);
+    expect(CHANNELS).toEqual(expected);
     expect(CHANNELS.indexOf('mandatory.break')).toBeGreaterThan(CHANNELS.indexOf('navigation.distance'));
   });
   it('is not-observed before any callback and carries each s32 value exactly, zero and negative included', () => {

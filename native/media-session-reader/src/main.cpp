@@ -133,6 +133,8 @@ int wmain(int argc, wchar_t** argv) {
 #ifdef MEDIA_READER_PROVIDER_FIXTURE
   FixtureProvider provider;
   SnapshotReader<FixtureProvider> reader(provider);
+  // Only the synthetic provider signals initialization. Keep stdout exclusively for framed protocol responses.
+  if (!write_exact(GetStdHandle(STD_ERROR_HANDLE), "R", 1)) return 4;
 #elif !defined(MEDIA_READER_FIXTURE)
   WinRTProvider provider;
   SnapshotReader<WinRTProvider> reader(provider);

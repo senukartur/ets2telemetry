@@ -251,7 +251,7 @@ try {
     'retryPluginSetup', 'choosePluginFolder', 'setPluginGameExcluded', 'showPluginFile', 'openPluginFolder', 'exportDiagnostics', 'uninstallApplication', 'getHardModeStatus', 'refreshHardMode', 'updateApplication', 'checkForUpdates', 'setNowPlayingEnabled', 'setNowPlayingStyle', 'setNowPlayingBackgroundOpacity', 'selectNowPlayingSource', 'beginNowPlayingEdit', 'resetNowPlayingEditPlacement', 'finishNowPlayingEdit', 'getDashboardUploadContext','verifyDashboardUploadToken','confirmDashboardUpload','cancelDashboardUpload','disconnectDashboardUpload','subscribeDashboardUpload','getQualification','refreshQualification','subscribeQualification'],
     frozen: true, status: result.expected.status});
   if (config.scenario === 'now-playing') {
-    await nowPlayingStage('first-journey', () => runNowPlayingSmoke({application, dashboard: window, config,record:result.nowPlaying}), checkpoint, 30000);
+    await nowPlayingStage('first-journey', () => runNowPlayingSmoke({application, dashboard: window, config, checkpoint, record:result.nowPlaying}), checkpoint, 30000);
     await nowPlayingStage('first-trace-stop', () => application.context().tracing.stop({path: path.join(config.output, 'trace-now-playing-first.zip')}), checkpoint, 5000); tracing = false;
     application = await restartNowPlayingAfterExit({checkpoint,
       exit: () => finishNowPlayingFirstRun({application, launcher, record: result.nowPlaying, checkpoint}), launch: () => launch(config.diagnosticsRestart)});
