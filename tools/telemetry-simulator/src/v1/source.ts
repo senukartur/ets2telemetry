@@ -63,10 +63,10 @@ export type ChannelValue = number | null | 'invalid';
  * navigation speed limit in m/s (zero or negative is no limit). `rest.stop` supplies Rest State in s32 game minutes.
  */
 export const CHANNELS = ['speed', 'fuel.amount', 'engine.rpm', 'displayed.gear', 'odometer', 'fuel.consumption.average', 'fuel.range', 'game.time', 'navigation.distance', 'mandatory.break',
-  'cruise_control', 'navigation.speed.limit', 'rest.stop', 'job.cargo.damage', 'world.placement'] as const;
+  'cruise_control', 'navigation.speed.limit', 'rest.stop', 'multiplayer.time.offset', 'job.cargo.damage', 'world.placement'] as const;
 export type ChannelName = typeof CHANNELS[number];
 /** The optional protocol v1-only channels (ET-052, ET-071, ET-084): their callbacks never advance the shared boundary order. */
-const V1_ONLY_CHANNELS: ReadonlySet<ChannelName> = new Set(['mandatory.break', 'cruise_control', 'navigation.speed.limit', 'rest.stop', 'job.cargo.damage']);
+const V1_ONLY_CHANNELS: ReadonlySet<ChannelName> = new Set(['mandatory.break', 'cruise_control', 'navigation.speed.limit', 'rest.stop', 'multiplayer.time.offset', 'job.cargo.damage']);
 export type FrameChannels = Partial<Record<Exclude<ChannelName, 'world.placement'>, ChannelValue>> & {'world.placement'?: Placement | null | 'invalid'};
 export interface SourceConfig {
   game: 'ets2' | 'ats'; seed: string; gameplayEvents: 'registered' | 'not-supported'; currency: 'unknown' | 'sdk-documented';
@@ -90,10 +90,11 @@ export interface SourceConfig {
    */
   speedLimit?: 'registered' | 'not-supported';
   /** Rest State registration status. Omitted means the channel is registered. */
+  multiplayerTimeOffset?: 'registered' | 'not-supported';
   restState?: 'registered' | 'not-supported';
   cargoDamage?: 'registered' | 'not-supported';
   /**
-   * The highest protocol v1 minor this simulated plugin serves, 0 to 7 (default 6 for existing scenarios). A lower value
+   * The highest protocol v1 minor this simulated plugin serves, 0 to 8 (default 6 for existing scenarios). A lower value
    * models a plugin from before ET-084 (3), ET-071 (2), ET-052 (1) or ET-050b (0), which answers a higher offer with its
    * own highest minor.
    */
@@ -246,8 +247,8 @@ export class EventChannel {
  * The producer adds each field introduced after minor 0 to `state` according to the negotiated minor.
  */
 interface Published {
-  state: Omit<CurrentState, 'window' | 'gearbox' | 'nextMandatoryBreak' | 'cruiseControl' | 'speedLimit' | 'restState' | 'cargoDamage'>; gearbox: GearboxState; nextMandatoryBreak: Measure<'min'>; cruiseControl: Measure<'m/s'>;
-  speedLimit: Measure<'m/s'>; restState: Measure<'min'>; cargoDamage: CargoDamage; offlineTransitions: bigint;
+  state: Omit<CurrentState, 'window' | 'gearbox' | 'nextMandatoryBreak' | 'cruiseControl' | 'speedLimit' | 'restState' | 'cargoDamage' | 'multiplayerTimeOffset'>; gearbox: GearboxState; nextMandatoryBreak: Measure<'min'>; cruiseControl: Measure<'m/s'>;
+  speedLimit: Measure<'m/s'>; restState: Measure<'min'>; multiplayerTimeOffset: Measure<'min'>; cargoDamage: CargoDamage; offlineTransitions: bigint;
 }
 
 /** The adapter: SDK callbacks in, records and the published v1 state slot out. */
@@ -272,7 +273,7 @@ export class AdapterModel {
   private captureContext?: CaptureStep['data'];
   private captureGameClock?: string;
   constructor(readonly config: SourceConfig, private readonly clock: ScenarioClock) {
-    this.channel = new EventChannel(config.startEventSeq, config.highestMinor === 7);
+    this.channel = new EventChannel(config.startEventSeq, (config.highestMinor ?? 6) >= 7);
     this.currency = config.currency === 'unknown' ? {status: 'unknown'} : {status: 'sdk-documented', ...CURRENCY_SOURCE[config.game]};
     this.publishedSlot = this.copyState(0);
   }
@@ -428,6 +429,7 @@ export class AdapterModel {
       if (c === 'mandatory.break' && this.config.mandatoryBreak === 'not-supported') continue;
       if (c === 'cruise_control' && this.config.cruiseControl === 'not-supported') continue;
       if (c === 'navigation.speed.limit' && this.config.speedLimit === 'not-supported') continue;
+      if (c === 'multiplayer.time.offset' && this.config.multiplayerTimeOffset === 'not-supported') continue;
       if (c === 'rest.stop' && this.config.restState === 'not-supported') continue;
       if (c === 'job.cargo.damage' && this.config.cargoDamage === 'not-supported') continue;
       // Like the native callback, a v1-only copy does not advance the shared boundary order, so a game that provides the
@@ -440,7 +442,7 @@ export class AdapterModel {
         this.placement = p === null ? notObserved : valid ? {available: true, value: {...p}} : invalid;
         continue;
       }
-      const v = channels[c] as ChannelValue, isInt = c === 'game.time' || c === 'displayed.gear' || c === 'mandatory.break' || c === 'rest.stop';
+      const v = channels[c] as ChannelValue, isInt = c === 'game.time' || c === 'displayed.gear' || c === 'mandatory.break' || c === 'rest.stop' || c === 'multiplayer.time.offset';
       const reading: Reading = v === null ? notObserved : v === 'invalid' ? invalid : {available: true, value: isInt ? v : Math.fround(v)};
       if (c === 'job.cargo.damage') { frameDamage = reading; continue; }
       if (c !== 'game.time') { this.readings.set(c, reading); continue; }
@@ -467,7 +469,7 @@ export class AdapterModel {
   private reading(c: ChannelName): Reading { return this.readings.get(c) ?? notObserved; }
   private copyState(atMs: number, frameDamage: Reading = notObserved): Published {
     const gear = this.reading('displayed.gear');
-    const state: Omit<CurrentState, 'window' | 'gearbox' | 'nextMandatoryBreak' | 'cruiseControl' | 'speedLimit' | 'restState' | 'cargoDamage'> = {
+    const state: Omit<CurrentState, 'window' | 'gearbox' | 'nextMandatoryBreak' | 'cruiseControl' | 'speedLimit' | 'restState' | 'cargoDamage' | 'multiplayerTimeOffset'> = {
       simulation: this.simulation, speed: scaled(this.reading('speed'), 1, -1000, 1000, 'm/s'), fuel: scaled(this.reading('fuel.amount'), 1, 0, 1e6, 'L'),
       fuelCapacity: scaled(this.fuelCapacity, 1, 0, 1e6, 'L'), engineRpm: scaled(this.reading('engine.rpm'), 1, 0, 100_000, 'rpm'),
       gear: gear.available && (gear.value < -100 || gear.value > 100) ? {available: false, reason: 'invalid', unit: 'index'} : withUnit(gear, 'index'),
@@ -485,10 +487,12 @@ export class AdapterModel {
     const cruiseControl = this.config.cruiseControl === 'not-supported' ? withUnit(unavailable('not-supported'), 'm/s') : scaled(this.reading('cruise_control'), 1, 0, 1000, 'm/s');
     // ET-084: unscaled m/s, speed's bounds; zero and negative are values (no limit) and an above-bound float32 copy is invalid, never clamped.
     const speedLimit = this.config.speedLimit === 'not-supported' ? withUnit(unavailable('not-supported'), 'm/s') : scaled(this.reading('navigation.speed.limit'), 1, -1000, 1000, 'm/s');
+    const multiplayerTimeOffset = this.config.multiplayerTimeOffset === 'not-supported'
+      ? withUnit(unavailable('not-supported'), 'min') : withUnit(this.reading('multiplayer.time.offset'), 'min');
     const restState = this.config.restState === 'not-supported' ? withUnit(unavailable('not-supported'), 'min') : withUnit(this.reading('rest.stop'), 'min');
     const damage = this.config.cargoDamage === 'not-supported' ? withUnit(unavailable('not-supported'), 'fraction') : scaled(frameDamage, 1, 0, 1, 'fraction');
     const cargoDamage = damage.available ? {...damage, v0ConfigurationRevision: this.v0ConfigurationRevision.toString()} : damage;
     return {state: structuredClone(state), gearbox: structuredClone(this.gearbox), nextMandatoryBreak: structuredClone(nextMandatoryBreak), cruiseControl: structuredClone(cruiseControl),
-      speedLimit: structuredClone(speedLimit), restState: structuredClone(restState), cargoDamage, offlineTransitions: this.offlineTransitions};
+      speedLimit: structuredClone(speedLimit), restState: structuredClone(restState), multiplayerTimeOffset, cargoDamage, offlineTransitions: this.offlineTransitions};
   }
 }

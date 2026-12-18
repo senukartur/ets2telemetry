@@ -198,7 +198,8 @@ constexpr const char* state_keys[] = {"simulation", "speed", "fuel", "fuelCapaci
 // The minor-0 state, plus `gearbox` from minor 1, `nextMandatoryBreak` from minor 2, `cruiseControl` from minor 3 and
 // `speedLimit` from minor 4, `restState` from minor 5 and `cargoDamage` from minor 6; returns the boundary order.
 std::uint64_t state(const Json& o, unsigned minor, StateView& view) {
-  if (minor >= 6) exact(o, state_keys, {"gearbox", "nextMandatoryBreak", "cruiseControl", "speedLimit", "restState", "cargoDamage"});
+  if (minor >= 8) exact(o, state_keys, {"gearbox", "nextMandatoryBreak", "cruiseControl", "speedLimit", "restState", "cargoDamage", "multiplayerTimeOffset"});
+  else if (minor >= 6) exact(o, state_keys, {"gearbox", "nextMandatoryBreak", "cruiseControl", "speedLimit", "restState", "cargoDamage"});
   else if (minor == 5) exact(o, state_keys, {"gearbox", "nextMandatoryBreak", "cruiseControl", "speedLimit", "restState"});
   else if (minor == 4) exact(o, state_keys, {"gearbox", "nextMandatoryBreak", "cruiseControl", "speedLimit"});
   else if (minor == 3) exact(o, state_keys, {"gearbox", "nextMandatoryBreak", "cruiseControl"});
@@ -232,6 +233,7 @@ std::uint64_t state(const Json& o, unsigned minor, StateView& view) {
   // Speed's bounds: zero and negative are values meaning no limit (ET-084).
   if (minor >= 4) view.speed_limit = measure(at(o, "speedLimit"), "m/s", -1000, 1000);
   if (minor >= 5) view.rest_state = measure(at(o, "restState"), "min", -2147483648.0, 2147483647.0, true);
+  if (minor >= 8) view.multiplayer_time_offset = measure(at(o, "multiplayerTimeOffset"), "min", -2147483648.0, 2147483647.0, true);
   if (minor >= 6) view.cargo_damage = cargo_damage(at(o, "cargoDamage"));
   return boundary_order;
 }

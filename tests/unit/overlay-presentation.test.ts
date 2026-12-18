@@ -344,6 +344,27 @@ it.each(['en', 'ru'] as const)('shows only HH:MM across midnight in %s for every
   }
 });
 
+it.each(['strip', 'card', 'cluster', 'hud'] as const)('shows raw MP minutes beside the unchanged clock in %s', layout => {
+  const current = withV1(), state = current.v1!.observation!.state;
+  current.observation!.state.gameTime = {...current.observation!.state.gameTime, available: true, value: '1484'};
+  const clock = (language: 'en' | 'ru' = 'en') => overlayView(overlayPresentation(current, undefined,
+    {...DEFAULT_OVERLAY_SETTINGS, layout}, undefined, false, language)).items.find(item => item.id === 'game-time')?.value;
+  expect(clock()).toBe('00:44');
+  state.multiplayerTimeOffset = {available: true, value: -240, unit: 'min'};
+  expect(clock('ru')).toBe('00:44  MP -240 мин');
+  state.multiplayerTimeOffset = {available: true, value: 0, unit: 'min'};
+  expect(clock()).toBe('00:44  MP 0 min');
+  state.multiplayerTimeOffset = {available: false, reason: 'not-supported', unit: 'min'};
+  expect(clock()).toBe('00:44  MP —');
+  state.multiplayerTimeOffset = {available: true, value: 60, unit: 'min'};
+  expect(clock()).toBe('00:44  MP +60 min');
+  current.v1!.fresh = false;
+  expect(clock()).toBe('00:44  MP —');
+  current.v1!.fresh = true;
+  current.v1!.observation!.source.game = 'ats';
+  expect(clock()).toBe('00:44');
+});
+
 const FULL: OverlaySectionView[] = [
   {id: 'speed', state: 'value', text: '0 km/h', speedRing: 0},
   {id: 'gear', state: 'value', text: 'R1'},

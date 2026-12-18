@@ -709,13 +709,13 @@ void gearbox_semantics(const Fixtures& f1) {
 void minor1_delivery(const Fixtures& f1, const Fixtures& f0) {
   // A caller maximum this contract does not implement is a caller error at every entry point.
   // ET-084: minor 4 is implemented, so the first unsupported maximum is 5.
-  rejects([&] { decode_payload(f0.bytes("welcome"), Sender::server, 8); }, "decode at maximum minor 8", "maximum");
-  rejects([&] { validate(f0.server("welcome").wire, Sender::server, 8); }, "validate at maximum minor 8", "maximum");
-  rejects([&] { encode_frame(f0.server("welcome"), 8); }, "encode at maximum minor 8", "maximum");
-  rejects([] { (void)FrameDecoder(Sender::server, 8); }, "frame decoder at maximum minor 8", "maximum");
-  rejects([&] { negotiate(f0.client("hello"), true, 8); }, "negotiation at maximum minor 8", "maximum");
-  rejects([] { (void)Consumer(true, 8); }, "consumer at maximum minor 8"); rejects([] { (void)AckValidator(P1, true, 8); }, "ACK validator at minor 8");
-  DurableAckCursor bad(P1); rejects([&] { bad.begin_connection(0, 8); }, "cursor connection at minor 8");
+  rejects([&] { decode_payload(f0.bytes("welcome"), Sender::server, 9); }, "decode at maximum minor 9", "maximum");
+  rejects([&] { validate(f0.server("welcome").wire, Sender::server, 9); }, "validate at maximum minor 9", "maximum");
+  rejects([&] { encode_frame(f0.server("welcome"), 9); }, "encode at maximum minor 9", "maximum");
+  rejects([] { (void)FrameDecoder(Sender::server, 9); }, "frame decoder at maximum minor 9", "maximum");
+  rejects([&] { negotiate(f0.client("hello"), true, 9); }, "negotiation at maximum minor 9", "maximum");
+  rejects([] { (void)Consumer(true, 9); }, "consumer at maximum minor 9"); rejects([] { (void)AckValidator(P1, true, 9); }, "ACK validator at minor 9");
+  DurableAckCursor bad(P1); rejects([&] { bad.begin_connection(0, 9); }, "cursor connection at minor 9");
 
   // Negotiation selects min(hello maxMinor, server maxMinor), keeping minor 0 by default.
   const auto hello = [&](double offered) { auto m = f0.client("hello"); field(field(m.wire, "data"), "maxMinor") = Json{offered}; return m; };
@@ -767,7 +767,7 @@ void minor1_delivery(const Fixtures& f1, const Fixtures& f0) {
   const auto mapped = compute_clock_mapping(reply, 1, CLIENT_CLOCK, 5000000000ULL, 5000800000ULL, 1);
   check(mapped && mapped->source_clock_id == SOURCE_CLOCK && mapped->offset_ns == "995449400000" && mapped->uncertainty_ns == 300000 && mapped->measured_at_client_ns == 5000800000ULL, "minor-1 clock mapping");
   rejects([&] { compute_clock_mapping(reply, 1, CLIENT_CLOCK, 5000000000ULL, 5000800000ULL); }, "minor-1 reply refused by default", "Unsupported protocol version");
-  rejects([&] { compute_clock_mapping(reply, 1, CLIENT_CLOCK, 5000000000ULL, 5000800000ULL, 8); }, "clock mapping at maximum minor 8", "maximum");
+  rejects([&] { compute_clock_mapping(reply, 1, CLIENT_CLOCK, 5000000000ULL, 5000800000ULL, 9); }, "clock mapping at maximum minor 9", "maximum");
 }
 
 // The shared stream corpus of one minor directory, read at its own maxMinor. `tag` names the corpus in failures.
@@ -1054,7 +1054,7 @@ void minor2_delivery(const Fixtures& f2, const Fixtures& f1, const Fixtures& f0)
   const auto ack = cursor.ack(); check(ack && ack->minor == 2 && canonical(ack->wire) == canonical(ack_message("1", P1, 2).wire), "minor-2 cursor ACK");
   check(canonical(validate(ack->wire, Sender::client, 2).wire) == canonical(ack->wire), "minor-2 ACK accepted by a minor-2 validator");
   rejects([&] { validate(ack->wire, Sender::client, 1); }, "minor-2 ACK refused at maximum 1", "Unsupported protocol version");
-  rejects([&] { cursor.begin_connection(1, 8); }, "cursor connection at minor 8");
+  rejects([&] { cursor.begin_connection(1, 9); }, "cursor connection at minor 9");
 
   // The producer-side validator: ACKs and clock probes only at the connection minor.
   AckValidator minor2(P1, true, 2); minor2.checkpoint(0); minor2.sent(2);
@@ -1234,7 +1234,7 @@ void cruise_semantics(const Fixtures& f3) {
   rejects([&] { decode_payload(f3.bytes("ack-minor-4"), Sender::client, 3); }, "ACK at minor 4", "Unsupported protocol version");
   // A caller maximum of 0 to 3 is accepted (ET-084: 4 is too now, checked with the minor-4 corpus); 5 is a caller error.
   for (unsigned max = 0; max <= 3; ++max) (void)FrameDecoder(Sender::client, max);
-  rejects([] { (void)FrameDecoder(Sender::client, 8); }, "frame decoder at maximum minor 8", "maximum");
+  rejects([] { (void)FrameDecoder(Sender::client, 9); }, "frame decoder at maximum minor 9", "maximum");
 }
 
 void minor3_delivery(const Fixtures& f3, const Fixtures& f2, const Fixtures& f0) {
@@ -1272,7 +1272,7 @@ void minor3_delivery(const Fixtures& f3, const Fixtures& f2, const Fixtures& f0)
   const auto ack = cursor.ack(); check(ack && ack->minor == 3 && canonical(ack->wire) == canonical(ack_message("1", P1, 3).wire), "minor-3 cursor ACK");
   check(canonical(validate(ack->wire, Sender::client, 3).wire) == canonical(ack->wire), "minor-3 ACK accepted by a minor-3 validator");
   rejects([&] { validate(ack->wire, Sender::client, 2); }, "minor-3 ACK refused at maximum 2", "Unsupported protocol version");
-  rejects([&] { cursor.begin_connection(1, 8); }, "cursor connection at minor 8");
+  rejects([&] { cursor.begin_connection(1, 9); }, "cursor connection at minor 9");
 
   // The producer-side validator: ACKs and clock probes only at the connection minor.
   AckValidator minor3(P1, true, 3); minor3.checkpoint(0); minor3.sent(2);
@@ -1461,7 +1461,7 @@ void limit_semantics(const Fixtures& f4) {
   rejects([&] { decode_payload(f4.bytes("ack-minor-5"), Sender::client, 4); }, "ACK at minor 5", "Unsupported protocol version");
   // A caller maximum of 0 to 4 is accepted, one above is a caller error.
   for (unsigned max = 0; max <= 4; ++max) (void)FrameDecoder(Sender::client, max);
-  rejects([] { (void)FrameDecoder(Sender::client, 8); }, "frame decoder at maximum minor 8", "maximum");
+  rejects([] { (void)FrameDecoder(Sender::client, 9); }, "frame decoder at maximum minor 9", "maximum");
 }
 
 void minor4_delivery(const Fixtures& f4, const Fixtures& f3, const Fixtures& f0) {
@@ -1499,7 +1499,7 @@ void minor4_delivery(const Fixtures& f4, const Fixtures& f3, const Fixtures& f0)
   const auto ack = cursor.ack(); check(ack && ack->minor == 4 && canonical(ack->wire) == canonical(ack_message("1", P1, 4).wire), "minor-4 cursor ACK");
   check(canonical(validate(ack->wire, Sender::client, 4).wire) == canonical(ack->wire), "minor-4 ACK accepted by a minor-4 validator");
   rejects([&] { validate(ack->wire, Sender::client, 3); }, "minor-4 ACK refused at maximum 3", "Unsupported protocol version");
-  rejects([&] { cursor.begin_connection(1, 8); }, "cursor connection at minor 8");
+  rejects([&] { cursor.begin_connection(1, 9); }, "cursor connection at minor 9");
 
   // The producer-side validator: ACKs and clock probes only at the connection minor.
   AckValidator minor4(P1, true, 4); minor4.checkpoint(0); minor4.sent(2);

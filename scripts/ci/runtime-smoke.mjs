@@ -420,6 +420,9 @@ try {
     result.telemetry.liveFields = await waitForCompleteLive(window, SYNTHETIC_V0V1_LIVE_ROWS, SYNTHETIC_V0V1_HIDDEN_ROWS);
     result.telemetry.v1Fields = Object.fromEntries(SYNTHETIC_V1_LIVE_ROWS.map(([id]) => [id, result.telemetry.liveFields[id]]));
     result.telemetry.overlayV1 = {current: await waitForOverlayV1(overlay, SYNTHETIC_V1_OVERLAY_CURRENT)};
+    const gameClock = overlay.getByTestId('overlay-game-time');
+    assert.equal(await gameClock.textContent(), '09:18  MP -240 min');
+    assert.ok(await gameClock.evaluate(element => element.scrollWidth <= element.clientWidth), 'the MP offset fits beside the game clock');
     assert.equal(await window.getByTestId('live.session.restState').innerText(), '8 h 20 min');
     assert.equal(await window.getByTestId('live.session').locator('svg.lucide-bed[aria-hidden=true]').count(), 1);
     assert.equal(await overlay.getByTestId('overlay-section-rest-state').locator('svg.lucide-bed[aria-hidden=true]').count(), 1);

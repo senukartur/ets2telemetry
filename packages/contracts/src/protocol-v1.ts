@@ -1,4 +1,4 @@
-// Durable telemetry protocol 1.0 to 1.7 (ET-002b; minor 1, the gearbox state, is ET-050b; minor 2, the next mandatory
+// Durable telemetry protocol 1.0 to 1.8 (ET-002b; minor 1, the gearbox state, is ET-050b; minor 2, the next mandatory
 // break, is ET-052; minor 3, the cruise control speed, is ET-071; minor 4, the speed limit, is ET-084; minor 5, Rest State, is ET-118; minor 6, live cargo damage, is ET-121). It is a separate
 // major from the frozen v0 live protocol and from CAP0 evidence capture: each decoder rejects the others' frames. Protocol
 // logic is independent of Electron, Node APIs, SDK callbacks and storage. The wire format is specified in docs/protocol/v1.md.
@@ -10,11 +10,12 @@ export const PROTOCOL_V1 = {major: 1, minor: 0} as const;
 /**
  * The highest minor this contract implements. Minor 1 adds `state.gearbox` to checkpoints and snapshots (§7); minor 2
  * adds `state.nextMandatoryBreak` on top of it (ET-052 MB1), minor 3 adds `state.cruiseControl` (ET-071) and minor 4
- * adds `state.speedLimit` (ET-084). Minor 5 adds `state.restState`, minor 6 adds `state.cargoDamage` and minor 7 adds offline event retention. Raising this constant widens what the decoders accept; it does not make any runtime
+ * adds `state.speedLimit` (ET-084). Minor 5 adds `state.restState`, minor 6 adds `state.cargoDamage` and minor 7 adds offline event retention.
+ * Minor 8 adds signed game minutes in `state.multiplayerTimeOffset`. Raising this constant widens what the decoders accept; it does not make any runtime
  * path offer or serve the new minor (the offers are pinned where they are made).
  */
-export const V1_MAX_MINOR = 7;
-export type V1Minor = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export const V1_MAX_MINOR = 8;
+export type V1Minor = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export interface V1Version {major: 1; minor: V1Minor}
 /**
  * Minor selection for the stateless entry points. Every entry point defaults to 0, so a caller accepts or writes a
@@ -124,6 +125,7 @@ export interface CurrentState {
   speedLimit?: Measure<'m/s'>;
   /** SDK `rest.stop` as signed in-game minutes. Carried from minor 5. */
   restState?: Measure<'min'>;
+  multiplayerTimeOffset?: Measure<'min'>;
   cargoDamage?: CargoDamage;
 }
 /** Cumulative counts of lost eventSeqs by cause; gap messages use the same keys for one range. */
@@ -328,7 +330,8 @@ function gearbox(v: unknown) {
  */
 function state(v: unknown, minor: V1Minor) {
   const o = record(v, [
-    ...STATE_KEYS, ...(minor >= 1 ? ['gearbox'] : []), ...(minor >= 2 ? ['nextMandatoryBreak'] : []), ...(minor >= 3 ? ['cruiseControl'] : []), ...(minor >= 4 ? ['speedLimit'] : []), ...(minor >= 5 ? ['restState'] : []), ...(minor >= 6 ? ['cargoDamage'] : [])
+    ...STATE_KEYS, ...(minor >= 1 ? ['gearbox'] : []), ...(minor >= 2 ? ['nextMandatoryBreak'] : []), ...(minor >= 3 ? ['cruiseControl'] : []), ...(minor >= 4 ? ['speedLimit'] : []), ...(minor >= 5 ? ['restState'] : []), ...(minor >= 6 ? ['cargoDamage'] : []),
+    ...(minor >= 8 ? ['multiplayerTimeOffset'] : [])
   ]);
   choice(o.simulation, ['running', 'paused', 'unavailable']);
   measure(o.speed, 'm/s', -1_000, 1_000); measure(o.fuel, 'L', 0, 1_000_000); measure(o.fuelCapacity, 'L', 0, 1_000_000);
@@ -355,6 +358,7 @@ function state(v: unknown, minor: V1Minor) {
   if (minor >= 4) measure(o.speedLimit, 'm/s', -1_000, 1_000);
   if (minor >= 5) measure(o.restState, 'min', -2_147_483_648, 2_147_483_647, true);
   if (minor >= 6) cargoDamage(o.cargoDamage);
+  if (minor >= 8) measure(o.multiplayerTimeOffset, 'min', -2_147_483_648, 2_147_483_647, true);
 }
 function status(v: unknown, captureNs: bigint) {
   const o = record(v, ['gameMode', 'delivery', 'eventLoss']); gameMode(record(o.gameMode, GAME_MODE_KEYS)); lossCounts(o.eventLoss);
@@ -433,12 +437,12 @@ function source(v: unknown) {
 /** The caller's highest accepted minor; a value this contract does not implement is a caller error. */
 function maxMinorOf(options: V1MinorOptions): V1Minor {
   const max = options.maxMinor ?? 0;
-  if (max !== 0 && max !== 1 && max !== 2 && max !== 3 && max !== 4 && max !== 5 && max !== 6 && max !== 7) fail('Unsupported maximum protocol v1 minor');
+  if (max !== 0 && max !== 1 && max !== 2 && max !== 3 && max !== 4 && max !== 5 && max !== 6 && max !== 7 && max !== 8) fail('Unsupported maximum protocol v1 minor');
   return max;
 }
 function version(v: unknown, maxMinor: V1Minor): V1Minor {
   const ver = record(v, ['major', 'minor']);
-  if (ver.major !== PROTOCOL_V1.major || (ver.minor !== 0 && ver.minor !== 1 && ver.minor !== 2 && ver.minor !== 3 && ver.minor !== 4 && ver.minor !== 5 && ver.minor !== 6 && ver.minor !== 7) || ver.minor > maxMinor) fail('Unsupported protocol version');
+  if (ver.major !== PROTOCOL_V1.major || (ver.minor !== 0 && ver.minor !== 1 && ver.minor !== 2 && ver.minor !== 3 && ver.minor !== 4 && ver.minor !== 5 && ver.minor !== 6 && ver.minor !== 7 && ver.minor !== 8) || ver.minor > maxMinor) fail('Unsupported protocol version');
   return ver.minor;
 }
 /**
@@ -533,15 +537,15 @@ export interface LiveObservationV1 {
 }
 const NOT_OBSERVED_WINDOW = Object.freeze({available: false, reason: 'not-observed'});
 /**
- * Validate the live v1 projection using the latest wire state rules. The projection always carries fields from later minors
- * and uses the corresponding unavailable values for unsupported readings. Reject a window or any key outside the whitelist.
+ * Validate the live v1 projection. Older peers omit the optional MP clock diagnostic. All other fields
+ * use the corresponding unavailable values for unsupported readings. Reject a window or any key outside the whitelist.
  */
 export function validateLiveObservationV1(v: unknown): LiveObservationV1 {
   const o = record(v, ['source', 'seq', 'capture', 'state', 'sourceStatus', 'receivedMonotonicMs', 'hydration']);
   source(o.source); u64(o.seq); const cap = record(o.capture, ['clockId', 'monotonicNs']); uuid(cap.clockId); u64(cap.monotonicNs);
   const s = o.state;
   if (s === null || typeof s !== 'object' || Array.isArray(s) || Object.hasOwn(s, 'window')) fail();
-  state({...(s as Record<string, unknown>), window: NOT_OBSERVED_WINDOW}, V1_MAX_MINOR);
+  state({...(s as Record<string, unknown>), window: NOT_OBSERVED_WINDOW}, Object.hasOwn(s, 'multiplayerTimeOffset') ? 8 : 7);
   const status = record(o.sourceStatus, ['gameMode', 'eventLoss']); gameMode(record(status.gameMode, GAME_MODE_KEYS)); lossCounts(status.eventLoss);
   num(o.receivedMonotonicMs, 0, Number.MAX_VALUE); bool(o.hydration);
   return v as LiveObservationV1;

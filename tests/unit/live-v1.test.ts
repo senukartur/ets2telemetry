@@ -156,6 +156,24 @@ describe('liveV1Projection', () => {
     }
     expect(liveV1Projection(minor4SourceState('snapshot')).observation!.state.restState).toEqual({available: false, reason: 'not-supported', unit: 'min'});
   });
+  it('keeps the signed 1.8 offset through wire and live validation and rejects an invalid or misplaced offset', () => {
+    const base = JSON.parse(readFileSync('tests/fixtures/protocol-v1/minor6/checkpoint.json', 'utf8'));
+    const message = (minor: number, multiplayerTimeOffset?: unknown) => ({...base, version: {major: 1, minor},
+      data: {...base.data, state: {...base.data.state, ...(multiplayerTimeOffset ? {multiplayerTimeOffset} : {})}}});
+    const options = {maxMinor: 8};
+    for (const value of [-2147483648, -240, 0, 60, 2147483647]) {
+      const reading = {available: true, value, unit: 'min'};
+      const wire = validateServerMessage(message(8, reading), options);
+      if (wire.kind !== 'checkpoint') throw new Error('Expected checkpoint');
+      const live = liveV1Projection(sourceStateOf(wire));
+      expect(parseLiveV1(live, 'synthetic')?.observation?.state.multiplayerTimeOffset).toEqual(reading);
+      expect(() => validateServerMessage(message(7, reading), options)).toThrow(ProtocolError);
+    }
+    for (const value of [-2147483649, 0.5, 2147483648]) {
+      expect(() => validateServerMessage(message(8, {available: true, value, unit: 'min'}), options)).toThrow(ProtocolError);
+    }
+    expect(() => validateServerMessage(message(8), options)).toThrow(ProtocolError);
+  });
   it('projects minor-6 cargo damage and reports it unsupported on older connections (REG-009)', () => {
     const read = (minor: number, name: string) => {
       const wire = decodePayload(new Uint8Array(readFileSync(`tests/fixtures/protocol-v1/minor${minor}/${name}.json`)), 'server', {maxMinor: minor});

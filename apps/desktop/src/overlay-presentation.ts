@@ -163,7 +163,10 @@ export function overlayPresentation(live: LiveTelemetry, units: UnitProfiles = D
       if (income?.state === 'value') texts = [formatMoneyAmount(income.value)];
     }
     if (id === 'game-time') {
-      texts = texts.map(t => t.replace(/^Day \d+, /, ''));
+      const offset = sources.multiplayerTimeOffset;
+      const minutes = offset?.state === 'value'
+        ? `${offset.value > 0 ? '+' : ''}${offset.value} ${language === 'ru' ? 'мин' : 'min'}` : '—';
+      texts = texts.map(t => t.replace(/^Day \d+, /, '') + (offset ? `  MP ${minutes}` : ''));
     } else if (id === 'deadline' || id === 'mandatory-break' || id === 'rest-state') {
       texts = texts.map(t => localizeDeadlineString(t, language));
     }

@@ -36,6 +36,7 @@ constexpr std::array<ChannelSpec, fields> specs{{
   {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_VALUE_TYPE_float, "m/s", 1, -1000, 1000},
   {SCS_TELEMETRY_CHANNEL_next_rest_stop, SCS_VALUE_TYPE_s32, "min", 1, -2147483648.0, 2147483647.0},
   {SCS_TELEMETRY_JOB_CHANNEL_cargo_damage, SCS_VALUE_TYPE_float, "fraction", 1, 0, 1},
+  {SCS_TELEMETRY_CHANNEL_multiplayer_time_offset, SCS_VALUE_TYPE_s32, "min", 1, -2147483648.0, 2147483647.0},
   {SCS_TELEMETRY_TRUCK_CHANNEL_world_placement, SCS_VALUE_TYPE_dplacement, "game-world", 1, 0, 0}
 }};
 void increment(std::uint64_t& value) noexcept { if (value != UINT64_MAX) ++value; }
@@ -46,7 +47,7 @@ void add(std::atomic<std::uint64_t>& value, std::uint64_t count) noexcept {
 }
 // The protocol v1-only channels: optional at registration, and invisible to the v0 snapshot
 // ordering and the v0 diagnostics, so a game that provides them produces the same v0 and CAP0 bytes as one that does not.
-constexpr bool v1_only(Field field) noexcept { return field == Field::mandatory_break || field == Field::cruise_control || field == Field::speed_limit || field == Field::rest_state || field == Field::cargo_damage; }
+constexpr bool v1_only(Field field) noexcept { return field == Field::mandatory_break || field == Field::cruise_control || field == Field::speed_limit || field == Field::rest_state || field == Field::cargo_damage || field == Field::multiplayer_time_offset; }
 bool equal(const char* a, const char* b) noexcept {
   if (!a || !b) return false;
   for (std::size_t i = 0; i <= 128; ++i) { if (a[i] != b[i]) return false; if (!a[i]) return true; }
@@ -860,6 +861,7 @@ void Adapter::publish_v1() noexcept {
     s.cruise_control_mps = sdk_value(Field::cruise_control);
     s.speed_limit_mps = sdk_value(Field::speed_limit);
     s.rest_state_min = v1_reading_s32(state.channels[static_cast<std::size_t>(Field::rest_state)]);
+    s.multiplayer_time_offset_min = v1_reading_s32(state.channels[static_cast<std::size_t>(Field::multiplayer_time_offset)]);
     const auto damage = static_cast<std::size_t>(Field::cargo_damage);
     s.cargo_damage_fraction = {};
     if (!registered_channels_[damage]) s.cargo_damage_fraction.state = v1::FieldState::not_supported;

@@ -272,8 +272,9 @@ void failure_cleanup() {
     require(host.events.empty() && host.channels.empty() && host.unregister_calls == 4, "partial registration cleanup removes all prior registrations");
     host.throw_event = 0; host.fail_event = 0;
     require(adapter->initialize(SCS_TELEMETRY_VERSION_1_01, &params) == SCS_RESULT_ok, "failed init allows retry");
+    const auto registrations = host.events.size() + host.channels.size();
     host.throw_cleanup = true; adapter->shutdown(); auto stopped = read(*adapter);
-    require(host.events.empty() && host.channels.empty() && stopped->continuity.callback_failures == 21, "throwing unregister isolates all fifteen channel and six event cleanup operations");
+    require(host.events.empty() && host.channels.empty() && stopped->continuity.callback_failures == registrations, "throwing unregister isolates each registered channel and event cleanup");
   }
   auto adapter = std::make_unique<Adapter>(); Host host; auto params = host.params(); host.erroneous = "truck.engine.rpm";
   require(adapter->initialize(SCS_TELEMETRY_VERSION_1_01, &params) == SCS_RESULT_generic_error && host.channels.empty() && host.events.empty(), "unexpected channel registration errors fail closed");
@@ -1546,6 +1547,22 @@ void speed_limit(const std::filesystem::path& fixtures) {
     require(delivered && observations > 20, "the limit was delivered and the script exercised diagnostics");
   }
 }
+void multiplayer_time_offset() {
+  for (const bool supported : {true, false}) {
+    BreakRig rig([&](Host& h) { if (!supported) h.missing = "multiplayer.time.offset"; }, SCS_RESULT_ok);
+    const auto offset = [&] { return v1_read(*rig.adapter)->state.multiplayer_time_offset_min; };
+    require(offset().state == (supported ? v1::FieldState::not_observed : v1::FieldState::not_supported), "initial MP offset availability");
+    if (!supported) continue;
+    require(rig.host.channels.at("multiplayer.time.offset").type == SCS_VALUE_TYPE_s32, "MP offset requests s32");
+    for (const std::int32_t minutes : {-240, 0, 60, INT32_MIN, INT32_MAX}) {
+      auto value = s32(minutes);
+      rig.start(); rig.host.channel(Field::multiplayer_time_offset, &value); rig.host.frame_end();
+      require(offset().available() && offset().value == minutes, "MP offset preserves signed game minutes");
+    }
+    rig.start(); rig.host.channel(Field::multiplayer_time_offset, nullptr); rig.host.frame_end();
+    require(offset().state == v1::FieldState::not_observed, "NULL clears the previous MP offset");
+  }
+}
 void rest_state() {
   for (const bool supported : {true, false}) {
     BreakRig rig([&](Host& h) { if (!supported) h.missing = "rest.stop"; }, SCS_RESULT_ok);
@@ -1666,7 +1683,7 @@ int main(int argc, char** argv) {
     else if (argc == 3 && std::string(argv[1]) == "cruise-control") cruise_control(argv[2]);
     // ET-084: the optional speed limit channel; needs tests/fixtures for the hand-written minor-4 corpus.
     else if (argc == 3 && std::string(argv[1]) == "speed-limit") speed_limit(argv[2]);
-    else if (argc == 2 && std::string(argv[1]) == "rest-state") rest_state();
+    else if (argc == 2 && std::string(argv[1]) == "rest-state") { rest_state(); multiplayer_time_offset(); }
     else if (argc == 2 && std::string(argv[1]) == "cargo-damage") { cargo_damage(); cargo_damage_isolation(); }
     else {
       game_mode_evidence(); lifecycle(); config_terminal_and_bounds(); clocks_and_contention(); failure_cleanup(); deferred_log(); missing_game_time_reset(); game_time_reset_callback_orders(); game_time_reset_frame_delimitation();

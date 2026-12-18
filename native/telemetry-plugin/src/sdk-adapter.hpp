@@ -29,7 +29,7 @@ template<class T> struct Reading { T value{}; Availability status = Availability
 // limit and a value), and `rest_state` (ET-118) is the minor-5 channel `rest.stop` (s32 game minutes). Minor 6 uses `job.cargo.damage` (float fraction).
 // These optional v1-only channels never fail initialization or enter the v0 wire or diagnostics.
 enum class Field : std::uint8_t {
-  speed, fuel, rpm, gear, odometer, consumption, range, game_time, navigation_distance, mandatory_break, cruise_control, speed_limit, rest_state, cargo_damage, world_placement, count
+  speed, fuel, rpm, gear, odometer, consumption, range, game_time, navigation_distance, mandatory_break, cruise_control, speed_limit, rest_state, cargo_damage, multiplayer_time_offset, world_placement, count
 };
 struct ChannelSpec { const char* name; scs_value_type_t type; const char* unit; double multiplier; double minimum; double maximum; };
 const std::array<ChannelSpec, static_cast<std::size_t>(Field::count)>& channel_specs() noexcept;
