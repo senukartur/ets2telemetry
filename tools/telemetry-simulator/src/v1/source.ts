@@ -63,10 +63,10 @@ export type ChannelValue = number | null | 'invalid';
  * navigation speed limit in m/s (zero or negative is no limit). `rest.stop` supplies Rest State in s32 game minutes.
  */
 export const CHANNELS = ['speed', 'fuel.amount', 'engine.rpm', 'displayed.gear', 'odometer', 'fuel.consumption.average', 'fuel.range', 'game.time', 'navigation.distance', 'mandatory.break',
-  'cruise_control', 'navigation.speed.limit', 'rest.stop', 'multiplayer.time.offset', 'job.cargo.damage', 'world.placement'] as const;
+  'cruise_control', 'navigation.speed.limit', 'rest.stop', 'job.cargo.damage', 'multiplayer.time.offset', 'world.placement'] as const;
 export type ChannelName = typeof CHANNELS[number];
 /** The optional protocol v1-only channels (ET-052, ET-071, ET-084): their callbacks never advance the shared boundary order. */
-const V1_ONLY_CHANNELS: ReadonlySet<ChannelName> = new Set(['mandatory.break', 'cruise_control', 'navigation.speed.limit', 'rest.stop', 'multiplayer.time.offset', 'job.cargo.damage']);
+const V1_ONLY_CHANNELS: ReadonlySet<ChannelName> = new Set(['mandatory.break', 'cruise_control', 'navigation.speed.limit', 'rest.stop', 'job.cargo.damage', 'multiplayer.time.offset']);
 export type FrameChannels = Partial<Record<Exclude<ChannelName, 'world.placement'>, ChannelValue>> & {'world.placement'?: Placement | null | 'invalid'};
 export interface SourceConfig {
   game: 'ets2' | 'ats'; seed: string; gameplayEvents: 'registered' | 'not-supported'; currency: 'unknown' | 'sdk-documented';
@@ -421,7 +421,7 @@ export class AdapterModel {
     this.next();
     const observed = new Set<ChannelName>();
     const clockEpoch = this.clockEpoch;
-    let frameDamage: Reading = notObserved;
+    let frameDamage: Reading = notObserved, frameOffset: Reading = notObserved;
     if (timerRestart) { this.restartClock(observed); this.emit({type: 'timers.restart'}, atMs, true); }
     for (const c of CHANNELS) {
       if (!Object.hasOwn(channels, c)) continue;
@@ -444,6 +444,7 @@ export class AdapterModel {
       }
       const v = channels[c] as ChannelValue, isInt = c === 'game.time' || c === 'displayed.gear' || c === 'mandatory.break' || c === 'rest.stop' || c === 'multiplayer.time.offset';
       const reading: Reading = v === null ? notObserved : v === 'invalid' ? invalid : {available: true, value: isInt ? v : Math.fround(v)};
+      if (c === 'multiplayer.time.offset') { frameOffset = reading; continue; }
       if (c === 'job.cargo.damage') { frameDamage = reading; continue; }
       if (c !== 'game.time') { this.readings.set(c, reading); continue; }
       if (reading.available && this.gameTime.available && reading.value < this.gameTime.value) {
@@ -455,7 +456,7 @@ export class AdapterModel {
     }
     this.next();
     this.channel.flushLoss();
-    this.publishedSlot = this.copyState(atMs, this.clockEpoch === clockEpoch && this.cargoDamageActiveJob ? frameDamage : notObserved);
+    this.publishedSlot = this.copyState(atMs, this.clockEpoch === clockEpoch && this.cargoDamageActiveJob ? frameDamage : notObserved, frameOffset);
   }
 
   /** A synthetic game-mode determination (D9); emitted when first determined and on every change. Not an SDK callback. */
@@ -467,7 +468,7 @@ export class AdapterModel {
   unencodable(count: number, atMs: number): void { for (let i = 0; i < count; i++) { this.next(); this.emit({type: 'trailer.cleared', index: 10}, atMs, false); } }
 
   private reading(c: ChannelName): Reading { return this.readings.get(c) ?? notObserved; }
-  private copyState(atMs: number, frameDamage: Reading = notObserved): Published {
+  private copyState(atMs: number, frameDamage: Reading = notObserved, frameOffset: Reading = notObserved): Published {
     const gear = this.reading('displayed.gear');
     const state: Omit<CurrentState, 'window' | 'gearbox' | 'nextMandatoryBreak' | 'cruiseControl' | 'speedLimit' | 'restState' | 'cargoDamage' | 'multiplayerTimeOffset'> = {
       simulation: this.simulation, speed: scaled(this.reading('speed'), 1, -1000, 1000, 'm/s'), fuel: scaled(this.reading('fuel.amount'), 1, 0, 1e6, 'L'),
@@ -488,7 +489,7 @@ export class AdapterModel {
     // ET-084: unscaled m/s, speed's bounds; zero and negative are values (no limit) and an above-bound float32 copy is invalid, never clamped.
     const speedLimit = this.config.speedLimit === 'not-supported' ? withUnit(unavailable('not-supported'), 'm/s') : scaled(this.reading('navigation.speed.limit'), 1, -1000, 1000, 'm/s');
     const multiplayerTimeOffset = this.config.multiplayerTimeOffset === 'not-supported'
-      ? withUnit(unavailable('not-supported'), 'min') : withUnit(this.reading('multiplayer.time.offset'), 'min');
+      ? withUnit(unavailable('not-supported'), 'min') : withUnit(frameOffset, 'min');
     const restState = this.config.restState === 'not-supported' ? withUnit(unavailable('not-supported'), 'min') : withUnit(this.reading('rest.stop'), 'min');
     const damage = this.config.cargoDamage === 'not-supported' ? withUnit(unavailable('not-supported'), 'fraction') : scaled(frameDamage, 1, 0, 1, 'fraction');
     const cargoDamage = damage.available ? {...damage, v0ConfigurationRevision: this.v0ConfigurationRevision.toString()} : damage;

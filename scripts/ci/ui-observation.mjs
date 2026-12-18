@@ -325,8 +325,10 @@ const SPEED_UNITS = {en: ['km/h', 'mph'], ru: ['км/ч', 'миль/ч']}, RPM_U
 const STRIP_FRAMES = [{zoom: 0.7, width: 1280, height: 80}, {zoom: 0.35, width: 640, height: 60}, {zoom: 2.1, width: 1000, height: 720}];
 // The 100% and 300% frames fit every section plus the fixed Hard Mode row.
 const CLUSTER_FRAMES = [{zoom: 0.35, width: 160, height: 100}, {zoom: 0.7, width: 308, height: 247}, {zoom: 2.1, width: 924, height: 738}];
-function stripSteps(speedUnit, rpmUnit) {
+function stripSteps(speedUnit, rpmUnit, language) {
+  const minutes = language === 'ru' ? 'мин' : 'min';
   return [{speed: '0', speedUnit, gear: 'N', rpm: '0', rpmUnit}, ...['9', '10', '99', '100', '-5', '—'].map(speed => ({speed})),
+    ...['—', `0 ${minutes}`, `-2147483648 ${minutes}`, `+2147483647 ${minutes}`].map(offset => ({clock: `09:18  MP ${offset}`})),
     // Exercise every digit at the reserve's full length with the actual bundled face, including 888 and 1111.
     ...Array.from({length: 10}, (_, digit) => ({speed: String(digit).repeat(3)})),
     // ET-050: the manual range-splitter forms share the gear's mode-independent reserve; ET-050b adds the crawler labels.
@@ -410,7 +412,7 @@ async function observeStripNumbers({application, overlay, source, language, reco
     for (const frame of STRIP_FRAMES) {
       await overlayFrame(application, overlay, frame);
       for (const speedUnit of SPEED_UNITS[language]) {
-        const result = await overlay.evaluate(stripNumberProbe, stripSteps(speedUnit, RPM_UNIT[language]));
+        const result = await overlay.evaluate(stripNumberProbe, stripSteps(speedUnit, RPM_UNIT[language], language));
         const failed = result.steps.filter(step => step.moved.length || step.truncated.length);
         record.stableNumbers.push({language, zoom: frame.zoom, speedUnit, ok: result.ok, restored: result.restored, steps: result.steps.length, failed});
         assert.equal(result.restored, true, `UI_STRIP_NUMBER_PROBE_NOT_RESTORED_${language}_${frame.zoom}`);

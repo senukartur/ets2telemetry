@@ -861,7 +861,11 @@ void Adapter::publish_v1() noexcept {
     s.cruise_control_mps = sdk_value(Field::cruise_control);
     s.speed_limit_mps = sdk_value(Field::speed_limit);
     s.rest_state_min = v1_reading_s32(state.channels[static_cast<std::size_t>(Field::rest_state)]);
-    s.multiplayer_time_offset_min = v1_reading_s32(state.channels[static_cast<std::size_t>(Field::multiplayer_time_offset)]);
+    const auto offset = static_cast<std::size_t>(Field::multiplayer_time_offset);
+    // Each-frame registration: never carry an old server offset across a missing callback.
+    s.multiplayer_time_offset_min = {};
+    if (!registered_channels_[offset]) s.multiplayer_time_offset_min.state = v1::FieldState::not_supported;
+    else if (in_frame_ && observed_in_frame_[offset]) s.multiplayer_time_offset_min = v1_reading_s32(state.channels[offset]);
     const auto damage = static_cast<std::size_t>(Field::cargo_damage);
     s.cargo_damage_fraction = {};
     if (!registered_channels_[damage]) s.cargo_damage_fraction.state = v1::FieldState::not_supported;

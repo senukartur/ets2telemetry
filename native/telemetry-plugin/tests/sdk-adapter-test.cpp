@@ -1559,6 +1559,14 @@ void multiplayer_time_offset() {
       rig.start(); rig.host.channel(Field::multiplayer_time_offset, &value); rig.host.frame_end();
       require(offset().available() && offset().value == minutes, "MP offset preserves signed game minutes");
     }
+    rig.start(); rig.host.frame_end();
+    require(offset().state == v1::FieldState::not_observed, "missing callback must not repeat a previous MP offset");
+    auto wrong = floating(5.0F);
+    rig.start(); rig.host.channel(Field::multiplayer_time_offset, &wrong); rig.host.frame_end();
+    require(offset().state == v1::FieldState::invalid, "wrong SDK type is invalid for MP offset");
+    auto zero = s32(0);
+    rig.start(); rig.host.channel(Field::multiplayer_time_offset, &zero); rig.host.frame_end();
+    require(offset().available() && offset().value == 0, "MP offset recovers after invalid input");
     rig.start(); rig.host.channel(Field::multiplayer_time_offset, nullptr); rig.host.frame_end();
     require(offset().state == v1::FieldState::not_observed, "NULL clears the previous MP offset");
   }
@@ -1683,11 +1691,11 @@ int main(int argc, char** argv) {
     else if (argc == 3 && std::string(argv[1]) == "cruise-control") cruise_control(argv[2]);
     // ET-084: the optional speed limit channel; needs tests/fixtures for the hand-written minor-4 corpus.
     else if (argc == 3 && std::string(argv[1]) == "speed-limit") speed_limit(argv[2]);
-    else if (argc == 2 && std::string(argv[1]) == "rest-state") { rest_state(); multiplayer_time_offset(); }
+    else if (argc == 2 && std::string(argv[1]) == "rest-state") rest_state();
     else if (argc == 2 && std::string(argv[1]) == "cargo-damage") { cargo_damage(); cargo_damage_isolation(); }
     else {
       game_mode_evidence(); lifecycle(); config_terminal_and_bounds(); clocks_and_contention(); failure_cleanup(); deferred_log(); missing_game_time_reset(); game_time_reset_callback_orders(); game_time_reset_frame_delimitation();
-      v1_capture_records(); v1_state_and_gate(); v1_nonblocking(); v1_isolation(); v1_drain_into_store(); v1_session_boundary();
+      multiplayer_time_offset(); v1_capture_records(); v1_state_and_gate(); v1_nonblocking(); v1_isolation(); v1_drain_into_store(); v1_session_boundary();
     }
     std::cout << "SDK adapter: " << assertions << " checks passed; snapshot bytes=" << sizeof(Snapshot) << ", adapter bytes=" << sizeof(Adapter) << "\n"; return 0;
   }

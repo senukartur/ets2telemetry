@@ -12,7 +12,7 @@ import {DEFAULT_OVERLAY_SECTIONS, OVERLAY_PRESETS, OVERLAY_SECTION_IDS} from '..
 // Cluster needs 36 + 21 x 16 = 372, and HUD needs 20 + 24 x 20 = 500.
 // At zoom 0.7 their windows are 210 x 371, 308 x 263 and 224 x 350 DIP, including snapped borders.
 // Strip uses two 112 px tags, section maxima and a 190 px status group with 14 px gaps.
-// At 1280 DIP its CSS width is 1828 and inner width 1801: rows end at cargo (1756), game time (1704),
+// At 1280 DIP its CSS width is 1828 and inner width 1801: rows end at cargo (1756), game time (1784),
 // and the status group after both breaks (518). Three 38 px rows need ceil(114 x 0.7 + 2) = 82 DIP.
 const client = (x: number, y: number, width: number, height: number): DipRect => ({x, y, width, height});
 /** The older hand-computed geometry examples use the eighteen sections before cargo damage. */
@@ -44,7 +44,7 @@ it('reserves every section and the qualification row in the default windows (REG
   expect(windowSizeFor('card', 1)).toEqual({width: 210, height: 387});
   expect(windowSizeFor('cluster', 1)).toEqual({width: 308, height: 278});
   expect(windowSizeFor('hud', 1)).toEqual({width: 224, height: 367});
-  // At 800 DIP game width (768 DIP or 1097 px strip), the 100 px section pushes Game Time to a fifth row.
+  // At 800 DIP game width (768 DIP or 1097 px strip), the MP clock leaves the status group on a fifth row.
   expect(boundsFor('strip', client(100, 50, 800, 600))).toEqual({x: 116, y: 58, width: 768, height: 135});
 });
 
@@ -68,10 +68,10 @@ it.each([
   // Strip: 1248 DIP, CSS 1782, inner 1755; rows end at consumption 1442, deadline 1490, Hard Mode 956: three rows.
   {name: '1280 x 720 at the origin', area: client(0, 0, 1280, 720), strip: {x: 16, y: 8, width: 1248, height: 82},
     card: {x: 1054, y: 16, width: 210, height: 371}, cluster: {x: 16, y: 441, width: 308, height: 263}, hud: {x: 16, y: 16, width: 224, height: 350}},
-  // Strip: 768 DIP, CSS 1097, inner 1070; rows end at fuel 1044, origin 1012, deadline 862, Hard Mode 956: four rows, 109 DIP.
-  {name: '800 x 600 at (100, 50)', area: client(100, 50, 800, 600), strip: {x: 116, y: 58, width: 768, height: 109},
+  // Strip: 768 DIP, CSS 1097, inner 1070; rows end at fuel 1044, origin 1012, deadline 862, rest state 922, status 190.
+  {name: '800 x 600 at (100, 50)', area: client(100, 50, 800, 600), strip: {x: 116, y: 58, width: 768, height: 135},
     card: {x: 674, y: 66, width: 210, height: 371}, cluster: {x: 116, y: 371, width: 308, height: 263}, hud: {x: 116, y: 66, width: 224, height: 350}},
-  // Strip: 928 DIP, CSS 1325, inner 1298; row totals 1198, 1172, 1240, 264: four rows, 109 DIP.
+  // Strip: 928 DIP, CSS 1325, inner 1298; row totals 1198, 1172, 1156, 518: four rows, 109 DIP.
   {name: 'a 960 x 540 area left of the primary display', area: client(-960, 0, 960, 540), strip: {x: -944, y: 8, width: 928, height: 109},
     card: {x: -226, y: 16, width: 210, height: 371}, cluster: {x: -944, y: 261, width: 308, height: 263}, hud: {x: -944, y: 16, width: 224, height: 350}}
 ])('places every layout for $name', ({area, strip, card, cluster, hud}) => {
@@ -209,7 +209,7 @@ it.each([
   {scale: 1.1, size: {width: 1888, height: 61}},
   // 1.5 (zoom 1.05): CSS width 1798, inner 1772; three rows need ceil(119.7 + 2.1) = 122 DIP.
   {scale: 1.5, size: {width: 1888, height: 122}},
-  // 2 (zoom 1.4): inner 1322; row totals 1198, 1172, 1240, 264: ceil(212.8 + 2.8) = 216 DIP.
+  // 2 (zoom 1.4): inner 1322; row totals 1198, 1172, 1156, 518: ceil(212.8 + 2.8) = 216 DIP.
   {scale: 2, size: {width: 1888, height: 216}},
   // 3 (zoom 2.1): inner 873; row totals 840, 588, 614, 862, 842, 100: ceil(478.8 + 4.2) = 483 DIP.
   {scale: 3, size: {width: 1888, height: 483}}
@@ -441,14 +441,14 @@ it('round-trips a placement through its bounds within one DIP', () => {
 });
 
 // The strip fills floor(1706.67 - 32) = 1674 DIP at every scale in the owner's client.
-// At 50%, CSS width 4782 and inner width 4752 hold all 3976 CSS px in one row (16 DIP).
-// At 100%, inner width 2364 needs two rows (56 DIP); larger zooms need three, four and six rows.
+// At 50%, CSS width 4782 and inner width 4752 hold all 4086 CSS px in one row (16 DIP).
+// At 100%, inner width 2364 needs two rows (56 DIP); larger zooms need three, four and seven rows.
 it.each([
   {scale: 0.5, size: {width: 1674, height: 16}},
   {scale: 1, size: {width: 1674, height: 56}},
   {scale: 1.5, size: {width: 1674, height: 122}},
   {scale: 2, size: {width: 1674, height: 216}},
-  {scale: 3, size: {width: 1674, height: 483}}
+  {scale: 3, size: {width: 1674, height: 563}}
 ])('uses the owner client width for the strip at the setting $scale', ({scale, size}) => {
   expect(overlaySize('strip', OWNER_CLIENT, scale)).toEqual(size);
 });

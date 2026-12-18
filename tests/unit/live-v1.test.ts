@@ -157,7 +157,8 @@ describe('liveV1Projection', () => {
     expect(liveV1Projection(minor4SourceState('snapshot')).observation!.state.restState).toEqual({available: false, reason: 'not-supported', unit: 'min'});
   });
   it('keeps the signed 1.8 offset through wire and live validation and rejects an invalid or misplaced offset', () => {
-    const base = JSON.parse(readFileSync('tests/fixtures/protocol-v1/minor6/checkpoint.json', 'utf8'));
+    const base = JSON.parse(readFileSync('tests/fixtures/protocol-v1/minor8/checkpoint.json', 'utf8'));
+    delete base.data.state.multiplayerTimeOffset;
     const message = (minor: number, multiplayerTimeOffset?: unknown) => ({...base, version: {major: 1, minor},
       data: {...base.data, state: {...base.data.state, ...(multiplayerTimeOffset ? {multiplayerTimeOffset} : {})}}});
     const options = {maxMinor: 8};

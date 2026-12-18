@@ -1087,7 +1087,25 @@ describe('ET-118 protocol v1 minor 5', () => {
   });
 });
 
-it('selects offline retention only at 1.7 and checks its exact limit (REG-010)', () => {
+describe('REG-010 shared 1.8 multiplayer clock messages', () => {
+  const directory = resolve(dir, 'minor8'), options = {maxMinor: 8};
+  const manifest = rows(readFileSync(resolve(directory, 'manifest.txt'), 'utf8'));
+  it('covers each fixture once', () => {
+    expect(manifest.map(([file]) => file).sort()).toEqual(readdirSync(directory).filter(file => file.endsWith('.json')).sort());
+  });
+  for (const [file, outcome] of manifest) it(`${outcome}: ${file}`, () => {
+    const payload = new Uint8Array(readFileSync(resolve(directory, file)));
+    const decode = () => decodePayload(payload, 'server', options);
+    if (outcome === 'invalid') { expect(decode).toThrow(ProtocolError); return; }
+    expect(outcome).toBe('valid');
+    const message = decode();
+    expect(message.version.minor).toBe(8);
+    expect(decodePayload(encodeFrame(message, options).subarray(4), 'server', options)).toEqual(message);
+    expect(() => decodePayload(payload, 'server', {maxMinor: 7})).toThrow(ProtocolError);
+  });
+});
+
+it('selects offline retention from 1.7 and checks its exact limit (REG-010)', () => {
   const payload = (minor: number, name: string) => new Uint8Array(readFileSync(resolve(dir, 'minor' + minor, name + '.json')));
   for (const [offer, server, selected] of [[6, 7, 6], [7, 6, 6], [7, 7, 7]]) {
     const hello = decodePayload(payload(offer, 'hello'), 'client');

@@ -127,7 +127,8 @@ describe('simulator v1 mandatory break scenarios (ET-052)', () => {
     });
     const offsets = states(scenario).map(message => message.data.state.multiplayerTimeOffset);
     expect(offsets[0]).toEqual({available: false, reason: 'not-observed', unit: 'min'});
-    expect(offsets.at(-1)).toEqual({available: true, value: -240, unit: 'min'});
+    expect(offsets).toContainEqual({available: true, value: -240, unit: 'min'});
+    expect(offsets.at(-1)).toEqual({available: false, reason: 'not-observed', unit: 'min'});
     clientMinor(7)(scenario);
     expect(states(scenario)[0].data.state).not.toHaveProperty('multiplayerTimeOffset');
   });

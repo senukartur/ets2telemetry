@@ -594,7 +594,30 @@ void same_message(const Json& built, const Json& expected, const std::string& na
 }
 
 GearboxPod worst_gearbox();
+void multiplayer_offset_case(const Fixtures& f) {
+  const Encoder encoder(identity());
+  auto state = minimal_state();
+  const auto legacy = encode(encoder.snapshot(2, 100, state, StatusInfo{}, 7), 7);
+  struct Case { const char* name; Field<std::int32_t> reading; };
+  const Case cases[]{
+    {"checkpoint", {-240, FieldState::available}}, {"snapshot", {0, FieldState::available}},
+    {"snapshot-min", {INT32_MIN, FieldState::available}}, {"snapshot-max", {INT32_MAX, FieldState::available}},
+    {"snapshot-not-observed", {}}, {"snapshot-not-supported", {0, FieldState::not_supported}}, {"snapshot-invalid", {0, FieldState::invalid}}
+  };
+  for (const auto& item : cases) {
+    const std::string name = item.name;
+    state.multiplayer_time_offset_min = item.reading;
+    const auto message = name == "checkpoint" ? encoder.checkpoint(2, 100, state, StatusInfo{}, 8) : encoder.snapshot(2, 100, state, StatusInfo{}, 8);
+    const auto expected = decode_payload(read(f.dir / "minor8" / (name + ".json")), Sender::server, 8);
+    const auto frame = encode(message, 8);
+    const auto payload = std::string(frame.begin() + 4, frame.end());
+    const auto offset = canonical(expected.wire.at("data").at("state").at("multiplayerTimeOffset"));
+    check(payload.find("\"multiplayerTimeOffset\":" + offset) != std::string::npos, name + " encoded MP offset bytes");
+    check(encode(encoder.snapshot(2, 100, state, StatusInfo{}, 7), 7) == legacy, "MP offset does not change minor 7");
+  }
+}
 void messages_case(const Fixtures& f) {
+  multiplayer_offset_case(f);
   const Encoder encoder(identity());
   WelcomeInfo w; w.durable_events = true; w.gameplay_events_registered = true; w.game_mode_events = true; w.telemetry_api = {1, 1}; w.game_telemetry = {1, 19}; w.game_mode = single_player_weak();
   same_message(encoder.welcome(1, 1000050000000ULL, w), f.server("welcome").wire, "welcome");

@@ -1569,6 +1569,22 @@ void minor5_rest_state(const Fixtures& f5, const Fixtures& f4) {
   AckValidator validator(P1, true, 5); validator.checkpoint(0); validator.sent(1);
   check(validator.accept(f5.client("ack-1")) == 1u && validator.probe(f5.client("clock-probe")) == 1u, "minor-5 ACK and probe");
 }
+void minor8_multiplayer_offset(const Fixtures& f8) {
+  for (const auto& row : rows(read(f8.dir / "manifest.txt"))) {
+    const auto name = std::filesystem::path(row.at(0)).stem().string();
+    const auto bytes = f8.bytes(name);
+    if (row.at(1) == "invalid") { rejects([&] { decode_payload(bytes, Sender::server, 8); }, name); continue; }
+    const auto message = f8.server(name);
+    check(row.at(1) == "valid" && message.minor == 8 && message.state && message.state->multiplayer_time_offset &&
+      message.state->multiplayer_time_offset->unit == "min", name + " carries an offset in minutes");
+    const auto frame = encode_frame(message, 8);
+    check(canonical(decode_payload(std::string(frame.begin() + 4, frame.end()), Sender::server, 8).wire) == canonical(message.wire), name + " round trip");
+  }
+  check(f8.server("checkpoint").state->multiplayer_time_offset->reading.value == -240, "negative MP offset");
+  check(f8.server("snapshot").state->multiplayer_time_offset->reading.value == 0, "zero MP offset");
+  check(f8.server("snapshot-not-supported").state->multiplayer_time_offset->reading.reason == Reason::not_supported, "unsupported MP offset");
+  rejects([&] { decode_payload(f8.bytes("checkpoint"), Sender::server, 7); }, "legacy reader rejects minor 8");
+}
 void minor6_cargo_damage(const Fixtures& f6, const Fixtures& f5) {
   for (const auto& row : rows(read(f6.dir / "manifest.txt"))) {
     const auto name = std::filesystem::path(row[0]).stem().string();
@@ -1643,6 +1659,7 @@ int main(int argc, char** argv) {
     minor5_rest_state(f5, f4);
     const Fixtures f6{f.dir / "minor6", 6}, f7{f.dir / "minor7", 7};
     minor6_cargo_damage(f6, f5);
+    minor8_multiplayer_offset(Fixtures{f.dir / "minor8", 8});
     check(negotiate(f7.client("hello"), true, 6).minor == 6 && negotiate(f6.client("hello"), true, 7).minor == 6, "mixed peers negotiate minor 6");
     check(negotiate(f7.client("hello"), true, 7).minor == 7 && f7.server("welcome").minor == 7, "offline retention at minor 7");
     rejects([&] { decode_payload(f7.bytes("welcome"), Sender::server, 6); }, "legacy reader rejects minor 7");
