@@ -63,7 +63,7 @@ Further rules:
 
 - **Lost times** are the first and last lost observation, both present or both absent. Merging keeps the earliest first and the latest last time (OD-5 S1). An event lost at admission uses its `occurred.monotonicNs`; expired events contribute theirs.
 - **Retention time** (`oldestRetainedMonotonicNs`) is the time an entry was admitted. The gap record created by expiry takes the expiry time (OD-5 S2).
-- **No durable consumer.** The worker admits records from startup with their capture gate. It reserves enough bytes to turn each temporary record into a gap. A durable minor 7 hello promotes survivors after expiry. Earlier minors convert them to their original loss causes before the checkpoint. See [retention](protocol/v1.md#9-event-sequencing-gaps-retention-and-bounds).
+- **No durable consumer.** The worker admits records from startup with their capture gate. It reserves enough bytes to turn each temporary record into a gap. A durable hello at minor 7 or higher promotes survivors after expiry. Earlier minors convert them to their original loss causes before the checkpoint. See [retention](protocol/v1.md#9-event-sequencing-gaps-retention-and-bounds).
 - **Live-only clients** never reach the store's cursor and never start or cancel a retention window.
 - **Written** means that the endpoint issued the write (OD-5 S9). `next_outbound()` marks an item written when it returns it.
 - **Misuse** (an event before the first durable connection, an `eventSeq` other than *N*, a size outside 1–16,384 bytes, one lost time without the other, an ACK beyond the written coverage or without a connection) is rejected without any change.
@@ -79,7 +79,7 @@ The worker sets the gate; the SDK thread reads it atomically on every event:
 | Gate | Meaning | An observed event |
 | --- | --- | --- |
 | `none` | No v1 client | Temporary, legacy cause `offline` |
-| `live` | A minor 7 live-only client | Temporary, legacy cause `noDurableConsumer` |
+| `live` | A live-only client at minor 7 or higher | Temporary, legacy cause `noDurableConsumer` |
 | `legacy_live` | Earlier live-only client | Lost as `noDurableConsumer` |
 | `durable` | A durable consumer, after `EventStore::connect()` | Copied into a free slot; with the ring full, lost as `queueCount` (OD-5 S4) |
 
@@ -110,6 +110,7 @@ The adapter builds the records in SDK units, with the [§6 mapping](protocol/v1.
 | `truck.navigation.speed.limit` channel | No record and no `eventSeq`: the minor-4 `speedLimit` reading only (below) |
 | `rest.stop` channel | No record and no `eventSeq`. The minor-5 `restState` reading uses signed in-game minutes |
 | `job.cargo.damage` channel | No record and no `eventSeq`. The minor-6 `cargoDamage` reading carries the active job’s damage fraction |
+| `multiplayer.time.offset` channel | Optional signed game minutes in `state.multiplayerTimeOffset` from minor 8. No event or v0 field |
 | `bus_job`, `car_job`, the legacy `trailer` id, other configurations | No record and no `eventSeq` (TD-002) |
 | `started`, `paused` | `simulation.started`, `simulation.paused` |
 | Frame start with a timer restart or a regressed frame time | `timers.restart` |
@@ -194,7 +195,7 @@ These are the production names. The pipe prefix and the LOCALAPPDATA folder are 
 - The hello has five real seconds and at most 4,096 payload bytes, enforced at the length prefix before the payload is retained. Any byte after the hello in the same read, any client byte before the checkpoint is issued, another major, another envelope minor or any other kind closes the connection without an error frame (OD-5 S6, §2). A second client gets `ERROR_PIPE_BUSY` and never displaces the first.
 - The inbound read is posted right after the hello, so a byte sent before the checkpoint is observed.
 - A **durable** hello calls `EventStore::connect()`, then sets the gate to `durable`, then writes the welcome, then the checkpoint, built from one `read_v1_current()` copy, the window monitor's latest state and the store's `status()` (S11). `AckValidator::checkpoint(A)` follows the checkpoint.
-- A **live-only** hello leaves the store disconnected. The worker sends no events or gaps and retains new events only at minor 7.
+- A **live-only** hello leaves the store disconnected. The worker sends no events or gaps and retains new events at minor 7 or higher.
 - The welcome repeats the §9 limits, reports `scs-sdk-1.15` and the SDK's telemetry API and game versions, `gameplayEvents` from the registration result, and the supported event types (including `source.gameMode`) and initialization game-mode evidence. The source `origin` is fixed per artifact: `game` in the production DLL, `synthetic` in test DLLs and console fixtures.
 - **Minor (ET-050b B1, ET-052).** The endpoint negotiates with `negotiate(hello, true, endpoint_max_minor)`, where `endpoint_max_minor` is 7, so it selects min(hello `maxMinor`, 7) and clamps higher offers. Every message it writes on the connection carries that minor, its checkpoints and snapshots carry `state.gearbox` from minor 1, `state.nextMandatoryBreak` from minor 2, `state.cruiseControl` from minor 3, `state.speedLimit` from minor 4 `state.restState` from minor 5 and `state.cargoDamage` from minor 6, and its client `FrameDecoder` and `AckValidator` (ACKs and probes) take the same minor, so a client frame at another minor closes the connection. A hello offering only minor 0, such as a client from before ET-050b, gets the original minor-0 bytes, a hello offering minor 1, such as the application until ET-052 PR-4, gets the original minor-1 bytes, a hello offering minor 2, such as the application before ET-071, gets the original minor-2 bytes, and a hello offering minor 3, such as the application before ET-084, gets the original minor-3 bytes.
 

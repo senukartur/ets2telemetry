@@ -251,13 +251,13 @@ it('re-applies once when the first read after setBounds still reports the previo
 });
 
 // Faithful Windows: each changed preset rectangle is applied once in driving and edit modes, without activation.
-// At 50% every preset is one 16 DIP row; Everything needs 56, 216 and 483 DIP at 100%, 200% and 300%.
+// At 50% every preset is one 16 DIP row; Everything needs 56, 269 and 563 DIP at 100%, 200% and 300%.
 const SECTION_CYCLE: OverlaySections[] = [OVERLAY_PRESETS['driving-only'], OVERLAY_PRESETS['job-focus'], {...OVERLAY_PRESETS['job-focus'], deadline: false},
   {...OVERLAY_PRESETS['job-focus'], deadline: false, cargo: false}, OVERLAY_PRESETS['driving-only'], {...OVERLAY_PRESETS['driving-only'], range: false},
   OVERLAY_PRESETS.everything, {...OVERLAY_PRESETS.everything, 'game-time': false}, OVERLAY_PRESETS['job-focus'], OVERLAY_PRESETS.everything];
 const MATRIX = [0.5, 1, 2, 3].flatMap(scale => [0, 1].flatMap(y => [0.5, 0.8485, 1].map(x => ({x, y, scale}))));
 const EVERYTHING_SIZE: Record<number, {width: number; height: number}> = {0.5: {width: 1674, height: 16}, 1: {width: 1674, height: 56},
-  2: {width: 1674, height: 216}, 3: {width: 1674, height: 483}};
+  2: {width: 1674, height: 269}, 3: {width: 1674, height: 563}};
 const DRIVING_ONLY_HEIGHT: Record<number, number> = {0.5: 16, 1: 29, 2: 110, 3: 164};
 it.each(MATRIX.flatMap(placement => (['driving', 'edit'] as const).map(mode => ({placement, mode}))))(
   'keeps a faithfully placed strip inside the client across presets at $placement.x, $placement.y, scale $placement.scale ($mode)', ({placement, mode}) => {

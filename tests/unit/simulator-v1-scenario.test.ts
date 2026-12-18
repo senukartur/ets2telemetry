@@ -119,10 +119,22 @@ describe('simulator v1 mandatory break scenarios (ET-052)', () => {
   it.each([[45.5], [2147483648], [-2147483649], ['95'], [true], [{}]])('rejects the frame channel mandatory.break = %j', value => {
     expect(() => validateScenario(withBreak(value))).toThrow(/Invalid simulator v1 scenario/);
   });
-  // ET-084 widened the offer to 4; 5 is the first rejected maximum.
-  it.each([[0], [1], [2], [3], [4], [5], [6], [7]])('accepts the client offer maxMinor %d and rejects 8 and a fraction', maxMinor => {
+  it('carries signed multiplayer minutes only for a negotiated 1.8 connection', () => {
+    const scenario = variant(s => {
+      source(s).highestMinor = 8;
+      clientMinor(8)(s);
+      (frames(s)[0].channels as Json)['multiplayer.time.offset'] = -240;
+    });
+    const offsets = states(scenario).map(message => message.data.state.multiplayerTimeOffset);
+    expect(offsets[0]).toEqual({available: false, reason: 'not-observed', unit: 'min'});
+    expect(offsets).toContainEqual({available: true, value: -240, unit: 'min'});
+    expect(offsets.at(-1)).toEqual({available: false, reason: 'not-observed', unit: 'min'});
+    clientMinor(7)(scenario);
+    expect(states(scenario)[0].data.state).not.toHaveProperty('multiplayerTimeOffset');
+  });
+  it.each([[0], [1], [2], [3], [4], [5], [6], [7], [8]])('accepts the client offer maxMinor %d and rejects 9 and a fraction', maxMinor => {
     expect(validateScenario(variant(clientMinor(maxMinor))).transport[0]).toMatchObject({client: {maxMinor}});
-    expect(() => validateScenario(variant(clientMinor(8)))).toThrow(/maxMinor/);
+    expect(() => validateScenario(variant(clientMinor(9)))).toThrow(/maxMinor/);
     expect(() => validateScenario(variant(s => { (transport(s)[0].client as Json).maxMinor = 1.5; }))).toThrow(/maxMinor/);
     expect(() => validateScenario(variant(s => { (transport(s)[0].client as Json).maxMinor = '2'; }))).toThrow(/maxMinor/);
   });
@@ -175,8 +187,8 @@ describe('simulator v1 mandatory break scenarios (ET-052)', () => {
     expect(older.ledger).toEqual(full.ledger);
     expect(older.transcript.flatMap(l => l.message.kind === 'event' ? [l.message.data.record] : [])).toEqual(full.transcript.flatMap(l => l.message.kind === 'event' ? [l.message.data.record] : []));
   });
-  it('rejects a highest minor above 7, a fraction and a string', () => {
-    for (const value of [8, 1.5, '1', -1]) expect(() => validateScenario(variant(s => { source(s).highestMinor = value; }))).toThrow(/highestMinor/);
+  it('rejects a highest minor above 8, a fraction and a string', () => {
+    for (const value of [9, 1.5, '1', -1]) expect(() => validateScenario(variant(s => { source(s).highestMinor = value; }))).toThrow(/highestMinor/);
   });
   it('gives the same events and the same boundary orders whether or not the game provides the break channel', () => {
     const plain = replayV1(base()), withChannel = replayV1(withBreak(95, 0));

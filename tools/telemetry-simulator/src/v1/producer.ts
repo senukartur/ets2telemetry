@@ -125,7 +125,8 @@ export class V1Producer {
         ...(this.conn!.minor >= 3 ? {cruiseControl: structuredClone(p.cruiseControl)} : {}),
         ...(this.conn!.minor >= 4 ? {speedLimit: structuredClone(p.speedLimit)} : {}),
         ...(this.conn!.minor >= 5 ? {restState: structuredClone(p.restState)} : {}),
-        ...(this.conn!.minor >= 6 ? {cargoDamage: structuredClone(p.cargoDamage)} : {})},
+        ...(this.conn!.minor >= 6 ? {cargoDamage: structuredClone(p.cargoDamage)} : {}),
+        ...(this.conn!.minor >= 8 ? {multiplayerTimeOffset: structuredClone(p.multiplayerTimeOffset)} : {})},
       status: {gameMode: this.adapter.gameMode, eventLoss: wireCounts(s.eventLoss), delivery: deliveryStatus(s, this.conn!.durable)},
       continuity: {coalescedSnapshots: this.coalesced.toString(), offlineTransitions: p.offlineTransitions.toString()}
     }};

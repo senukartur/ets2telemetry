@@ -8,7 +8,7 @@ import {liveSources, V1_JOB_FIELDS} from './live-sources';
 import {DEFAULT_OVERLAY_SETTINGS, formatCargoDamage, isGaugeFraction, OVERLAY_SECTION_IDS} from './overlay-sections';
 import {speedGaugeFraction} from './speed-gauge';
 import {DEFAULT_GEAR_DISPLAY, DEFAULT_UNIT_PROFILES, displayGame, gearDisplayFor, isExplicitFixture, profileFor, speedNumber, speedUnit, volumeUnit} from './unit-profiles';
-import {localizeDeadlineString} from './i18n';
+import {localizeDeadlineString, t} from './i18n';
 import {gameForSource} from './live-state';
 
 /** Full scale of the engine RPM ring (ET-012a decision L12). Neither v0 nor v1 carries the SDK's `rpm.limit`. */
@@ -163,7 +163,10 @@ export function overlayPresentation(live: LiveTelemetry, units: UnitProfiles = D
       if (income?.state === 'value') texts = [formatMoneyAmount(income.value)];
     }
     if (id === 'game-time') {
-      texts = texts.map(t => t.replace(/^Day \d+, /, ''));
+      const offset = sources.multiplayerTimeOffset;
+      const minutes = offset?.state === 'value'
+        ? t('fmt.min', {m: offset.value > 0 ? `+${offset.value}` : offset.value}, language) : '—';
+      texts = texts.map(clock => clock.replace(/^Day \d+, /, '') + (offset ? `  MP ${minutes}` : ''));
     } else if (id === 'deadline' || id === 'mandatory-break' || id === 'rest-state') {
       texts = texts.map(t => localizeDeadlineString(t, language));
     }

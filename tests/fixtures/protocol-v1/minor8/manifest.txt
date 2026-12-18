@@ -1,0 +1,11 @@
+checkpoint.json valid
+snapshot.json valid
+snapshot-max.json valid
+snapshot-min.json valid
+snapshot-not-supported.json valid
+snapshot-not-observed.json valid
+snapshot-invalid.json valid
+snapshot-without-offset.json invalid
+snapshot-minor7-with-offset.json invalid
+snapshot-out-of-range.json invalid
+snapshot-fraction.json invalid

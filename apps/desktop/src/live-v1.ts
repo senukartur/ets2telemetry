@@ -35,6 +35,8 @@ function liveState(state: CurrentState): LiveStateV1 {
     nextMandatoryBreak: state.nextMandatoryBreak ?? NOT_SUPPORTED_BREAK,
     cruiseControl: state.cruiseControl ?? NOT_SUPPORTED_CRUISE_CONTROL,
     speedLimit: state.speedLimit ?? NOT_SUPPORTED_SPEED_LIMIT,
+    // Only peers serving the diagnostic get an MP label, including an explicit unavailable reading.
+    ...(state.multiplayerTimeOffset ? {multiplayerTimeOffset: state.multiplayerTimeOffset} : {}),
     restState: state.restState ?? NOT_SUPPORTED_REST_STATE,
     cargoDamage: state.cargoDamage ?? NOT_SUPPORTED_CARGO_DAMAGE
   };

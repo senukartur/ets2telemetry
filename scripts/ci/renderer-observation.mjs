@@ -311,7 +311,7 @@ export function overlayOverflow() {
 // original text is restored in `finally` within the same task, so React and the projection never see the probe. A missing
 // strip or a text node a step needs fails closed.
 export function stripNumberProbe(steps) {
-  const ids = {speed: 'overlay-speed', speedUnit: 'overlay-speed-unit', gear: 'overlay-gear', rpm: 'overlay-rpm', rpmUnit: 'overlay-rpm-unit'};
+  const ids = {speed: 'overlay-speed', speedUnit: 'overlay-speed-unit', gear: 'overlay-gear', rpm: 'overlay-rpm', rpmUnit: 'overlay-rpm-unit', clock: 'overlay-game-time'};
   const root = globalThis.document.querySelector('[data-testid="overlay-root"]');
   const row = root?.querySelector('.overlay-strip-row');
   if (!root || root.getAttribute('data-layout') !== 'strip' || !row || !Array.isArray(steps) || !steps.length) return {ok: false, reason: 'no-strip', restored: true, steps: []};
@@ -341,7 +341,7 @@ export function stripNumberProbe(steps) {
       if (index === 0) baseline = boxes;
       const moved = [...new Set([...Object.keys(baseline), ...Object.keys(boxes)])].filter(id => !boxes[id] || !baseline[id] ||
         ['left', 'top', 'right', 'bottom'].some(edge => Math.abs(boxes[id][edge] - baseline[id][edge]) > 0.01));
-      const truncated = ['speed', 'gear', 'rpm'].filter(key => {const element = nodes[key]?.parentElement; return Boolean(element) && element.scrollWidth > element.clientWidth;});
+      const truncated = ['speed', 'gear', 'rpm', 'clock'].filter(key => {const element = nodes[key]?.parentElement; return Boolean(element) && element.scrollWidth > element.clientWidth;});
       results.push({texts: Object.fromEntries(Object.keys(ids).filter(key => nodes[key]).map(key => [key, texts[key]])), moved, truncated});
     }
   } finally {
