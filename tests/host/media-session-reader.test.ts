@@ -64,7 +64,9 @@ it.each([Buffer.from([1, 4, 0, 0]), Buffer.from([2, 0, 0, 0, 0xff, 0xff]), Buffe
 }, PROCESS_GUARD_MS);
 it('uses the production snapshot path for explicit-to-Automatic history and an intervening playback transition', async () => {
   const child = spawn(path.resolve('native/media-session-reader/build/Release/media-session-reader-provider-fixture.exe'), ['--parent', String(process.pid)], {windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
-  children.add(child); const frames = new MediaFrames();
+  children.add(child);
+  expect((await once(child.stderr, 'data'))[0]).toEqual(Buffer.from('R'));
+  const frames = new MediaFrames();
   let receive: ((value: unknown) => void) | undefined;
   child.stdout.on('data', (chunk: Buffer) => frames.push(chunk, value => receive?.(value)));
   const request = async (id: number, selected: string | null) => {

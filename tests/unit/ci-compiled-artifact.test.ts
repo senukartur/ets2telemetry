@@ -6,7 +6,6 @@ import path from 'node:path';
 import {fileWorkBudget} from '../shared/file-work';
 import {temporaryResources} from '../shared/resources';
 import {compiledRoots, createCompiledArtifact, restoreCompiledArtifact} from '../../scripts/ci/compiled-artifact.mjs';
-import {scaffoldGate} from '../../scripts/ci/scaffold-gate.mjs';
 const source = 'a'.repeat(40), checkout = 'b'.repeat(40);
 // The fixtures are production builds unless a case names staging (ET-055 PR-4: the package folder is the channel's).
 const COMPILED_ROOTS = compiledRoots('production');
@@ -31,13 +30,8 @@ const NESTED_HELPER_FS_BUDGET_MS = fileWorkBudget(1_100);
 const MISSING_ROOT_FS_BUDGET_MS = fileWorkBudget(1_000);
 /** 906 requests counted. */
 const CHANNEL_CASE_FS_BUDGET_MS = fileWorkBudget(1_000);
-/**
- * A hang guard for each real Node child that the CLI case starts in sequence (spawnSync's timeout), not a timing
- * assertion: a child that does not exit within it has a null status, so the case fails on that status. On a loaded host
- * a Node child takes over a second to start (fixed-program.test.ts), and the case's six children took 1.1 to 3.8 s
- * together on October 28, 2026. spawnSync blocks the event loop, so the case timeout is the guard for each child.
- */
-const CLI_HANG_GUARD_MS = 10_000, CLI_CHILDREN = 6;
+// Hang guard for a single PowerShell child running the actual aggregate script over the full case table.
+const GATE_PROCESS_GUARD_MS = 30_000;
 async function writeFixture(root: string, installer = false, omit?: string, roots = COMPILED_ROOTS) {
   for (const base of [...roots, ...(installer ? [MAKER] : [])]) {
     if (base === omit || base === HOST_ROOT) continue;
@@ -48,18 +42,45 @@ async function writeFixture(root: string, installer = false, omit?: string, root
   if (omit !== HOST_ROOT) {await mkdir(path.dirname(path.join(root, HOST)), {recursive: true}); await writeFile(path.join(root, HOST), HOST_BYTES);}
 }
 
-it.each(['push', 'workflow_dispatch', 'pull_request'])('fails closed for every participating job on %s', event => {
-  const needs = Object.fromEntries(['windows-build', 'windows-runtime', 'windows-installer', 'windows-tests', 'windows-asan'].map(name => [name, {result: name === 'windows-installer' && event === 'pull_request' ? 'skipped' : 'success'}]));
-  expect(scaffoldGate(needs, event)).toBe(true);
-  for (const name of Object.keys(needs)) {
-    for (const result of ['failure', 'cancelled', 'skipped', '', undefined]) {
-      if (name === 'windows-installer' && event === 'pull_request' && result === 'skipped') continue;
-      expect(scaffoldGate({...needs, [name]: {result}}, event), `${name}/${result}`).toBe(false);
+it('executes the offline scaffold gate against every dependency and event', async () => {
+  const workflow = (await readFile('.github/workflows/windows-ci.yml', 'utf8')).replaceAll('\r\n', '\n');
+  const job = workflow.split('\n  windows:\n')[1].split('\n  windows-asan:\n')[0];
+  expect(job).not.toContain('uses:');
+  expect(job).toContain('timeout-minutes: 3');
+  expect(job).toContain('ETS2TELEMETRY_JOB_RESULTS: ${{ toJSON(needs) }}');
+  const script = job.split('        run: |\n')[1];
+  const cases: {event: string; input: string; accepted: boolean}[] = [];
+  const add = (event: string, value: unknown, accepted = false) => cases.push({event, input: JSON.stringify(value), accepted});
+  for (const event of ['push', 'workflow_dispatch', 'pull_request']) {
+    const needs = Object.fromEntries(['windows-build', 'windows-runtime', 'windows-installer', 'windows-tests', 'windows-asan']
+      .map(name => [name, {result: name === 'windows-installer' && event === 'pull_request' ? 'skipped' : 'success'}]));
+    add(event, needs, true);
+    for (const name of Object.keys(needs)) {
+      for (const result of ['failure', 'cancelled', 'skipped', 'success', '', undefined, ['success']]) {
+        if (result !== needs[name].result) add(event, {...needs, [name]: {result}});
+      }
+      const missing = {...needs}; delete missing[name]; add(event, missing);
+      add(event, {...missing, unexpected: {result: 'success'}});
     }
-    const missing = {...needs}; delete missing[name]; expect(scaffoldGate(missing, event)).toBe(false);
+    add(event, null); add(event, [needs]); add('unknown', needs);
   }
-  expect(scaffoldGate(null, event)).toBe(false); expect(scaffoldGate(needs, 'unknown')).toBe(false);
-});
+  // Send cases through stdin to avoid the Windows command length limit. A missing shell or a parse error also fails.
+  const runner = `$ErrorActionPreference = 'Stop'
+    $gate = {\n${script}\n}
+    foreach ($case in (ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()))) {
+      $env:GITHUB_EVENT_NAME = $case.event
+      $env:ETS2TELEMETRY_JOB_RESULTS = $case.input
+      $accepted = $true
+      try { & $gate } catch { $accepted = $false }
+      if ($accepted -ne $case.accepted) { throw "Unexpected gate result for $($case.event) $($case.input)" }
+    }
+    Write-Output 'verified'`;
+  const child = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', runner],
+    {encoding: 'utf8', windowsHide: true, input: JSON.stringify(cases), timeout: GATE_PROCESS_GUARD_MS});
+  expect(child.status, child.error?.message ?? child.stderr).toBe(0);
+  expect(child.stdout.trim()).toBe('verified');
+}, GATE_PROCESS_GUARD_MS);
+
 it('restores exactly verified producer bytes and rejects wrong identity, missing hashes, tamper, extra and escaping files before writes', async () => {
   const temp = await temporaryResources();
   const root = path.join(temp.directory, 'producer'), input = path.join(temp.directory, 'sealed'), target = path.join(temp.directory, 'consumer');
@@ -102,15 +123,6 @@ it('restores exactly verified producer bytes and rejects wrong identity, missing
   } finally {await temp.dispose();}
 }, RESTORE_CASE_FS_BUDGET_MS);
 
-it('uses the actual aggregate CLI exit status for success, failed, cancelled, skipped and missing dependencies', () => {
-  const needs = Object.fromEntries(['windows-build', 'windows-runtime', 'windows-installer', 'windows-tests', 'windows-asan'].map(name => [name, {result: 'success'}]));
-  const run = (value: unknown, event = 'push') => spawnSync(process.execPath, ['scripts/ci/scaffold-gate.mjs'], {encoding: 'utf8', windowsHide: true, timeout: CLI_HANG_GUARD_MS, env: {...process.env, GITHUB_EVENT_NAME: event, ETS2TELEMETRY_JOB_RESULTS: JSON.stringify(value)}}).status;
-  expect(run(needs)).toBe(0);
-  for (const result of ['failure', 'cancelled', 'skipped']) expect(run({...needs, 'windows-runtime': {result}})).toBe(1);
-  const missing = {...needs}; delete missing['windows-build']; expect(run(missing)).toBe(1);
-  expect(run({...needs, 'windows-installer': {result: 'skipped'}}, 'pull_request')).toBe(0);
-}, CLI_CHILDREN * CLI_HANG_GUARD_MS);
-
 it('retains every runtime scenario, fixed required names, timeout ceilings and exact-artifact consumer verification', async () => {
   const workflow = (await readFile('.github/workflows/windows-ci.yml', 'utf8')).replaceAll('\r\n', '\n');
   for (const name of ['Windows x64 scaffold', 'Windows x64 tests', 'Windows x64 native AddressSanitizer']) expect(workflow.split(`name: ${name}\n`)).toHaveLength(2);
@@ -124,9 +136,7 @@ it('retains every runtime scenario, fixed required names, timeout ceilings and e
   const consumer = workflow.split('  windows-runtime:')[1].split('  windows:')[0];
   expect(consumer.match(/compiled-artifact.mjs restore/g)).toHaveLength(2);
   expect(consumer).not.toMatch(/npm run (?:build|package|make)|cmake --build/);
-  // ET-055 PR-8 raised windows-installer's ceiling from 20 to 55 minutes for its third scenario (update-from-feed); every
-  // other job keeps 20.
-  expect(workflow.match(/timeout-minutes: 20/g)).toHaveLength(5);
+  expect(workflow.match(/timeout-minutes: 20/g)).toHaveLength(4);
   expect(workflow.split('  windows-installer:')[1].split(/\n {2}[a-z-]+:\n/)[0]).toContain('\n    timeout-minutes: 55\n');
 });
 

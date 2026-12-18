@@ -39,7 +39,8 @@ const DEPENDENCIES = /(?:^|\/)package(?:-lock)?\.json$/;
 const FULL_UNIT = [/^tsconfig\.json$/, /^vitest\.config\.mts$/, /^tests\/shared\/build-channel-environment\.ts$/];
 const FULL_STORAGE = [/^vitest\.storage\.config\.mts$/, /^tests\/storage\/setup\.ts$/, /^scripts\/build-storage-test-bundles\.mjs$/, /^scripts\/run-electron-node\.mjs$/];
 const FULL_LINT = [/^eslint\.config\.mjs$/, /^tools\/lint\//];
-const NATIVE_PLUGIN = [/^native\/telemetry-plugin\//, /^tests\/fixtures\/protocol-v[01]\//, /^scripts\/(?:configure-native-plugin|stage-native-plugin|build-channel)\.mjs$/];
+const SDK_CHANNELS = [/^tests\/fixtures\/sdk-channels\.txt$/, /^native\/telemetry-plugin\/src\/sdk-adapter\.(cpp|hpp)$/, /^tools\/telemetry-simulator\/src\/v1\/source\.ts$/];
+const NATIVE_PLUGIN = [...SDK_CHANNELS, /^native\/telemetry-plugin\//, /^tests\/fixtures\/protocol-v[01]\//, /^scripts\/(?:configure-native-plugin|stage-native-plugin|build-channel)\.mjs$/];
 const NATIVE_CLIENT = [/^native\/telemetry-client\//, /^tests\/fixtures\/protocol-v0\//, /^scripts\/build-native-client\.mjs$/];
 const MEDIA_READER = [/^native\/media-session-reader\//, /^scripts\/build-media-session-reader\.mjs$/];
 const SIMULATOR = [/^tools\/telemetry-simulator\//, /^packages\/contracts\//, /^tests\/fixtures\/simulator-v[01]\//];
@@ -68,7 +69,7 @@ export const RUNTIME_SOURCES = [
   [/\/components\/|\/lib\/|\.css$|\/assets\/|renderer|preload|navigation/, ['ui:shell']]];
 const MEDIA_HOST_TEST = 'tests/host/media-session-reader.test.ts';
 /** Test entry points whose subject the import graph cannot see (a native executable). */
-const EXTRA_TESTS = [[MEDIA_READER, [MEDIA_HOST_TEST]]];
+const EXTRA_TESTS = [[MEDIA_READER, [MEDIA_HOST_TEST]], [SDK_CHANNELS, ['tests/unit/simulator-v1-source.test.ts']]];
 
 /**
  * Product areas of the area × layer test matrix (docs/regression-registry.md#area--layer-matrix), in matching order: the

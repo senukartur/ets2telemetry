@@ -1,0 +1,15 @@
+truck.speed
+truck.fuel.amount
+truck.engine.rpm
+truck.displayed.gear
+truck.odometer
+truck.fuel.consumption.average
+truck.fuel.range
+game.time
+truck.navigation.distance
+mandatory.break
+truck.cruise_control
+truck.navigation.speed.limit
+rest.stop
+job.cargo.damage
+truck.world.placement

@@ -1557,17 +1557,22 @@ void shutdown() {
     require(f.server->shutdown_ms() < 1000 && !f.server->shutdown_deadline_exceeded(), "pending hello read cancelled and joined");
   }
   {
-    Fixture f; f.start(); auto client = f.client(true); client->handshake();
-    const std::string escaped(256, '"');
-    scs_named_value_t big[]{named("cargo", text(escaped.c_str())), named("source.city", text(escaped.c_str())),
-      named("destination.city", text(escaped.c_str())), named("source.company", text(escaped.c_str())),
-      named("destination.company", text(escaped.c_str())), scs_named_value_t{}};
-    const auto end = GetTickCount64() + 5000 * timing_scale;
-    // The client's pipe holds its whole 1 MiB quota unread, so no further write, `end` included, can complete: the
-    // in-flight write at the stop is cancelled at the budget, or the write deadline has already closed the connection.
-    auto full = [&] { DWORD n = 0; return PeekNamedPipe(client->pipe.get(), nullptr, 0, nullptr, &n, nullptr) && n >= 1024 * 1024; };
-    while (!full() && GetTickCount64() < end) { for (int i = 0; i < 10; ++i) f.host.config("job", big); f.host.frame(); Sleep(1); }
-    require(full(), "kernel-backpressured connection before the stop");
+    // stalled_reader covers the 1 MiB quota. Here we need an actual outstanding kernel write when stop arrives.
+    Fixture f; f.server->small_pipe_for_test(); f.start(); auto client = f.client(true); client->handshake();
+    require(f.hydrated(), "connected before stalling writes");
+    unsigned frames = 0;
+    const bool pending = until([&] {
+      if (f.server->write_pending()) return true;
+      f.host.frame(static_cast<float>(frames++ % 50));
+      return false;
+    }, 5000);
+    if (!pending) {
+      DWORD bytes = 0;
+      const auto error = PeekNamedPipe(client->pipe.get(), nullptr, 0, nullptr, &bytes, nullptr) ? ERROR_SUCCESS : GetLastError();
+      std::cerr << "frames=" << frames << " unreadBytes=" << bytes << " peekError=" << error
+                << " status=" << static_cast<int>(f.server->status()) << '\n';
+    }
+    require(pending, "kernel write pending before the stop");
     f.server->stop(); std::cout << "stalledWriteShutdownMs=" << f.server->shutdown_ms() << '\n';
     require(f.server->shutdown_ms() < 1000 && !f.server->shutdown_deadline_exceeded() && f.server->ends() == 0, "a stalled write is cancelled, observed and joined; no end after a cut frame");
   }

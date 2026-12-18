@@ -517,19 +517,26 @@ jobs:
     needs: [windows-build, windows-runtime, windows-installer, windows-tests, windows-asan]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: '24.19.0'
-          architecture: x64
-          package-manager-cache: false
       - name: Require every participating job to succeed
         shell: pwsh
         env:
           ETS2TELEMETRY_JOB_RESULTS: ${{ toJSON(needs) }}
-        run: node scripts/ci/scaffold-gate.mjs
+        run: |
+          $jobs = ConvertFrom-Json -InputObject $env:ETS2TELEMETRY_JOB_RESULTS -AsHashtable -NoEnumerate
+          $required = 'windows-build', 'windows-runtime', 'windows-installer', 'windows-tests', 'windows-asan'
+          if ($env:GITHUB_EVENT_NAME -cnotin 'pull_request','push','workflow_dispatch' -or
+              $jobs -isnot [System.Collections.IDictionary] -or $jobs.Count -ne $required.Count) {
+            throw 'SCAFFOLD_INVALID_DEPENDENCIES'
+          }
+          foreach ($name in $required) {
+            $expected = if ($name -ceq 'windows-installer' -and $env:GITHUB_EVENT_NAME -ceq 'pull_request') { 'skipped' } else { 'success' }
+            $result = $jobs[$name]['result']
+            if ($result -isnot [string] -or $result -cne $expected) {
+              throw "SCAFFOLD_DEPENDENCY_FAILED $name expected $expected, got $result"
+            }
+          }
   windows-asan:
     name: Windows x64 native AddressSanitizer
     # Runs in parallel with the scaffold job on its own runner; same draft skip, triggers and concurrency group.
@@ -614,6 +621,9 @@ jobs:
           include-hidden-files: true
   windows-tests:
     name: Windows x64 tests
+    permissions:
+      contents: read
+      actions: read
     # Runs in parallel with the scaffold and AddressSanitizer jobs on its own runner; same draft skip, triggers and
     # concurrency group. It needs no native build: the Node-safe suite runs before any build, and the storage suite bundles
     # its own worker (docs/ci.md#job-layout).
@@ -683,6 +693,13 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           include-hidden-files: true
+      - name: Summarize recent Windows CI first attempts
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/windows-reliability.mjs
   windows-staging-build:
     name: Windows x64 staging installer
     # ET-055 PR-5 (docs/ci.md#side-by-side-installer-lifecycle-et-055-pr-5): on main, where windows-build makes the production

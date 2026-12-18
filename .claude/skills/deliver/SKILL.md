@@ -142,7 +142,7 @@ Run this bootstrap on every start or resume, before planning, delegation, Trello
 
    End the body with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 4. Create a draft PR: `gh pr create --draft --base <target> --head <branch> --title "[<ID>] <type>: <summary>" --body-file <pr-body.md>`. Bind it to this session if the app provides a PR-binding tool. Comment the PR link on the card ([Trello card status](#trello-card-status)).
-5. Read all PR feedback before the Ready transition as described in step 9. Address existing findings and confirm no review thread is unresolved, then run `gh pr ready <pr>`. This transition is part of delivery and needs no additional owner confirmation. Record `step: monitor` and the Ready time in `state.md`.
+5. Read all PR feedback before the Ready transition as described in step 9. Address existing findings and confirm no review thread is unresolved, then run `node scripts/ready-for-review.mjs <pr>` in the clean task checkout. This runs the affected checks against the published base and requires the same clean PR head before marking it Ready. This transition is part of delivery and needs no additional owner confirmation. Record `step: monitor` and the Ready time in `state.md`.
 
 ## 9. Monitor CI and PR feedback
 

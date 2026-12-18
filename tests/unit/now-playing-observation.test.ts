@@ -8,7 +8,8 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 type Checkpoint = (phase: string, observation?: Record<string, unknown>) => boolean;
 type Observe = (input: {request(): Promise<void>; requireRequest: boolean}) => Promise<{code: number}>;
 type Application = EventEmitter & {evaluate: (fn: (electron: {app: {emit: (...args: unknown[]) => boolean}}) => unknown) => Promise<unknown>; close(): Promise<void>};
-const {nowPlayingCheckpoints, nowPlayingStage, finishNowPlayingFirstRun, restartNowPlayingAfterExit} = await import(pathToFileURL(path.resolve('scripts/ci/now-playing-observation.mjs')).href) as {
+const {connectNativeProvider, nowPlayingCheckpoints, nowPlayingStage, finishNowPlayingFirstRun, restartNowPlayingAfterExit} = await import(pathToFileURL(path.resolve('scripts/ci/now-playing-observation.mjs')).href) as {
+  connectNativeProvider(child: ReturnType<typeof provider>, checkpoint: Checkpoint): Promise<(selectedId: string | null) => Promise<unknown>>;
   nowPlayingCheckpoints(filename: string, options: {write(filename: string, bytes: string): void; now(): number}): Checkpoint;
   nowPlayingStage<T>(phase: string, work: () => Promise<T>, checkpoint: Checkpoint, milliseconds: number): Promise<T>;
   finishNowPlayingFirstRun(input: {application: Application; launcher: EventEmitter; record: Record<string, unknown>; checkpoint: Checkpoint; observe?: Observe}): Promise<void>;
@@ -21,6 +22,40 @@ function journal() {
   const checkpoint = nowPlayingCheckpoints('fixture-checkpoints.json', {write(_filename, bytes) {stored = bytes;}, now: Date.now});
   return {checkpoint, read: () => JSON.parse(stored) as {rows: {phase: string; exit?: Record<string, unknown>}[]; truncated: boolean}};
 }
+function provider() {
+  return Object.assign(new EventEmitter(), {stdin: Object.assign(new EventEmitter(), {write: vi.fn()}), stdout: new EventEmitter(), stderr: new EventEmitter()});
+}
+it('waits for native readiness before starting a separate deadline for each numbered response', async () => {
+  const child = provider(), j = journal();
+  const connecting = connectNativeProvider(child, j.checkpoint);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(child.stdin.write).not.toHaveBeenCalled();
+  child.stderr.emit('data', Buffer.from('R'));
+  const request = await connecting;
+  const first = request(null);
+  await vi.advanceTimersByTimeAsync(4000);
+  const bytes = Buffer.from(JSON.stringify({requestId: 1, version: 1, type: 'snapshot'}));
+  const header = Buffer.alloc(4); header.writeUInt32LE(bytes.length);
+  child.stdout.emit('data', header); child.stdout.emit('data', bytes);
+  await expect(first).resolves.toMatchObject({requestId: 1});
+  const stalled = expect(request('s2')).rejects.toThrow('NOW_PLAYING_PROVIDER_REQUEST_2_TIMEOUT');
+  await vi.advanceTimersByTimeAsync(5000); await stalled;
+  expect(child.stdin.write).toHaveBeenCalledTimes(2);
+  expect(j.read().rows.map(row => row.phase)).toEqual(['provider-ready-started', 'provider-ready-fulfilled',
+    'provider-request-1-started', 'provider-request-1-fulfilled', 'provider-request-2-started', 'provider-request-2-failed']);
+});
+it('distinguishes a missing readiness signal from a provider exit and a malformed signal', async () => {
+  const child = provider();
+  const stalled = expect(connectNativeProvider(child, journal().checkpoint)).rejects.toThrow('NOW_PLAYING_PROVIDER_READY_TIMEOUT');
+  await vi.advanceTimersByTimeAsync(10000); await stalled;
+  expect(child.stdin.write).not.toHaveBeenCalled();
+  for (const exit of [false, true]) {
+    const fixture = provider(), connecting = connectNativeProvider(fixture, journal().checkpoint);
+    await vi.advanceTimersByTimeAsync(0);
+    if (exit) fixture.emit('exit'); else fixture.stderr.emit('data', Buffer.from('X'));
+    await expect(connecting).rejects.toThrow(exit ? 'exited early' : 'Invalid native provider readiness');
+  }
+});
 function application() {
   const emit = vi.fn(() => true), close = vi.fn(() => Promise.resolve());
   const app = Object.assign(new EventEmitter(), {evaluate: vi.fn((fn: (electron: {app: {emit: typeof emit}}) => unknown) => Promise.resolve(fn({app: {emit}}))), close});
