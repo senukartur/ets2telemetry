@@ -16,14 +16,18 @@ function area(job) {
   return 'Other';
 }
 
-export function reliabilityReport(api, currentRun) {
+export function reliabilityReport(request, currentRun, repository) {
+  if (!/^[\w-]+\/[\w.-]+$/.test(repository) || /\/\.{1,2}$/.test(repository)) {
+    throw new Error('Expected a GitHub repository in owner/name form');
+  }
+  const api = endpoint => request(`repos/${repository}/actions/${endpoint}`);
   const rows = [];
   for (let page = 1; rows.length < 20; page++) {
     const {workflow_runs: runs} = api(`workflows/windows-ci.yml/runs?per_page=50&page=${page}`);
     for (const run of runs) {
       if (String(run.id) === currentRun || run.status !== 'completed') continue;
       const first = run.run_attempt > 1 ? api(`runs/${run.id}/attempts/1`) : run;
-      if (['cancelled', 'skipped'].includes(first.conclusion)) continue;
+      if (!['success', 'failure', 'timed_out'].includes(first.conclusion)) continue;
       const passed = first.conclusion === 'success';
       if (passed) rows.push({passed});
       else {
@@ -32,7 +36,7 @@ export function reliabilityReport(api, currentRun) {
         const primary = failures.filter(job => job.name !== 'Windows x64 scaffold');
         const areas = [...new Set((primary.length ? primary : failures).map(area))].join(', ') || 'Unknown';
         const outcome = run.conclusion === 'success' ? 'Passed on rerun (possible instability)' : 'Needs triage';
-        rows.push({passed, detail: `| [#${run.run_number}](https://github.com/senukartur/ets2telemetry/actions/runs/${run.id}/attempts/1) | ${areas} | ${outcome} |`});
+        rows.push({passed, detail: `| [#${run.run_number}](https://github.com/${repository}/actions/runs/${run.id}/attempts/1) | ${areas} | ${outcome} |`});
       }
       if (rows.length === 20) break;
     }
@@ -40,7 +44,7 @@ export function reliabilityReport(api, currentRun) {
   }
   const passed = rows.filter(row => row.passed).length;
   const rate = rows.length ? `${(100 * passed / rows.length).toFixed(1)}%` : 'n/a';
-  const lines = ['## Windows CI first attempts', '', `**${passed}/${rows.length} (${rate})** · Target ≥95% · Skipped and cancelled first attempts excluded.`];
+  const lines = ['## Windows CI first attempts', '', `**${passed}/${rows.length} (${rate})** · Target ≥95% · Only successes, failures and timeouts count.`];
   if (passed < rows.length) lines.push('', '| Run | First failing area | Follow-up |', '| --- | --- | --- |',
     ...rows.filter(row => !row.passed).map(row => row.detail));
   return lines.join('\n') + '\n';
@@ -48,12 +52,14 @@ export function reliabilityReport(api, currentRun) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const deadline = Date.now() + 30_000;
+  const repository = process.env.GITHUB_REPOSITORY ?? execFileSync('gh',
+    ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], {encoding: 'utf8', timeout: 10_000}).trim();
   const report = reliabilityReport(endpoint => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('Windows CI history unavailable within the reporting budget');
-    return JSON.parse(execFileSync('gh', ['api', `repos/senukartur/ets2telemetry/actions/${endpoint}`],
+    return JSON.parse(execFileSync('gh', ['api', endpoint],
       {encoding: 'utf8', timeout: remaining, maxBuffer: 8 * 1024 * 1024}));
-  }, process.env.GITHUB_RUN_ID);
+  }, process.env.GITHUB_RUN_ID, repository);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
   else process.stdout.write(report);
 }
