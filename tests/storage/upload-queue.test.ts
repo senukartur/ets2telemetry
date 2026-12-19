@@ -532,6 +532,19 @@ it('REG-004/008 sends a restart-closed trip that a different verified job of the
     snapshot:{outcome:'none',closeReason:'different-job',end:{basis:'event',eventSeq:'1'}}});
 });
 
+it('REG-004/012 prepares an older pin of an interrupted restart-closed trip again instead of holding it',async()=>{
+  const conn=await openConnection(ws.options({purpose:'history'})),storage=new Storage(conn);opened.push(storage);
+  const owner=await connectOwner(storage),source=await recordRestartInterruption(storage),db=conn.writer();
+  // Work an earlier build pinned and folded: no closed member reason, so its fold refused the later-session carrier.
+  const workId=await complete(storage,{...source,...owner});
+  db.prepare("UPDATE upload_materializations SET pin_json=json_remove(pin_json,'$.facts.closedMemberReason'),fold_json=json_set(fold_json,'$.closeOwned',json('false')) WHERE work_id=?").run(workId);
+  db.prepare("UPDATE upload_projection_pins SET metadata_json=(SELECT pin_json FROM upload_materializations WHERE work_id=?) WHERE pin_id=?").run(workId,workId);
+  expect(ok(storage.freezeUploadMaterialization({workId,producerVersion:'test',createdUtcMs:3000}))).toMatchObject({status:'stale',reason:'material-changed'});
+  expect(ok(storage.getUploadStoreStatus({registrationId:owner.registrationId})).heldSources).toBe(0);
+  ok(storage.releaseUploadMaterialization({workId}));
+  expect(ok(storage.freezeUploadMaterialization({workId:await complete(storage,{...source,...owner}),producerVersion:'test',createdUtcMs:3000}))).toMatchObject({status:'frozen',reason:null});
+});
+
 it('REG-013 migration 14 checks a source held by an earlier projection again, and the next freeze sends it',async()=>{
   const conn=await openConnection(ws.options({purpose:'history'})),storage=new Storage(conn);
   const owner=await connectOwner(storage),source=await recordRestartInterruption(storage),db=conn.writer();

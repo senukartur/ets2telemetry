@@ -96,7 +96,8 @@ export function freezeUploadMaterialization(conn:StorageConnection,input:Input<'
     const prior=readUploadMaterialStamp(bound.material_digest);
     if(last?.revision!==bound.http_revision && (last!==undefined||bound.http_revision!==0n) || bound.http_revision!==0n&&!prior)return hold(db,work,'reconciliation-required');
     const mapping=finishUploadFold(pin,JSON.parse(String(work.fold_json)) as UploadFold);
-    if(mapping.status==='hold')return hold(db,work,'projection-invalid');
+    // A pin prepared before closed member reasons were recorded may refuse a valid restart carrier: prepare it again once.
+    if(mapping.status==='hold')return Object.hasOwn(pin.facts,'closedMemberReason')?hold(db,work,'projection-invalid'):staleMaterial(db,work,true);
     const minor=input.contractMinor??0;
     // A pre-1.3 pin omitted cargo even if the pinned trip already had saved opening evidence.
     if(minor===3&&!Object.hasOwn(pin.facts,'cargoClassification'))return staleMaterial(db,work,true);

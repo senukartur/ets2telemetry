@@ -113,6 +113,7 @@ export function discoverRevision(db:Database.Database,root:bigint,revision:unkno
 /**
  * Migration 14: a source held because an earlier version could not project it gets one new material version, so the
  * current projection checks it again. A projection that still fails holds it again; nothing published changes.
+ * It runs the live discovery code: a later change to discoverRevision or resolveBinding must stay valid at schema 13.
  */
 export function recheckProjectionHolds(db:Database.Database):void {
   if(!syncEnabled(db))return;
