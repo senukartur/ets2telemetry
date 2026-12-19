@@ -31,6 +31,11 @@ export interface UploadFacts {
   accounting?: UploadAccounting;
   /** Opening evidence of the pinned logical root. Only pins prepared before cargo support omit it. */
   cargoClassification?: CargoClassification | null;
+  /**
+   * The close reason of the raw member that the close carrier closed. The logical `closeReason` reports an interrupted
+   * group as `different-job` even when that member closed on a game restart. Absent in pins prepared before it existed.
+   */
+  closedMemberReason?: CloseReason | null;
 }
 export interface UploadProjection {
   requestedTripUuid: string; rootTripUuid: string; readiness: UploadReadiness | 'redirected'; rootReadiness: UploadReadiness;
@@ -85,17 +90,19 @@ const occurrence = shape({pluginSessionId: isUploadUuid, rawTripUuid: isUploadUu
 const mode = shape({mode: one('unknown','single-player','truckersmp','haulmp'), method: one('none','module-scan','process-scan'), confidence: one('none','weak','strong'), ambiguous: bool});
 const accountingStatus = one('complete', 'partial', 'unknown');
 const accountingCheck = shape({distance: accountingStatus, fuel: accountingStatus});
+const closeReasonCheck = nullable(one('outcome','configuration-cleared','different-job','restart','discontinuity','gap'));
 const factsShape = shape({game: one('ets2','ats'), pluginSessionId: isUploadUuid, outcome: one('open','none','delivered','cancelled'),
-  closeReason: nullable(one('outcome','configuration-cleared','different-job','restart','discontinuity','gap')), recordingCompleteness: one('complete','partial','unknown'),
+  closeReason: closeReasonCheck, recordingCompleteness: one('complete','partial','unknown'),
   openedBy: one('event','checkpoint'), checkpointNextEventSeq: nullable(sequence), checkpointUtcMs: nullable(count), opening: nullable(occurrence), outcomeOccurrence: nullable(occurrence), close: nullable(occurrence),
   gameMode: mode, job: jobCheck, observedDistance: available(real,'m'), fuelUsed: available(real,'L'), deliveredDistance: available(real,'m'), cargoDamage: available(real,'fraction'),
   revenue: moneyOf('s64'), penalty: moneyOf('s64'), moneyIncomplete: bool, clockAnomaly: bool, hardModeResult: one('qualified', 'not-qualified')});
 // Retained work may predate new evidence keys. A present value must validate.
 const facts: Check = v => {
   if (!record(v)) return false;
-  const {accounting, cargoClassification, ...rest} = v;
+  const {accounting, cargoClassification, closedMemberReason, ...rest} = v;
   return (!Object.hasOwn(v, 'accounting') || accountingCheck(accounting))
-    && (!Object.hasOwn(v, 'cargoClassification') || nullable(isCargoClassification)(cargoClassification)) && factsShape(rest);
+    && (!Object.hasOwn(v, 'cargoClassification') || nullable(isCargoClassification)(cargoClassification))
+    && (!Object.hasOwn(v, 'closedMemberReason') || closeReasonCheck(closedMemberReason)) && factsShape(rest);
 };
 const totals = shape({members: count, configurations: count, intervals: count});
 const readiness = one('ready','identity-pending');
@@ -178,6 +185,11 @@ function poolTrailer(items: UploadTrailer[], c: UploadConfiguration): void {
   if (at < 0) items.push(item); else if (usable(item.bodyType) || !usable(items[at].bodyType)) items[at] = item;
 }
 
+/**
+ * A restart close is carried by an event of a new session while it closes an earlier raw trip. An interrupted group keeps
+ * that carrier under the logical reason `different-job`, so the closed member's own reason also counts.
+ */
+const restartCarrier = (f: UploadFacts): boolean => f.closeReason === 'restart' || f.closedMemberReason === 'restart';
 /** Complete private pages are required. This result still needs a transactional root/owner freeze before publication. */
 export function mapUploadProjection(pin: UploadProjection, pages: readonly UploadProjectionPage[]): UploadMapping {
   const hold = (reason: Extract<UploadMapping, {status: 'hold'}>['reason']): UploadMapping => ({status: 'hold', reason});
@@ -198,8 +210,7 @@ export function mapUploadProjection(pin: UploadProjection, pages: readonly Uploa
   const f = pin.facts, openingMember = members.find(m => m.rawTripUuid === pin.rootTripUuid && m.pluginSessionId === f.pluginSessionId);
   if (!openingMember || members.some(m => m.origin !== 'game' || m.game !== f.game)) return hold('source-ineligible');
   const owned = (e: QualifiedOccurrence | null) => !e || members.some(m => m.rawTripUuid === e.rawTripUuid && m.pluginSessionId === e.pluginSessionId);
-  // Restart carriers may come from a new session while closing an earlier raw trip.
-  const closeOwned = !f.close || owned(f.close) || f.closeReason === 'restart' && members.some(m => m.rawTripUuid === f.close!.rawTripUuid);
+  const closeOwned = !f.close || owned(f.close) || restartCarrier(f) && members.some(m => m.rawTripUuid === f.close!.rawTripUuid);
   if (![f.opening,f.outcomeOccurrence].every(owned) || !closeOwned || configs.some(c => !owned(c.occurrence))
  || !lifecycleValid(pin)) return hold('evidence-contradictory');
   const items: UploadTrailer[] = [];
@@ -300,7 +311,7 @@ export function advanceUploadFold(pin:UploadProjection,prior:UploadFold,page:Upl
       if(member.rawTripUuid===pin.rootTripUuid&&member.pluginSessionId===pin.facts.pluginSessionId)fold.openingVersions=member.versions;
       const owns=(ref:QualifiedOccurrence|null)=>!!ref&&ref.rawTripUuid===member.rawTripUuid&&ref.pluginSessionId===member.pluginSessionId;
       fold.openingOwned ||= owns(pin.facts.opening);fold.outcomeOwned ||= owns(pin.facts.outcomeOccurrence);
-      fold.closeOwned ||= owns(pin.facts.close)||pin.facts.closeReason==='restart'&&pin.facts.close?.rawTripUuid===member.rawTripUuid;
+      fold.closeOwned ||= owns(pin.facts.close)||restartCarrier(pin.facts)&&pin.facts.close?.rawTripUuid===member.rawTripUuid;
     }else if(kind==='configurations'){
       const config=row as UploadConfiguration;
       if(!isMember(config.occurrence.rawTripUuid,config.occurrence.pluginSessionId))fold.invalid='evidence-contradictory';

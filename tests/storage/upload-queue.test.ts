@@ -14,7 +14,7 @@ import type {UploadProjection} from '../../packages/storage/src/upload-projectio
 import {UPLOAD_MAX_BYTES,UPLOAD_MAX_EVENTS} from '../../packages/storage/src/upload-sync';
 import {recheckUploadProjection} from '../../packages/storage/src/sqlite/upload-projection';
 import {tripUuidFor,type ProfileObservation} from '../../packages/telemetry-core/src';
-import {ETS2_A,ETS2_B,job,r,Script,trailer} from '../shared/trip-messages';
+import {ETS2_A,ETS2_B,job,otherJob,r,Script,trailer} from '../shared/trip-messages';
 import {failed,ok,TEST_CLOSE_GRACE_MS,workspace} from './helpers';
 import {storageWorker,terminateWorkers} from './recording-helpers';
 let ws:Awaited<ReturnType<typeof workspace>>,opened:Storage[]=[];
@@ -56,6 +56,18 @@ async function recordJoinedUpload(client:Storage|StorageClient){
   ok(await client.commitEvent({message:game(s.event(r.delivered())),effects:[
     {kind:'trip.close',tripUuid:child,outcome:'delivered',outcomeEvent:'this-event',closeReason:'outcome',recordingCompleteness:'partial',endedUtcMs:3000}]}));
   return {prior,tripUuid};
+}
+/** A trip closed by a game restart; a different verified job of the next session then interrupts it (its group says different-job). */
+async function recordRestartInterruption(client:Storage|StorageClient){
+  const prior=new Script(ETS2_A),s=new Script(ETS2_B),tripUuid=tripUuidFor(prior.session,'1'),next=tripUuidFor(s.session,'1');
+  ok(await client.upsertSession({message:game(prior.welcome())}));
+  ok(await client.commitEvent({message:game(prior.event(r.jobConfigured())),profile:proof(prior),effects:[
+    {kind:'trip.open',tripUuid,game:'ets2',gameMode:mode,jobConfiguration:'this-event',recordingCompleteness:'complete',startedUtcMs:1000}]}));
+  ok(await client.upsertSession({message:game(s.welcome())}));
+  ok(await client.commitEvent({message:game(s.event(r.jobConfigured(otherJob()))),profile:proof(s),effects:[
+    {kind:'trip.close',tripUuid,outcome:'none',closeReason:'restart',recordingCompleteness:'partial',endedUtcMs:2000},
+    {kind:'trip.open',tripUuid:next,game:'ets2',gameMode:mode,jobConfiguration:'this-event',recordingCompleteness:'complete',startedUtcMs:2000}]}));
+  return {prior,s,tripUuid};
 }
 async function complete(client:Storage|StorageClient,input:{tripUuid:string;registrationId:string}){
   const workId=randomUUID();let work=ok(await client.beginUploadMaterialization({tripUuid:input.tripUuid,registrationId:input.registrationId,workId}));
@@ -506,6 +518,45 @@ it('REG-004/008 freezes the first session\'s lowbed on the final snapshot of a r
     snapshot:{outcome:'delivered',outcomeEventSeq:'3',hardModeResult:'not-qualified',recordingCompleteness:'partial',
       trailers:{complete:true,items:[lowbedItem]},evidence:{ruleContextComplete:true,reasons:[]}}});
   await client.close();
+});
+
+it('REG-004/008 sends a restart-closed trip that a different verified job of the next session interrupted',async()=>{
+  const conn=await openConnection(ws.options({purpose:'history'})),storage=new Storage(conn);opened.push(storage);
+  const owner=await connectOwner(storage),source=await recordRestartInterruption(storage);
+  const frozen=ok(storage.freezeUploadMaterialization({workId:await complete(storage,{...source,...owner}),producerVersion:'test',createdUtcMs:3000}));
+  expect(frozen).toMatchObject({status:'frozen',reason:null});
+  const attempt=ok(storage.claimUploadAttempt({attemptId:randomUUID(),registrationId:owner.registrationId,expectedVersion:'1',mode:'any',nowMs:3000}));
+  expect(attempt).toMatchObject({status:'claimed',eventId:frozen.eventId});
+  const envelope=JSON.parse(Buffer.from(attempt.payload!).toString()) as UploadEnvelope;
+  expect(envelope).toMatchObject({type:'trip.closed',revision:1,source:{tripId:source.tripUuid,pluginSessionId:source.prior.session},
+    snapshot:{outcome:'none',closeReason:'different-job',end:{basis:'event',eventSeq:'1'}}});
+});
+
+it('REG-013 migration 14 checks a source held by an earlier projection again, and the next freeze sends it',async()=>{
+  const conn=await openConnection(ws.options({purpose:'history'})),storage=new Storage(conn);
+  const owner=await connectOwner(storage),source=await recordRestartInterruption(storage),db=conn.writer();
+  const root=db.prepare('SELECT id FROM trips WHERE trip_uuid=?').pluck().get(source.tripUuid);
+  // The hold that a build without the restart rule wrote at freeze: its work for the current material version and the binding.
+  const heldWork=await complete(storage,{...source,...owner});
+  db.prepare("UPDATE upload_materializations SET state='held',hold_reason='projection-invalid' WHERE work_id=?").run(heldWork);
+  db.prepare("UPDATE upload_source_bindings SET held=1,hold_reason='projection-invalid' WHERE root_ref=?").run(root);
+  expect(ok(storage.releaseUploadMaterialization({workId:heldWork})).status).toBe('released');
+  expect(ok(storage.getUploadStoreStatus({registrationId:owner.registrationId})).heldSources).toBe(1);
+  // A held source stays held: no begin, however often it is retried.
+  expect(ok(storage.beginUploadMaterialization({tripUuid:source.tripUuid,registrationId:owner.registrationId,workId:randomUUID()}))).toMatchObject({status:'held',reason:'reconciliation-required'});
+  const version=db.prepare('SELECT material_version FROM upload_change_heads WHERE root_ref=?').pluck().get(root) as bigint;
+  db.prepare('DELETE FROM schema_migrations WHERE version=14').run();db.pragma('user_version = 13');storage.close();
+
+  const reopened=await openConnection(ws.options({purpose:'history'})),upgraded=new Storage(reopened);opened.push(upgraded);
+  expect(upgraded.summary).toMatchObject({schemaVersion:14,migratedFrom:13});
+  const after=reopened.writer();
+  expect(after.prepare('SELECT held,hold_reason,pending FROM upload_source_bindings WHERE root_ref=?').get(root)).toEqual({held:0n,hold_reason:null,pending:1n});
+  expect(after.prepare('SELECT material_version FROM upload_change_heads WHERE root_ref=?').pluck().get(root)).toBe(version+1n);
+  expect(ok(upgraded.getUploadStoreStatus({registrationId:owner.registrationId})).heldSources).toBe(0);
+  const frozen=ok(upgraded.freezeUploadMaterialization({workId:await complete(upgraded,{...source,...owner}),producerVersion:'test',createdUtcMs:3000}));
+  expect(frozen).toMatchObject({status:'frozen',reason:null});
+  const attempt=ok(upgraded.claimUploadAttempt({attemptId:randomUUID(),registrationId:owner.registrationId,expectedVersion:'1',mode:'any',nowMs:3000}));
+  expect(JSON.parse(Buffer.from(attempt.payload!).toString())).toMatchObject({type:'trip.closed',revision:1,source:{tripId:source.tripUuid}});
 });
 
 // A fold begun by a build that still replayed the trailer proof carries its `changed` flag and cannot be finished.
