@@ -21,7 +21,7 @@ import path from 'node:path';
 import type {SampleInput, Storage} from '../../packages/storage/src';
 import {attachTripUuidFor,tripUuidFor, type EventMessage, type ProfileObservation} from '../../packages/telemetry-core/src';
 import {validateJournalTripDetail, validateJournalEventPage,validateJournalIntervalPage,type JournalTripDetail,type JournalTripPage} from '../../packages/contracts/src/journal';
-import {ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, job, otherJob, r, Script, trailer} from '../shared/trip-messages';
+import {ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, job, otherJob, r, Script, trailer, truck} from '../shared/trip-messages';
 import {FINAL_PROCESS_PROFILE_DELAY_MS, INCIDENT_EXPECTED, INCIDENT_JOB, INCIDENT_JOB_U32_MAX_DEADLINE, INCIDENT_JOB_WITHOUT_CARGO_ID, INCIDENT_JOB_WITHOUT_DEADLINE,
   INCIDENT_OTHER_JOB, INCIDENT_SEGMENTS, INCIDENT_SESSIONS, incidentDelivered, incidentTripUuid, type IncidentSegment} from '../shared/trip-continuation-incident';
 import type {JobConfiguration} from '../../packages/contracts/src/protocol-v1';
@@ -1334,7 +1334,9 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
   // is at most 2 km above the recorded 400 m, in one recording or across a game crash that loads the last save.
   it.each([
     ['one recording', 2000, 'complete'], ['one recording', 2000.5, 'partial'], ['a load of an earlier save', 2000, 'complete'],
-    ['a load of an earlier save', 2000.5, 'partial'], ['a game crash', -300, 'complete'], ['a game crash', 2000, 'complete'], ['a game crash', 2000.5, 'partial']
+    ['a load of an earlier save', 2000.5, 'partial'], ['a game crash', -300, 'complete'], ['a game crash', 2000, 'complete'], ['a game crash', 2000.5, 'partial'],
+    // Without a clear between two jobs the second start is unproven too, but no load explains it.
+    ['a game crash after a job replaced without a clear', 0, 'partial']
   ] as const)('keeps a job that a load created complete in %s while the game counts at most 2 km more: %s m', async (way, extraM, completeness) => {
     const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
     ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
@@ -1366,14 +1368,24 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
     };
     await openGame();
     succeeded(await recorder.commit(s.event(r.started()), context));
-    await commit(r.paused());
-    profile = undefined;
-    await commit(r.truckCleared());
-    const configured = s.event(r.jobConfigured(), paused), uuid = tripUuidFor(s.session, configured.data.eventSeq);
-    succeeded(await recorder.commit(configured, context));
-    await commit(r.truckConfigured(), r.trailerConfigured());
-    succeeded(await recorder.commit(s.event(r.started()), context));
-    succeeded(await recorder.commit(s.event(r.regression('12346', '12345'), {advanceMs: 0}), context));
+    const replaced = way === 'a game crash after a job replaced without a clear';
+    let configured: EventMessage;
+    if (replaced) {
+      clockId = GAME_CLOCK_1;
+      const other = s.event(r.jobConfigured(otherJob()));
+      configured = s.event(r.jobConfigured());
+      for (const message of [other, configured, s.event(r.truckConfigured()), s.event(r.trailerConfigured())]) succeeded(await recorder.commit(message, context));
+    } else {
+      await commit(r.paused());
+      profile = undefined;
+      await commit(r.truckCleared());
+      configured = s.event(r.jobConfigured(), paused);
+      succeeded(await recorder.commit(configured, context));
+      await commit(r.truckConfigured(), r.trailerConfigured());
+      succeeded(await recorder.commit(s.event(r.started()), context));
+      succeeded(await recorder.commit(s.event(r.regression('12346', '12345'), {advanceMs: 0}), context));
+    }
+    const uuid = tripUuidFor(s.session, configured.data.eventSeq);
     await drive(0, 200);
     if (way === 'a load of an earlier save') {
       // The truck drives on for 100 m, and the game loads the save at 200 m.
@@ -1387,7 +1399,7 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
       clockId = GAME_CLOCK_3;
       await drive(200, 400);
     }
-    if (way === 'a game crash') {
+    if (way === 'a game crash' || replaced) {
       await commit(r.paused()); await read(200, 0, 100, 'paused');
       succeeded(await recorder.samples.write(3600, true));
       s = new Script(ETS2_B, 'ets2', {minor: 7}); clockId = s.clockId; profile = undefined; generation = 1;
@@ -1403,10 +1415,39 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
     const trips = ok(await client.listTrips()).trips.length, {trip, energyPowertrain} = ok(await client.journalTrip(uuid));
     expect(await client.close()).toEqual({clean: true});
     // The 100 m driven before the earlier save was loaded are abandoned.
-    expect([trips, trip.outcome, trip.recordingCompleteness, trip.observedDistanceM]).toEqual([way === 'a game crash' ? 2 : 1, 'delivered', completeness, {available: true, value: 400}]);
+    expect([trips, trip.outcome, trip.recordingCompleteness, trip.observedDistanceM]).toEqual([replaced ? 3 : way === 'a game crash' ? 2 : 1, 'delivered', completeness, {available: true, value: 400}]);
     // The truck cleared before the job opened does not hide the 0.04 L of diesel used.
     expect([energyPowertrain, trip.accounting?.distance.status, trip.accounting?.fuel.status, trip.fuelUsedL])
       .toEqual(['diesel', 'complete', 'complete', {available: true, value: expect.closeTo(0.04, 8)}]);
+  });
+  // The trip's powertrain checks the truck at the job's opening. A clear there, such as a load's, leaves the trucks of the
+  // trip and its readings, and a different powertrain among them still makes it unknown.
+  it.each([
+    ['a clear', [], 'diesel'], ['a clear', ['electric'], 'unknown'], ['the diesel truck', [], 'diesel'], ['an electric truck', [], 'unknown']
+  ] as const)('names the powertrain of a job opened after %s, with trucks %j configured later', async (opening, later, expected) => {
+    const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS}), context = {receivedUtcMs: 1000};
+    ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
+    const s = new Script(ETS2_A, 'ets2', {minor: 7}), recorder = new TripRecorderSink(client), paused = {simulation: 'paused'} as const;
+    const model = (powertrain: 'diesel' | 'electric') => r.truckConfigured(powertrain === 'diesel' ? truck() : truck({id: {available: true, value: 'vehicle.scania.s_2024e'}}));
+    const commit = async (...records: Parameters<Script['event']>[0][]) => {for (const record of records) succeeded(await recorder.commit(s.event(record, paused), context));};
+    succeeded(await recorder.openSession(s.welcome()));
+    succeeded(recorder.observe(s.checkpoint(null, 0, paused), context));
+    await commit(r.started(), r.paused(), opening === 'a clear' ? r.truckCleared() : model(opening === 'the diesel truck' ? 'diesel' : 'electric'));
+    const configured = s.event(r.jobConfigured(), paused), uuid = tripUuidFor(s.session, configured.data.eventSeq);
+    succeeded(await recorder.commit(configured, context));
+    await commit(model('diesel'), r.trailerConfigured());
+    succeeded(await recorder.commit(s.event(r.started()), context));
+    const {configuration} = s.checkpoint(job()).data.state;
+    for (let distance = 0; distance <= 60; distance += 20) succeeded(recorder.observe(s.snapshot({configuration, odometer: {available: true, value: 1000 + distance, unit: 'm'},
+      fuel: {available: true, value: 400 - distance / 1000, unit: 'L'}, speed: {available: true, value: 20, unit: 'm/s'}, gameTime: {available: true, value: '12345', unit: 'min', clockId: GAME_CLOCK_1},
+      worldPlacement: {available: true, value: {position: {x: distance, y: 0, z: 0}, orientation: {heading: 0, pitch: 0, roll: 0}}}}), context));
+    succeeded(await recorder.samples.write(3600, true));
+    // A later truck has no reading: the trip's truck then differs from every retained reading.
+    await commit(...later.map(model));
+    succeeded(await recorder.commit(s.event(r.delivered()), context));
+    const {energyPowertrain} = ok(await client.journalTrip(uuid));
+    expect(await client.close()).toEqual({clean: true});
+    expect(energyPowertrain).toBe(expected);
   });
   it('a load through the main menu with a delivery before its first complete reading leaves the trip partial', async () => {
     const {uuid, trips, journal, trip} = await recordLoad('through the main menu with a delivery before a complete reading', 30_000);

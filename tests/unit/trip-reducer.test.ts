@@ -88,7 +88,7 @@ describe('job lifecycle', () => {
       if(variant==='disconnect')feed({kind:'disconnected'},sessionInput(s.welcome(),state.sessions[s.session].processedThrough),s.event(r.jobCleared(),paused));
       const configured=s.event(r.jobConfigured(variant==='reload'?cargoMarketJob(true):job()),paused),trip=uuid(s.session,configured.data.eventSeq);
       feed(configured);
-      if(variant==='reload')expect(state.games.ets2.trip?.loadCoverage).not.toBeNull();
+      if(variant==='reload')expect(state.games.ets2.trip?.loadCoverage).toBe(true);
       feed(s.event(r.started()),s.event(r.delivered(),paused));
       const menu=effects.filter(effect=>effect.kind==='completeness.add'&&effect.interval.detail?.cause==='menu-job-acceptance');
       expect(menu).toHaveLength(variant==='clean'||variant==='startup-timer'?1:0);
