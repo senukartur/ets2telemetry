@@ -1,7 +1,7 @@
 import {candidate as uploadCandidate,discoverRevision,syncEnabled,redirectReservation} from './upload-discovery';
 import {advanceCoverage as advanceLogicalCoverage, applyCoverage, cleanLoadWindow, COVERAGE_LOSS, latestCoverage, originalCoverage, validCoverage, validCapturedEndpoint, type CoverageEndpoint, type LogicalCoverage} from './logical-coverage';
 import {gameDistanceStep} from '../../../telemetry-core/src/trips/game-distance';
-import {matchesSavedEndpoint, savedEndpointLimits} from '../../../telemetry-core/src/trips/saved-endpoint';
+import {loadedStartCorroborated, matchesSavedEndpoint, savedEndpointLimits} from '../../../telemetry-core/src/trips/saved-endpoint';
 import type Database from 'better-sqlite3';
 import type {JobConfiguration} from '../../../contracts/src/protocol-v1';
 import {compatibleContinuation, continuationFingerprint, learnContinuationConstraints, type ContinuationConstraints, type ProfileObservation} from '../../../telemetry-core/src/trips/continuation';
@@ -332,11 +332,31 @@ function latchEvidence(db: Database.Database, id: bigint): void {
       loss ? JSON.stringify(loss) : null, first.game_mode_ambiguous === 1n || last.game_mode_ambiguous === 1n || last.game_mode !== first.game_mode
       || last.game_mode_method !== first.game_mode_method || last.game_mode_confidence !== first.game_mode_confidence ? 1 : 0, id);
 }
+/**
+ * Engine 1: the delivery of a job whose start a load left unproven, with no loss, confirms that start when the game's job
+ * distance exceeds the trip's recorded distance by at most UNREAD_DRIVE_METERS. One raw trip is decided by the reducer's
+ * check of the same rule; this one also covers a trip that continued across reconnections, game restarts and loads. Only
+ * the first recording's load annotation, which advanceCoverage turns into an unproven start, qualifies: a start unproven
+ * for another reason, such as a job configured without a clear before it, stays unproven.
+ */
+function confirmLoadedStart(db: Database.Database, id: bigint, group: LogicalRow, latest: LogicalRow, coverage: LogicalCoverage, head: unknown): void {
+  if (group.accounting_engine !== 1n || latest.outcome !== 'delivered' || coverage.start !== 'unproven' || coverage.losses !== 0
+    || coverage.phase === 'pending' || coverage.acceptancePending === true || coverage.rollback) return;
+  const loadNote = (causes: string) => get(db, `SELECT id FROM completeness_intervals WHERE trip_ref=? AND json_extract(detail_json,'$.annotation')=1
+    AND json_extract(detail_json,'$.rollbackVersion') IS NULL AND json_extract(detail_json,'$.cause') IN (${causes}) LIMIT 1`, id);
+  // A start that the opening's own events leave unproven qualifies only when the job opened during the load.
+  if (originalCoverage(db, raw(db, id)).start === 'observed' ? !loadNote(`'opened-at-load','save-load'`) : !loadNote(`'opened-at-load'`)) return;
+  const delivery = get(db, 'SELECT distance_m,distance_m_state FROM job_deliveries WHERE event_ref=?', latest.outcome_event_ref);
+  const observed = applyQuantities(db, {}, head)?.observed_distance_m;
+  if (delivery?.distance_m_state === 'available' && loadedStartCorroborated(Number(delivery.distance_m), typeof observed === 'number' ? observed : null))
+    coverage.start = 'observed';
+}
 export function revise(db: Database.Database, id: bigint, override?: LogicalCoverage): void {
   latchEvidence(db,id);
   const row = projectionRow(db, id,false), head = get(db, 'SELECT progress_head FROM logical_trips WHERE id = ?', id)!.progress_head;
   const group = get(db, 'SELECT * FROM logical_trips WHERE id=?', id)!;
-  const coverage = advanceLogicalCoverage(db, id, group, raw(db, group.latest_trip_ref), override);
+  const latest = raw(db, group.latest_trip_ref), coverage = advanceLogicalCoverage(db, id, group, latest, override);
+  if (coverage) confirmLoadedStart(db, id, group, latest, coverage, head);
   applyCoverage(row, group, coverage, latestCoverage(db,id).present || override !== undefined);
   const max = (table: string) => get(db, `SELECT coalesce(max(id),0) AS id FROM ${table}`)!.id;
   const member = get(db, 'SELECT max(trip_ref) AS id FROM logical_memberships WHERE logical_ref = ?', id)!.id;

@@ -938,3 +938,7 @@ The owner approved amending ET-002b for protocol 1.7. Retain each event for up t
 ## Loads of earlier saves — December 15, 2026
 
 A delivered ETS2 trip became partial after the game crashed and an earlier save was loaded. The owner decided that a game restart during a delivery must not make the trip partial by itself, and that a load which takes the truck back at most 100 km keeps it complete; a longer rollback makes it partial. This replaces the rule that a load must match a recorded save point exactly. Stored trips are not recalculated. See [logical completeness](docs/trips.md#trip-lifecycle-and-completeness).
+
+## Save-created jobs — December 20, 2026
+
+A delivered ETS2 TruckersMP trip was recorded as partial although the owner had only created its job in the save with CargoMan. The load left the job's start unproven, and the delivery could confirm it only within one recording, with the game's job minutes and distance matching the recording exactly. The game counted 616 m and 3 minutes more, and the trip continued across a reconnection and a game restart. The owner decided that such a job must count as complete. The delivery now confirms the start of a job that a load opened when the game's job distance is at most 2 km above the recorded distance, also across reconnections, game restarts and loads of earlier saves; the job minutes are not compared. Stored trips are not recalculated. See [save-created jobs](docs/trips.md#what-complete-means-t13).

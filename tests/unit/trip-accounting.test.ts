@@ -138,7 +138,7 @@ describe('T17 thresholds', () => {
 });
 
 describe('loaded-job coverage (REG-003, REG-008)', () => {
-  function deliveredLoadedJob(options: {distance?: number | null; duration?: string | null; observed?: number; gap?: boolean; hole?: boolean; stall?: boolean; cancel?: boolean; clock?: string; initialRegression?: boolean; modeMetadata?: boolean} = {}) {
+  function deliveredLoadedJob(options: {distance?: number | null; duration?: string | null; observed?: number; gap?: boolean; hole?: boolean; stall?: boolean; cancel?: boolean; initialRegression?: boolean; modeMetadata?: boolean} = {}) {
     const s = new Script(ETS2_A);
     let state = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.jobConfigured(), paused), s.event(r.started())]).state;
     if (options.modeMetadata) state = run(state, [s.event(r.gameMode({mode: 'truckersmp', method: 'module-scan', confidence: 'strong', module: 'synthetic-multiplayer-module.dll'}))]).state;
@@ -156,16 +156,16 @@ describe('loaded-job coverage (REG-003, REG-008)', () => {
     delivery.distance = options.distance === null ? {available: false, reason: 'not-observed', unit: 'm'} : {available: true, value: options.distance ?? 1000, unit: 'm'};
     delivery.deliveryDuration = options.duration === null ? {available: false, reason: 'not-observed', unit: 'min'} : {available: true, value: options.duration ?? '2', unit: 'min'};
     const terminal = s.event(options.cancel ? r.cancelled() : delivery, {simulation: 'paused', advanceMs: 30_000 + (options.hole ? late : 0)});
-    terminal.data.occurred.gameTime = {minutes: {available: true, value: '12347'}, clockId: options.clock ?? (options.initialRegression ? GAME_CLOCK_2 : GAME_CLOCK_1)};
+    terminal.data.occurred.gameTime = {minutes: {available: true, value: '12347'}, clockId: options.initialRegression ? GAME_CLOCK_2 : GAME_CLOCK_1};
     return run(state, [terminal]);
   }
-  it('keeps a loaded job unknown until delivery corroborates distance AND elapsed game time', () => {
+  it('keeps a loaded job unknown until the delivered distance corroborates its start', () => {
     const result = deliveredLoadedJob();
     expect(tripView(result.state, 'ets2').lastClosed).toMatchObject({outcome: 'delivered', recordingCompleteness: 'complete'});
     expect(result.effects.flat()).toContainEqual(expect.objectContaining({kind: 'completeness.add', interval: expect.objectContaining({
       kind: 'discontinuity', detail: expect.objectContaining({annotation: true, cause: 'loaded-job-coverage-confirmed'})})}));
   });
-  it('uses the new clock when the initial load resets time before any observed progress', () => {
+  it('stays complete when the initial load resets time before any observed progress', () => {
     expect(tripView(deliveredLoadedJob({initialRegression: true}).state, 'ets2').lastClosed?.recordingCompleteness).toBe('complete');
   });
   it('can corroborate a loaded job completely after mode metadata and its initial regression', () => {
@@ -179,20 +179,16 @@ describe('loaded-job coverage (REG-003, REG-008)', () => {
       observedDistanceM: {state: 'value', value: 1000}});
   });
   it.each([
-    {distance: 2000}, {duration: '3'}, {distance: null}, {duration: null}, {cancel: true}, {gap: true}, {hole: true}, {clock: GAME_CLOCK_2}, {observed: 0}, {distance: 0}
+    {distance: 3000.5}, {distance: null}, {cancel: true}, {gap: true}, {hole: true}, {observed: 0}, {distance: 0}
   ])('retains partial recording with earlier progress, unavailable evidence, cancellation or real loss: %j', options => {
     const result = deliveredLoadedJob(options);
     const view = tripView(result.state, 'ets2');
     expect((view.lastClosed ?? view.current)?.recordingCompleteness).toBe('partial');
   });
-  it.each([[500, 'complete'], [499.9, 'partial'], [1500, 'complete'], [1500.1, 'partial']] as const)(
-    'bounds whole-kilometre corroboration at half a kilometre: observed %d', (observed, recordingCompleteness) => {
-      const result = deliveredLoadedJob({observed});
-      expect(tripView(result.state, 'ets2').lastClosed?.recordingCompleteness).toBe(recordingCompleteness);
-    });
-  it.each([[1000.5, 1001.5, 'complete'], [1000.5, 1001.6, 'partial']] as const)(
-    'uses only a one-metre allowance for fractional distance %d', (distance, observed, recordingCompleteness) => {
-      expect(tripView(deliveredLoadedJob({distance, observed}).state, 'ets2').lastClosed?.recordingCompleteness).toBe(recordingCompleteness);
+  // A save editor such as CargoMan may date the job a few minutes before the load, and the game may count a little more.
+  it.each([{distance: 3000}, {distance: 400}, {duration: '5'}, {duration: null}, {distance: 3000, duration: '5'}])(
+    'compares only the delivered distance, at most 2 km above the observed one: %j', options => {
+      expect(tripView(deliveredLoadedJob(options).state, 'ets2').lastClosed?.recordingCompleteness).toBe('complete');
     });
   it('does not use route or cargo names to merge two different job configurations', () => {
     const s = new Script(ETS2_A);

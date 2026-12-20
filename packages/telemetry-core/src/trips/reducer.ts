@@ -13,6 +13,7 @@ import {
   type GameTimeJump, type ReadingPoint, type ReadingStep
 } from './accounting';
 import {attachTripUuidFor, canonicalJson, jobKey, tripUuidFor} from './identity';
+import {loadedStartCorroborated, UNREAD_DRIVE_METERS} from './saved-endpoint';
 import {
   MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, type AttachRequest, type ClosedTrip, type ContinuationCandidate, type EventMessage, type GameModeEvidence, type GameSlot, type GapMessage,
   type ConnectionLoss, type MoneyTotals, type OpenTrip, type PendingReconnect, type ReconnectRefusal, type RecordingCompleteness, type SessionState, type TripEffect, type TripGame, type TripInput, type TripSeed, type TripState,
@@ -88,7 +89,7 @@ function freshSession(welcome: WelcomeMessage, coveredThrough: Uint64): SessionS
 }
 function seedTrip(seed: TripSeed): OpenTrip {
   return {
-    ...(seed.profileScope?{profileScope:seed.profileScope}:{}),tripUuid: seed.tripUuid, pluginSessionId: seed.pluginSessionId, jobKey: seed.jobKey, jobEventSeq: null, phase: seed.awaitingOutcome === true ? 'awaiting-outcome' : 'active', reloadEventSeq: null, loadCheck: null, loadCoverage: null,
+    ...(seed.profileScope?{profileScope:seed.profileScope}:{}),tripUuid: seed.tripUuid, pluginSessionId: seed.pluginSessionId, jobKey: seed.jobKey, jobEventSeq: null, phase: seed.awaitingOutcome === true ? 'awaiting-outcome' : 'active', reloadEventSeq: null, loadCheck: null, loadCoverage: false,
     completeness: seed.recordingCompleteness, gameMode: {mode: 'unknown', method: 'none', confidence: 'none'}, gameModeAmbiguous: false,
     startedUtcMs: seed.startedUtcMs, startedMonotonicNs: null, clockId: null, market: null, cargoLoaded: null, truckKey: null,
     trailerKeys: new Array<null>(TRAILER_SLOTS).fill(null), plannedDistance: null, expectedIncome: null,
@@ -230,7 +231,7 @@ function openTrip(c: Carrier, o: OpenOptions) {
   for (const interval of causes) c.own.push({kind: 'completeness.add', interval: {tripUuid: uuid, ...interval, detail: {...interval.detail, atEventSeq: c.eventSeq}}});
   c.slot.trip = {
     ...(s.profileScope?{profileScope:s.profileScope}:{}),tripUuid: uuid, pluginSessionId: s.pluginSessionId, jobKey: o.key, jobEventSeq: o.jobEventSeq, phase: 'active', reloadEventSeq: null, loadCheck: o.loadCheck,
-    loadCoverage: s.load === 'loading' && !menuAcceptance ? {start: null} : null,
+    loadCoverage: s.load === 'loading' && !menuAcceptance,
     completeness, gameMode: modeOf(s.gameMode), gameModeAmbiguous: false, startedUtcMs: c.label, startedMonotonicNs: c.monotonicNs, clockId: s.clockId,
     ...o.job, truckKey: s.truck?.key ?? null, trailerKeys: s.trailers.map(t => t?.key ?? null),
     fines: emptyMoney(), finesBeforeLoaded: emptyMoney(), tolls: emptyMoney(), transfers: emptyMoney(), accounting: newAccounting()
@@ -312,17 +313,11 @@ function onOutcome(c: Carrier, record: Extract<EventRecord, {type: 'job.delivere
   }
   // T14: after a replaced or loaded configuration, an outcome before the first start may belong to the earlier job.
   if (trip.phase === 'active' && trip.loadCheck === 'before-start') { attribute(c, null, 'ambiguous'); return; }
-  if (trip.loadCoverage !== null && trip.completeness !== 'partial') {
-    const start = trip.loadCoverage.start, time = c.gameTime;
+  if (trip.loadCoverage && trip.completeness !== 'partial') {
     const observed = trip.accounting.observedDistanceM;
-    // Compare elapsed job minutes and actual distance, never the planned route. Whole-kilometre reports have a
-    // bounded half-kilometre rounding allowance; fractional reports use a 1 m allowance.
     const distance = record.type === 'job.delivered' && record.distance.available ? record.distance.value : null;
     const duration = record.type === 'job.delivered' && record.deliveryDuration.available ? record.deliveryDuration.value : null;
-    const tolerance = distance !== null && distance % 1000 === 0 ? 500 : 1;
-    const verified = duration !== null && start !== null && time !== null &&
-      start.clockId === time.clockId && BigInt(time.minutes) - BigInt(start.minutes) === BigInt(duration) &&
-      distance !== null && distance > 0 && observed !== null && observed > 0 && Math.abs(distance - observed) <= tolerance;
+    const tolerance = UNREAD_DRIVE_METERS, verified = loadedStartCorroborated(distance, observed);
     if (!verified) downgrade(c, 'discontinuity', {cause: 'loaded-job-unverified'});
     else c.annotations.push(annotation(trip.tripUuid, {cause: 'loaded-job-coverage-confirmed', atEventSeq: c.eventSeq,
       observedDistanceM: observed, deliveredDistanceM: distance, distanceToleranceM: tolerance, durationMinutes: duration}));
@@ -351,8 +346,8 @@ function onTimersRestart(c: Carrier) {
   if (trip === null) return;
   if (trip.phase === 'reload-check') { resolveReload(c, 'restart'); return; }
   if (trip.phase === 'active' && trip.loadCheck !== null) {
-    if (trip.loadCoverage === null && trip.completeness !== 'partial') {
-      trip.loadCoverage = {start: null};
+    if (!trip.loadCoverage && trip.completeness !== 'partial') {
+      trip.loadCoverage = true;
       c.annotations.push(annotation(trip.tripUuid, {cause: 'opened-at-load', atEventSeq: c.eventSeq}));
     }
     trip.loadCheck = 'before-start';
@@ -375,9 +370,9 @@ function onRegression(c: Carrier, record: Extract<EventRecord, {type: 'gameTime.
   }
   if (trip.phase === 'active' && trip.loadCheck !== null) {
     if (trip.completeness === 'unknown' && (trip.accounting.observedDistanceM === null || trip.accounting.observedDistanceM === 0)) {
-      // A just-configured job can belong to this load (including a save-created job). The new clock, not the old
-      // profile/save's game time, starts its terminal corroboration. A reload of an existing job takes the branch above.
-      trip.loadCoverage = {start: null};
+      // A just-configured job can belong to this load (including a save-created job), so its delivery must corroborate
+      // its start. A reload of an existing job takes the branch above.
+      trip.loadCoverage = true;
       c.annotations.push(annotation(trip.tripUuid, {...detail, atEventSeq: c.eventSeq}));
     } else downgrade(c, 'discontinuity', detail);
     trip.loadCheck = trip.loadCheck === 'before-start' ? 'before-start' : null;
@@ -518,8 +513,6 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
       break;
     }
   }
-  const coverage = c.slot.trip?.loadCoverage;
-  if (coverage && coverage.start === null) coverage.start = c.gameTime;
   if (session.firstReplay && seq >= BigInt(session.firstReplay.through)) delete session.firstReplay;
   session.processedThrough = message.data.eventSeq; session.lastUtcMs = label; session.clockId = message.capture.clockId;
   session.simulation = occurred.simulation;
@@ -871,7 +864,7 @@ function stepAttach(state: TripState, receivedUtcMs: number): TripStepResult {
     recordingCompleteness: 'partial', startedUtcMs: label}];
   for (const interval of causes) effects.push({kind: 'completeness.add', interval: {tripUuid: uuid, ...interval}});
   slot.trip = {
-    ...(session.profileScope?{profileScope:session.profileScope}:{}),tripUuid: uuid, pluginSessionId: id, jobKey: a.key, jobEventSeq: null, phase: 'active', reloadEventSeq: null, loadCheck: a.simulation === 'running' ? null : 'before-start', loadCoverage: null,
+    ...(session.profileScope?{profileScope:session.profileScope}:{}),tripUuid: uuid, pluginSessionId: id, jobKey: a.key, jobEventSeq: null, phase: 'active', reloadEventSeq: null, loadCheck: a.simulation === 'running' ? null : 'before-start', loadCoverage: false,
     completeness: 'partial', gameMode: modeOf(a.gameMode), gameModeAmbiguous: false, startedUtcMs: label, startedMonotonicNs: a.monotonicNs, clockId: a.clockId,
     market: plain(a.job.market), cargoLoaded: plain(a.job.cargoLoaded), plannedDistance: plain(a.job.plannedDistance), expectedIncome: plain(a.job.expectedIncome),
     truckKey: null, trailerKeys: new Array<null>(TRAILER_SLOTS).fill(null),
@@ -961,7 +954,6 @@ function stepReading(state: TripState, sample: StepSample & {utcMs?: number}, cu
   let relocated = false;
   const trip = slot.trip;
   if (trip !== null && trip.pluginSessionId === id) {
-    if (trip.loadCoverage !== null && trip.loadCoverage.start === null && next.gameTime.minutes !== null) trip.loadCoverage.start = {...next.gameTime, minutes: next.gameTime.minutes};
     const acc = trip.accounting;
     // A step belongs to the trip only when its earlier reading was taken while the trip was open; it counts towards
     // distance and fuel only when the trip was active at both readings.
