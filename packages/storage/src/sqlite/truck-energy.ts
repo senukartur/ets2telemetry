@@ -52,11 +52,12 @@ export function tripEnergyPowertrain(db: Database.Database, game: JournalGame, t
 
   // A truck may have been configured before the job opened. The latest configuration alone would mislabel a legacy
   // total if it changed during the trip, before the per-sample ledger was introduced.
-  const opening = openingRef == null ? undefined : statement(db, `SELECT s.model_id FROM events o JOIN events e
+  // A clear at the opening, such as the one a save load sends before the job, leaves the trucks configured during the trip.
+  const opening = openingRef == null ? undefined : statement(db, `SELECT e.type,s.model_id FROM events o JOIN events e
     ON e.plugin_session_id=o.plugin_session_id AND e.event_seq<=o.event_seq
     LEFT JOIN truck_configurations s ON s.event_ref=e.id
-    WHERE o.id=? AND e.type IN ('truck.configured','truck.cleared') ORDER BY e.event_seq DESC LIMIT 1`).pluck().get(openingRef);
-  if (opening !== undefined && modelPowertrain(game, opening) !== unitType) return 'unknown';
+    WHERE o.id=? AND e.type IN ('truck.configured','truck.cleared') ORDER BY e.event_seq DESC LIMIT 1`).pluck(false).get(openingRef) as {type: string; model_id: unknown} | undefined;
+  if (opening?.type === 'truck.configured' && modelPowertrain(game, opening.model_id) !== unitType) return 'unknown';
 
   const observed = statement(db, `SELECT c.model_id FROM event_attributions a JOIN truck_configurations c ON c.event_ref=a.event_ref
     WHERE a.trip_ref=? AND a.event_ref<=?`).pluck().all(trip, eventBound);

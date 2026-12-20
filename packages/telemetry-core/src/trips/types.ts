@@ -112,8 +112,8 @@ export interface OpenTrip {
    * an outcome before the start is ambiguous (T14).
    */
   loadCheck: 'before-start' | 'after-start' | null;
-  /** A loaded job needs terminal distance AND game-duration corroboration before a complete close. */
-  loadCoverage: {start: {minutes: string; clockId: string} | null} | null;
+  /** A loaded job needs its delivery to corroborate its start (loadedStartCorroborated) before a complete close. */
+  loadCoverage: boolean;
   completeness: RecordingCompleteness; gameMode: GameModeEvidence; gameModeAmbiguous: boolean;
   startedUtcMs: number; startedMonotonicNs: Uint64 | null; clockId: string | null;
   market: Available<string> | null; cargoLoaded: Available<boolean> | null;

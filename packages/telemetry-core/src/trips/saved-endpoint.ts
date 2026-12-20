@@ -11,6 +11,15 @@ export const EARLIER_SAVE_ROLLBACK_METERS = 100_000;
  * between two one-second readings, and a game can save a moment after its last one.
  */
 export const UNREAD_DRIVE_METERS = 2_000;
+/**
+ * Whether a delivered job that a load opened started at its first recording: the game's own job distance exceeds the
+ * recorded distance by at most UNREAD_DRIVE_METERS. A save with earlier progress on the job, such as progress driven
+ * without the application, shows it in the game's distance. The job minutes are not compared: a save editor such as
+ * CargoMan may date a job a few minutes before the load.
+ */
+export function loadedStartCorroborated(deliveredM: number | null, observedM: number | null): boolean {
+  return deliveredM !== null && deliveredM > 0 && observedM !== null && observedM > 0 && deliveredM - observedM <= UNREAD_DRIVE_METERS;
+}
 /** How far a loaded save may be from the recorded reading before it, besides the odometer distance between them. */
 export const LOADED_POSITION_METERS = 250, LOADED_FUEL_LITERS = 10;
 /**

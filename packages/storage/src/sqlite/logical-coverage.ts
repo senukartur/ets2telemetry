@@ -126,7 +126,7 @@ export function validCoverage(v: unknown): v is LogicalCoverage {
     && (c.phase === 'pending' || c.window === null)
     && (c.sampleResumePending !== true || c.phase === 'pending' && c.window !== null && c.endpoint !== null)
     && (c.proofPending === undefined || unsigned(c.proofPending) && c.phase === 'pending' && c.window !== null && c.endpoint !== null)
-    && (c.rollback === undefined || validRollback(c.rollback) && c.phase !== 'pending' && c.start === 'observed' && c.losses === 0);
+    && (c.rollback === undefined || validRollback(c.rollback) && c.phase !== 'pending' && c.losses === 0);
 }
 function validRollback(v: unknown): v is PendingRollback {
   if (!v || typeof v !== 'object' || !keys(v, 'atNs,fromClockId,sample,sourceClockId,toClockId,toMinutes')) return false;
@@ -304,8 +304,7 @@ export function advanceCoverage(db: Database.Database, id: unknown, group: Row, 
     }
     if (interval.kind === 'discontinuity' && detail.cause === 'save-load' && detail.rollbackVersion === 1) {
       const candidate = group.accounting_engine === 1n && group.profile_scope !== null && interval.trip_ref === row.id
-        && coverage.member === String(row.id) && coverage.start === 'observed' && coverage.losses === 0
-        && coverage.phase !== 'pending' && !coverage.rollback && row.outcome === 'open'
+        && coverage.member === String(row.id) && coverage.losses === 0 && coverage.phase !== 'pending' && !coverage.rollback && row.outcome === 'open'
         ? rollbackBoundary(db, row, detail) : undefined;
       if (candidate) coverage.rollback = candidate;
       else coverage.losses |= COVERAGE_LOSS.discontinuity;
@@ -349,7 +348,8 @@ export function advanceCoverage(db: Database.Database, id: unknown, group: Row, 
     else if (detail.annotation !== true || ['odometer-jump', 'position-jump', 'game-time-jump'].includes(String(detail.cause))) coverage.losses |= COVERAGE_LOSS.discontinuity;
   }
   if (coverage.phase === 'pending' && coverage.endpoint?.trip === coverage.member && cleanLoadWindow(db,row)) {coverage.phase='resumed';coverage.window=null;coverage.sampleResumePending=false;delete coverage.proofPending;}
-  if (coverage.rollback && (row.outcome !== 'open' || coverage.losses || coverage.phase === 'pending' || coverage.start !== 'observed'))
+  // A start that a load left unproven waits for the delivery to confirm it (confirmLoadedStart), across a rollback too.
+  if (coverage.rollback && (row.outcome !== 'open' || coverage.losses || coverage.phase === 'pending'))
     return finishRollback(coverage, false);
   return coverage;
 }
