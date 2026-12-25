@@ -284,7 +284,7 @@ function onJobConfigured(c: Carrier, record: Extract<EventRecord, {type: 'job.co
     const loaded = plain(record.cargoLoaded);
     // The same job while active: a re-send, such as the cargo-market pickup that changes only cargoLoaded (O3).
     if (trip.phase === 'active') {
-      if (beforeLoaded(trip) && loaded.available && loaded.value && !redelivered && !replayed(c)) c.session.cargoLoading = true;
+      if (beforeLoaded(trip) && loaded.available && loaded.value && !redelivered && !replayed(c)) c.session.cargoLoading = trip.tripUuid;
       trip.cargoLoaded = loaded;
       return;
     }
@@ -558,7 +558,7 @@ function stepGap(state: TripState, message: GapMessage, coveredThrough: Uint64, 
   if (last <= processed) return {ok: true, state, effects: []};
   if (first > processed + 1n || attachDue(checked, state.games[checked.game])) return {ok: false, code: 'ORDER_VIOLATION'};
   const draft = structuredClone(state), session = draft.sessions[checked.pluginSessionId], suffixFirst = processed + 1n;
-  delete session.roadsidePause;
+  delete session.roadsidePause; delete session.cargoLoading;
   session.emptyJobObserved=false;
   if (session.firstReplay) { session.firstReplay.started = false; session.firstReplay.idle = false; }
   if(first!==1n || last>2n)session.prestartBlocked=true;
@@ -740,7 +740,7 @@ function stepCheckpoint(state: TripState, message: CheckpointMessage, receivedUt
   const id = message.source.pluginSessionId;
   if (state.connection !== id || !has(state.sessions, id) || state.sessions[id].game !== message.source.game) return {ok: false, code: 'UNKNOWN_SESSION'};
   const draft = structuredClone(state), session = draft.sessions[id], slot = draft.games[session.game], job = message.data.state.configuration.job;
-  delete session.roadsidePause;
+  delete session.roadsidePause; delete session.cargoLoading;
   session.emptyJobObserved=false;
   // Only the initial empty startup checkpoint can support a later live menu transition.
   if(session.attachedFromEventSeq!==null || job.available || message.data.state.simulation==='running'
@@ -1037,16 +1037,14 @@ function accountStep(slot: GameSlot, trip: OpenTrip, session: SessionState, prev
     // Without the truck's values in the previous reading, the last reading that has them proves the stop.
     const stop = session.stopReading, known = !isStopReading(prev) && stop !== undefined && BigInt(stop.capture.monotonicNs) <= BigInt(prev.capture.monotonicNs) ? stop : prev;
     const across = known === prev ? step : classifyStep(known, next, session.lastTransfer);
-    const stationary = isStationary(known, next, across), loading = session.cargoLoading === true && isUndriven(across) && across.positionJump === null;
+    const stationary = isStationary(known, next, across), undriven = isUndriven(across) && across.positionJump === null;
     if (waiting !== undefined) {
       const detail = waiting.interval.detail!;
       waiting.interval.detail = {...detail, toMinutes: jump.toMinutes, lastAtMonotonicNs: next.capture.monotonicNs, ...(label === 'crossing' ? {label} : {})};
-      if (!stationary) {
-        delete waiting.interval.detail.stationary;
-        // The pickup explains only the time it took at its stop, not a jump that goes on while the truck moves.
-        if (!loading && waiting.interval.detail.label === 'cargo-loading') waiting.interval.detail.label = 'possible-sleep';
-      }
-    } else notes.push(readingNote(trip.tripUuid, next, {cause: 'game-time-jump', label: loading ? 'cargo-loading' : label, fromMinutes: from.minutes, toMinutes: jump.toMinutes,
+      if (!stationary) delete waiting.interval.detail.stationary;
+      // A pickup does not explain a jump that goes on while the truck drives.
+      if (!undriven && waiting.interval.detail.label === 'cargo-loading') waiting.interval.detail.label = 'possible-sleep';
+    } else notes.push(readingNote(trip.tripUuid, next, {cause: 'game-time-jump', label: undriven && session.cargoLoading === trip.tripUuid ? 'cargo-loading' : label, fromMinutes: from.minutes, toMinutes: jump.toMinutes,
       ...(continuing ? {continues: true} : {}),...(stationary?{stationary:true}:{})}));
   }
   if (step.positionJump !== null) {

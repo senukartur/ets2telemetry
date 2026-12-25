@@ -953,14 +953,27 @@ describe('REG-008 cargo loading into an owned trailer', () => {
     const labels = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval.detail!.label] : []);
     expect(labels).toEqual(['possible-sleep']);
   });
-  it.each([[0, 'cargo-loading'], [20, 'possible-sleep']] as const)('keeps the explanation while a growing jump stands still (%d m/s)', (speed, label) => {
-    const s = new Script(ETS2_A), x = speed * 1.1;
+  it('explains no jump of another trip that opened in the pause of the pickup', () => {
+    const s = new Script(ETS2_A);
+    const result = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.started()), s.event(r.jobConfigured(cargoMarketJob(false))),
+      reading(s, {...stop, ms: 2200, minutes: 1000}), s.event(r.paused(), paused), s.event(r.jobConfigured(cargoMarketJob(true)), paused),
+      s.event(r.jobCleared(), paused), s.event(r.jobConfigured(otherJob()), paused), reading(s, {...stop, ms: 6200, minutes: 1000, simulation: 'paused'}),
+      s.event(r.started()), reading(s, {...stop, ...moved, ms: 7100, minutes: 1042}), s.event(r.delivered(), {advanceMs: 2000})]);
+    const labels = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' && effect.interval.detail?.cause === 'game-time-jump' ? [effect.interval.detail.label] : []);
+    expect(labels).toEqual(['possible-sleep']);
+  });
+  it.each([
+    {name: 'stands still', label: 'cargo-loading', still: true}, {name: 'drifts by 20 cm', after: {speed: 0.1, position: {x: 0.2, y: 0, z: 0}}, label: 'cargo-loading'},
+    {name: 'stands still where the game moved it', at: moved, after: moved, label: 'cargo-loading'},
+    {name: 'drives', after: {speed: 20, odometer: 1_000_022, position: {x: 22, y: 0, z: 0}}, label: 'possible-sleep'}
+  ] as {name: string; at?: Partial<At>; after?: Partial<At>; label: string; still?: boolean}[])('keeps the explanation of a growing jump until the truck drives: it $name', ({at: first = {}, after = {}, label, still: stands}) => {
+    const s = new Script(ETS2_A);
     const result = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.started()), s.event(r.jobConfigured(cargoMarketJob(false))),
       reading(s, {...stop, ms: 2200, minutes: 1000}), s.event(r.paused(), paused), s.event(r.jobConfigured(cargoMarketJob(true)), paused), s.event(r.started()),
-      reading(s, {...stop, ms: 5100, minutes: 1040}), reading(s, {...stop, ms: 6200, minutes: 1080, speed, position: {x, y: 0, z: 0}}), s.event(r.delivered(), {advanceMs: 5000})]);
-    const details = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval.detail!] : []);
-    expect(details).toEqual([expect.objectContaining({cause: 'game-time-jump', label, fromMinutes: '1000', toMinutes: '1080'})]);
-    expect(details[0].stationary).toBe(speed === 0 ? true : undefined);
+      reading(s, {...stop, ...first, ms: 5100, minutes: 1040}), reading(s, {...stop, ...after, ms: 6200, minutes: 1080}), s.event(r.delivered(), {advanceMs: 5000})]);
+    const details = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' && effect.interval.detail?.cause === 'game-time-jump' ? [effect.interval.detail] : []);
+    expect(details).toEqual([expect.objectContaining({label, fromMinutes: '1000', toMinutes: '1080'})]);
+    expect(details[0].stationary).toBe(stands);
   });
 });
 

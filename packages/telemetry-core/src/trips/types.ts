@@ -187,8 +187,8 @@ export interface SessionState {
    * so a stop across that pause is proven from here.
    */
   stopReading?: ReadingPoint;
-  /** The open trip's cargo was loaded since the last running reading: that pickup explains a game-time jump up to the next one. */
-  cargoLoading?: true;
+  /** The trip whose cargo was loaded since the last running reading: that pickup explains its game-time jump up to the next one. */
+  cargoLoading?: string;
   /** Recent game-time readings of the current connection, for game-time jumps spread over many readings (T17). */
   gameTimeWindow: GameTimeWindow | null;
   /**
