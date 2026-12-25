@@ -182,6 +182,13 @@ export interface SessionState {
   runClock: RunClock | null;
   /** Live pause and resume evidence, consumed by the first running reading or retired by a boundary. */
   roadsidePause?: RoadsidePause;
+  /**
+   * The last reading with an odometer, a position and a speed. A truck configuration empties them until its pause ends,
+   * so a stop across that pause is proven from here.
+   */
+  stopReading?: ReadingPoint;
+  /** The trip whose cargo was loaded since the last running reading: that pickup explains its game-time jump up to the next one. */
+  cargoLoading?: string;
   /** Recent game-time readings of the current connection, for game-time jumps spread over many readings (T17). */
   gameTimeWindow: GameTimeWindow | null;
   /**

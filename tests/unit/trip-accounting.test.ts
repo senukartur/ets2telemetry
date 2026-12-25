@@ -14,7 +14,7 @@ import {
   GAME_TIME_JUMP_MINUTES, GAME_TIME_JUMP_RATE, MAX_ANNOTATIONS_PER_COMMIT, MAX_EFFECTS, MAX_PLAUSIBLE_SPEED_MPS, POSITION_JUMP_MARGIN_METERS, READING_HOLE_SECONDS, ADJACENT_READING_SECONDS, initialTripState,
   jobKey, normalizeV1State, stepTrip, tripView, type NormalizedLiveState, type TripEffect, type TripInput, type TripSeed, type TripState
 } from '../../packages/telemetry-core/src/index';
-import {BASE_UTC, ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, Script, carrier, job, otherJob, r, run, sessionInput, type Step} from '../shared/trip-messages';
+import {BASE_UTC, ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, Script, cargoMarketJob, carrier, job, otherJob, r, run, sessionInput, type Step} from '../shared/trip-messages';
 
 const uuid = (session: string, eventSeq: string) => {
   const h = createHash('sha256').update(`ets2telemetry-trip-v1:${session}:${eventSeq}`, 'utf8').digest('hex');
@@ -903,6 +903,78 @@ describe('REG-008 ETS2 roadside relocation', () => {
       }
     }
   );
+});
+
+describe('REG-008 cargo loading into an owned trailer', () => {
+  // At a pickup the game re-sends the job, the truck and the trailer in a pause and then moves the clock on. The truck
+  // configuration empties the odometer, position and speed until the pause ends (SDK 1.15 sends no channels in a pause).
+  const stop = {odometer: 1_000_000, fuel: 100, speed: 0, position: {x: 0, y: 0, z: 0}};
+  const empty = {speed: null, position: undefined};
+  const sleep = {cause: 'game-time-jump', label: 'possible-sleep'}, loading = {cause: 'game-time-jump', label: 'cargo-loading'}, still = {stationary: true};
+  const moved = {position: {x: 37, y: 0, z: 0}};
+  interface Pickup {name: string; minutes?: number; before?: Partial<At>; after?: Partial<At>; loaded?: boolean; from?: boolean; reconfigured?: boolean; replayed?: boolean; notes: Record<string, unknown>[]}
+  it.each<Pickup>([
+    {name: '5 minutes', minutes: 5, notes: []},
+    {name: '42 minutes', notes: [{...loading, ...still}]},
+    {name: '600 minutes', minutes: 600, notes: [{...loading, ...still}]},
+    {name: 'a truck that the game moved', after: moved, notes: [loading]},
+    {name: 'a truck that the game moved, without a truck configuration', reconfigured: false, after: moved, notes: [loading]},
+    {name: 'a truck that the game moved too far', after: {position: {x: 5000, y: 0, z: 0}}, notes: [sleep]},
+    {name: 'a truck that the game moved too far, without a truck configuration', reconfigured: false, after: {position: {x: 5000, y: 0, z: 0}},
+      notes: [sleep, {cause: 'position-jump', label: 'possible-teleport', meters: 5000}]},
+    {name: 'a driven odometer', after: {odometer: 1_000_100}, notes: [sleep]},
+    {name: 'another truck', after: {modelId: 'vehicle.synthetic.other'}, notes: [sleep]},
+    {name: 'no change of the cargo and a truck that stood', loaded: false, notes: [{...sleep, ...still}]},
+    {name: 'no change of the cargo and a moved truck', loaded: false, after: moved, notes: [sleep]},
+    {name: 'no change of the cargo and a truck that drove before the pause', loaded: false, before: {speed: 20}, notes: [sleep]},
+    {name: 'cargo that was loaded from the start and a moved truck', from: true, after: moved, notes: [sleep]},
+    {name: 'a replayed pickup and a moved truck', replayed: true, after: moved, notes: [sleep]}
+  ])('explains the time jump of a pickup: $name', ({minutes = 42, before = {}, after = {}, loaded = true, from = false, reconfigured = true, replayed = false, notes}) => {
+    const s = new Script(ETS2_A), inPause = (record: Parameters<Script['event']>[0]) => {
+      const message = s.event(record, {...paused, advanceMs: 100});
+      if (replayed) message.data.redelivered = true;
+      return message;
+    };
+    const result = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.started()), s.event(r.jobConfigured(cargoMarketJob(from))),
+      reading(s, {...stop, ...before, ms: 2200, minutes: 1000}), s.event(r.paused(), paused), inPause(r.jobConfigured(cargoMarketJob(loaded))),
+      ...(reconfigured ? [inPause(r.truckConfigured()), inPause(r.trailerConfigured())] : []),
+      reading(s, {...(reconfigured ? empty : {...stop, ...before}), ms: 4000, minutes: 1000, simulation: 'paused'}),
+      s.event(r.started(), {advanceMs: 4000}), reading(s, {...stop, ms: 8000, minutes: 1000 + minutes, ...after}), s.event(r.delivered(), {advanceMs: 2000})]);
+    const details = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval.detail!] : []).filter(detail => /jump$/.test(String(detail.cause)));
+    const jump = {annotation: true, fromMinutes: '1000', toMinutes: String(1000 + minutes)};
+    expect(details).toEqual(notes.map(note => ({...(note.cause === 'game-time-jump' ? jump : {annotation: true}), ...note, atMonotonicNs: ns(8000)})));
+  });
+  it('explains only the jump in the pause of the pickup, not a later one', () => {
+    const s = new Script(ETS2_A);
+    const result = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.started()), s.event(r.jobConfigured(cargoMarketJob(false))),
+      reading(s, {...stop, ms: 2200, minutes: 1000}), s.event(r.paused(), paused), s.event(r.jobConfigured(cargoMarketJob(true)), paused), s.event(r.started()),
+      reading(s, {...stop, ms: 5100, minutes: 1005}), s.event(r.paused(), paused), s.event(r.started(), {advanceMs: 5000}),
+      reading(s, {...stop, ...moved, ms: 11_100, minutes: 1500}), s.event(r.delivered(), {advanceMs: 2000})]);
+    const labels = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' ? [effect.interval.detail!.label] : []);
+    expect(labels).toEqual(['possible-sleep']);
+  });
+  it('explains no jump of another trip that opened in the pause of the pickup', () => {
+    const s = new Script(ETS2_A);
+    const result = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.started()), s.event(r.jobConfigured(cargoMarketJob(false))),
+      reading(s, {...stop, ms: 2200, minutes: 1000}), s.event(r.paused(), paused), s.event(r.jobConfigured(cargoMarketJob(true)), paused),
+      s.event(r.jobCleared(), paused), s.event(r.jobConfigured(otherJob()), paused), reading(s, {...stop, ms: 6200, minutes: 1000, simulation: 'paused'}),
+      s.event(r.started()), reading(s, {...stop, ...moved, ms: 7100, minutes: 1042}), s.event(r.delivered(), {advanceMs: 2000})]);
+    const labels = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' && effect.interval.detail?.cause === 'game-time-jump' ? [effect.interval.detail.label] : []);
+    expect(labels).toEqual(['possible-sleep']);
+  });
+  it.each([
+    {name: 'stands still', label: 'cargo-loading', still: true}, {name: 'drifts by 20 cm', after: {speed: 0.1, position: {x: 0.2, y: 0, z: 0}}, label: 'cargo-loading'},
+    {name: 'stands still where the game moved it', at: moved, after: moved, label: 'cargo-loading'},
+    {name: 'drives', after: {speed: 20, odometer: 1_000_022, position: {x: 22, y: 0, z: 0}}, label: 'possible-sleep'}
+  ] as {name: string; at?: Partial<At>; after?: Partial<At>; label: string; still?: boolean}[])('keeps the explanation of a growing jump until the truck drives: it $name', ({at: first = {}, after = {}, label, still: stands}) => {
+    const s = new Script(ETS2_A);
+    const result = run(initialTripState(), [sessionInput(s.welcome()), s.event(r.started()), s.event(r.jobConfigured(cargoMarketJob(false))),
+      reading(s, {...stop, ms: 2200, minutes: 1000}), s.event(r.paused(), paused), s.event(r.jobConfigured(cargoMarketJob(true)), paused), s.event(r.started()),
+      reading(s, {...stop, ...first, ms: 5100, minutes: 1040}), reading(s, {...stop, ...after, ms: 6200, minutes: 1080}), s.event(r.delivered(), {advanceMs: 5000})]);
+    const details = result.effects.flat().flatMap(effect => effect.kind === 'completeness.add' && effect.interval.detail?.cause === 'game-time-jump' ? [effect.interval.detail] : []);
+    expect(details).toEqual([expect.objectContaining({label, fromMinutes: '1000', toMinutes: '1080'})]);
+    expect(details[0].stationary).toBe(stands);
+  });
 });
 
 describe('fix round 2', () => {

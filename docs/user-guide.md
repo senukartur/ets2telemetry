@@ -178,6 +178,8 @@ Resuming the same verified job after restarting the game or application can pres
 
 A job created in a save (for example by CargoMan) has a complete recording when the game's delivered distance is at most 2 km more than the recorded distance, which shows that the job was recorded from the load. This also holds across reconnections, game restarts and loads of earlier saves that keep a recording complete. Matching cargo and route names alone is insufficient. A short connection loss between the game and the application, with less than a minute of driving and no lost event, only adds the note **short connection loss, all events received** (Russian: **короткая потеря связи, все события получены**) under Completeness. Missing evidence or actual losses still make the recording partial; existing journal entries are not recalculated.
 
+Loading an owned trailer moves the game time on. It preserves recording completeness for any loading time, as long as the odometer does not change and the game does not move the truck far away.
+
 In ETS2, a short relocation during a recorded pause with a roughly half-hour jump in game time can appear as **Possible roadside assistance** under Completeness. It preserves recording completeness when the same truck is stopped at both observations and its odometer and recorded fuel reading agree. For electric trucks, the game supplies charge on the same channel. When the reading is unavailable, this inference is unavailable too.
 
 ## Showing or hiding the overlay
