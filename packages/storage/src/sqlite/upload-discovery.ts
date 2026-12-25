@@ -110,20 +110,6 @@ export function discoverRevision(db:Database.Database,root:bigint,revision:unkno
   }
   resolveBinding(db,root);
 }
-/**
- * Migration 14: a source held because an earlier version could not project it gets one new material version, so the
- * current projection checks it again. A projection that still fails holds it again; nothing published changes.
- * It runs the live discovery code: a later change to discoverRevision or resolveBinding must stay valid at schema 13.
- */
-export function recheckProjectionHolds(db:Database.Database):void {
-  if(!syncEnabled(db))return;
-  const held=all(db,"SELECT b.root_ref,h.revision_ref,h.mode,h.run_ref FROM upload_source_bindings b JOIN upload_change_heads h ON h.root_ref=b.root_ref WHERE b.held=1 AND b.hold_reason='projection-invalid' ORDER BY b.root_ref");
-  for(const row of held){
-    db.prepare('UPDATE upload_source_bindings SET held=0,hold_reason=NULL WHERE root_ref=?').run(row.root_ref);
-    db.prepare('UPDATE upload_change_heads SET dirty=1 WHERE root_ref=?').run(row.root_ref);
-    discoverRevision(db,row.root_ref as bigint,row.revision_ref,typeof row.run_ref==='string'?{mode:row.mode==='backfill'?'backfill':'live',runId:row.run_ref}:undefined);
-  }
-}
 /** Checks the entire explicit deletion set before returning its unowned metadata cleanup. No guard mutates data. */
 export function retainUploadDeletion(db:Database.Database,members:readonly bigint[],roots:readonly bigint[]):()=>void {
   if(!syncEnabled(db))return ()=>undefined;

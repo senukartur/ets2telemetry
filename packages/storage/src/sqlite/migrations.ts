@@ -1,5 +1,5 @@
 import {revise} from './logical-trips';
-import {recheckProjectionHolds} from './upload-discovery';
+import {recheckProjectionHolds} from './schema-v14';
 // Forward-only schema migrations. Each version is applied once, records itself in `schema_migrations` and sets
 // PRAGMA user_version; all pending versions run in one transaction. Released migrations are frozen.
 import type Database from 'better-sqlite3';

@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {afterEach,beforeEach,describe,expect,it} from 'vitest';
 import {MIGRATIONS,Storage,type SampleInput} from '../../packages/storage/src';
 import type {CargoOpening} from '../../packages/storage/src/api';
-import {openConnection} from '../../packages/storage/src/sqlite/connection';
+import {openConnection,type StorageConnection} from '../../packages/storage/src/sqlite/connection';
 import {StorageClient} from '../../packages/storage/src/client';
 import {UploadScheduler,type UploadStorage,type UploadClock} from '../../apps/desktop/src/dashboard-upload/scheduler';
 import type {UploadHttpResult} from '../../apps/desktop/src/dashboard-upload/http';
@@ -543,6 +543,51 @@ it('REG-004/012 prepares an older pin of an interrupted restart-closed trip agai
   expect(ok(storage.getUploadStoreStatus({registrationId:owner.registrationId})).heldSources).toBe(0);
   ok(storage.releaseUploadMaterialization({workId}));
   expect(ok(storage.freezeUploadMaterialization({workId:await complete(storage,{...source,...owner}),producerVersion:'test',createdUtcMs:3000}))).toMatchObject({status:'frozen',reason:null});
+});
+
+/** A real contradiction: the closed member itself reports a different job, which no later session may close. */
+const contradict=(conn:StorageConnection,tripUuid:string)=>expect(conn.writer().prepare("UPDATE trips SET close_reason='different-job' WHERE trip_uuid=? AND close_reason='restart'").run(tripUuid).changes).toBe(1);
+
+it('REG-004/012 holds an older pin with a real contradiction after preparing it again once',async()=>{
+  const conn=await openConnection(ws.options({purpose:'history'})),storage=new Storage(conn);opened.push(storage);
+  const owner=await connectOwner(storage),source=await recordRestartInterruption(storage),db=conn.writer();contradict(conn,source.tripUuid);
+  const freeze=(workId:string)=>ok(storage.freezeUploadMaterialization({workId,producerVersion:'test',createdUtcMs:3000}));
+  const workId=await complete(storage,{...source,...owner});
+  db.prepare("UPDATE upload_materializations SET pin_json=json_remove(pin_json,'$.facts.closedMemberReason') WHERE work_id=?").run(workId);
+  db.prepare("UPDATE upload_projection_pins SET metadata_json=(SELECT pin_json FROM upload_materializations WHERE work_id=?) WHERE pin_id=?").run(workId,workId);
+  expect(freeze(workId)).toMatchObject({status:'stale',reason:'material-changed'});
+  ok(storage.releaseUploadMaterialization({workId}));
+  expect(freeze(await complete(storage,{...source,...owner}))).toMatchObject({status:'held',reason:'projection-invalid'});
+  expect(ok(storage.beginUploadMaterialization({tripUuid:source.tripUuid,registrationId:owner.registrationId,workId:randomUUID()})).status).toBe('held');
+  expect(db.prepare('SELECT count(*) FROM upload_envelopes').pluck().get()).toBe(0n);
+});
+
+it('REG-013 migration 14 keeps the delivery mode, holds a real contradiction again and skips a source without a change head',async()=>{
+  const conn=await openConnection(ws.options({purpose:'history'})),storage=new Storage(conn);
+  const owner=await connectOwner(storage),source=await recordRestartInterruption(storage),db=conn.writer();contradict(conn,source.tripUuid);
+  const root=db.prepare('SELECT id FROM trips WHERE trip_uuid=?').pluck().get(source.tripUuid);
+  const other=db.prepare('SELECT root_ref FROM upload_source_bindings WHERE root_ref<>?').pluck().get(root);
+  const head=(from:typeof db)=>from.prepare('SELECT material_version,dirty,mode,run_ref FROM upload_change_heads WHERE root_ref=?').get(root) as {material_version:bigint;run_ref:string};
+  const binding=(from:typeof db,ref:unknown)=>from.prepare('SELECT held,hold_reason FROM upload_source_bindings WHERE root_ref=?').get(ref);
+  const invalid={held:1n,hold_reason:'projection-invalid'};
+  db.prepare("UPDATE upload_change_heads SET mode='backfill' WHERE root_ref=?").run(root);
+  const heldWork=await complete(storage,{...source,...owner});
+  expect(ok(storage.freezeUploadMaterialization({workId:heldWork,producerVersion:'test',createdUtcMs:3000}))).toMatchObject({status:'held',reason:'projection-invalid'});
+  ok(storage.releaseUploadMaterialization({workId:heldWork}));
+  db.prepare("UPDATE upload_source_bindings SET held=1,hold_reason='projection-invalid' WHERE root_ref=?").run(other);
+  db.prepare('DELETE FROM upload_change_heads WHERE root_ref=?').run(other);
+  const before=head(db);
+  db.prepare('DELETE FROM schema_migrations WHERE version=14').run();db.pragma('user_version = 13');storage.close();
+
+  const upgradedConn=await openConnection(ws.options({purpose:'history'})),upgraded=new Storage(upgradedConn),after=upgradedConn.writer();
+  expect(head(after)).toEqual({material_version:before.material_version+1n,dirty:0n,mode:'backfill',run_ref:before.run_ref});
+  expect(binding(after,root)).toEqual({held:0n,hold_reason:null});expect(binding(after,other)).toEqual(invalid);
+  expect(ok(upgraded.freezeUploadMaterialization({workId:await complete(upgraded,{...source,...owner}),producerVersion:'test',createdUtcMs:3000}))).toMatchObject({status:'held',reason:'projection-invalid'});
+  upgraded.close();
+  // The migration runs once: the next start leaves the renewed hold alone.
+  const last=await openConnection(ws.options({purpose:'history'})),storageAgain=new Storage(last);opened.push(storageAgain);
+  expect(binding(last.writer(),root)).toEqual(invalid);expect(head(last.writer()).material_version).toBe(before.material_version+1n);
+  expect(ok(storageAgain.getUploadStoreStatus({registrationId:owner.registrationId})).heldSources).toBe(2);
 });
 
 it('REG-013 migration 14 checks a source held by an earlier projection again, and the next freeze sends it',async()=>{

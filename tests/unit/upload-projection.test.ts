@@ -73,6 +73,12 @@ describe('private Dashboard summary projection', () => {
       else expect(result).toEqual({status:'hold',reason:'evidence-contradictory'});
     }
   });
+  it.each(['configuration-cleared','discontinuity','gap'] as const)('refuses a later-session carrier under the logical reason %s even when the closed member restarted', reason => {
+    const f=fixture();Object.assign(f.pin.facts,{outcome:'none',closeReason:reason,outcomeOccurrence:null,closedMemberReason:'restart',
+      close:{pluginSessionId:db,rawTripUuid:root,eventSeq:'1',type:'job.configured',utcMs:2000}});
+    let fold=beginUploadFold(f.pin);for(const page of f.pages)fold=advanceUploadFold(f.pin,fold,page,()=>true);
+    for(const result of [mapUploadProjection(f.pin,f.pages),finishUploadFold(f.pin,fold)])expect(result).toEqual({status:'hold',reason:'evidence-contradictory'});
+  });
   it('refuses a pin whose closed member reason is not a close reason', () => {
     const f=fixture();(f.pin.facts as unknown as Record<string, unknown>).closedMemberReason='crash';expect(isUploadProjection(f.pin)).toBe(false);
     f.pin.facts.closedMemberReason=null;expect(isUploadProjection(f.pin)).toBe(true);

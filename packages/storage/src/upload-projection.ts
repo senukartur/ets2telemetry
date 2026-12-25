@@ -187,9 +187,10 @@ function poolTrailer(items: UploadTrailer[], c: UploadConfiguration): void {
 
 /**
  * A restart close is carried by an event of a new session while it closes an earlier raw trip. An interrupted group keeps
- * that carrier under the logical reason `different-job`, so the closed member's own reason also counts.
+ * that carrier under the logical reason `different-job`, so only there the closed member's own reason also counts.
  */
-const restartCarrier = (f: UploadFacts): boolean => f.closeReason === 'restart' || f.closedMemberReason === 'restart';
+const restartCarrier = (f: UploadFacts): boolean =>
+  f.closeReason === 'restart' || f.closeReason === 'different-job' && f.closedMemberReason === 'restart';
 /** Complete private pages are required. This result still needs a transactional root/owner freeze before publication. */
 export function mapUploadProjection(pin: UploadProjection, pages: readonly UploadProjectionPage[]): UploadMapping {
   const hold = (reason: Extract<UploadMapping, {status: 'hold'}>['reason']): UploadMapping => ({status: 'hold', reason});
