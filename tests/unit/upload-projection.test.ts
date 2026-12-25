@@ -61,6 +61,28 @@ describe('private Dashboard summary projection', () => {
       close:{pluginSessionId:db,rawTripUuid:root,eventSeq:'1',type:'job.configured',utcMs:2000}});
     expect(mapped(f).provenance.close).toEqual(f.pin.facts.close);
   });
+  // An interrupted group reports different-job; only the closed member's own restart explains a later-session carrier.
+  it.each([['restart',true],['different-job',false],['absent',false]] as const)('accepts a later-session carrier of an interrupted group when the closed member says %s: %s', (member, accepted) => {
+    const f=fixture();Object.assign(f.pin.facts,{outcome:'none',closeReason:'different-job',outcomeOccurrence:null,
+      close:{pluginSessionId:db,rawTripUuid:root,eventSeq:'1',type:'job.configured',utcMs:2000}});
+    if(member!=='absent')f.pin.facts.closedMemberReason=member;
+    expect(isUploadProjection(f.pin)).toBe(true);
+    let fold=beginUploadFold(f.pin);for(const page of f.pages)fold=advanceUploadFold(f.pin,fold,page,()=>true);
+    for(const result of [mapUploadProjection(f.pin,f.pages),finishUploadFold(f.pin,fold)]){
+      if(accepted){expect(result.status).toBe('projected');if(result.status==='projected')expect(result.summary.snapshot.closeReason).toBe('different-job');}
+      else expect(result).toEqual({status:'hold',reason:'evidence-contradictory'});
+    }
+  });
+  it.each(['configuration-cleared','discontinuity','gap'] as const)('refuses a later-session carrier under the logical reason %s even when the closed member restarted', reason => {
+    const f=fixture();Object.assign(f.pin.facts,{outcome:'none',closeReason:reason,outcomeOccurrence:null,closedMemberReason:'restart',
+      close:{pluginSessionId:db,rawTripUuid:root,eventSeq:'1',type:'job.configured',utcMs:2000}});
+    let fold=beginUploadFold(f.pin);for(const page of f.pages)fold=advanceUploadFold(f.pin,fold,page,()=>true);
+    for(const result of [mapUploadProjection(f.pin,f.pages),finishUploadFold(f.pin,fold)])expect(result).toEqual({status:'hold',reason:'evidence-contradictory'});
+  });
+  it('refuses a pin whose closed member reason is not a close reason', () => {
+    const f=fixture();(f.pin.facts as unknown as Record<string, unknown>).closedMemberReason='crash';expect(isUploadProjection(f.pin)).toBe(false);
+    f.pin.facts.closedMemberReason=null;expect(isUploadProjection(f.pin)).toBe(true);
+  });
   it('keeps a checkpoint start unobserved despite a later observed member and supports cancellation', () => {
     const f=fixture();Object.assign(f.pin.facts,{openedBy:'checkpoint',opening:null,checkpointNextEventSeq:'1200',checkpointUtcMs:900,outcome:'cancelled',penalty:{available:true,value:{raw:'0',sdkType:'s64',currency:{status:'unknown'}}}});
     f.pin.facts.outcomeOccurrence!.type='job.cancelled';const s=mapped(f).summary.snapshot;

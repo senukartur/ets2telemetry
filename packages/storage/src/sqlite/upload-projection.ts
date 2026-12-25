@@ -54,15 +54,15 @@ function facts(db: Database.Database, snap: LogicalSnapshot, pin: LogicalRow): U
   const event = row.outcome_event_ref === null ? undefined : required(get(db,'SELECT payload_json FROM events WHERE id=?',row.outcome_event_ref));
   const record = event ? (JSON.parse(String(event.payload_json)) as {record: Record<string, unknown>}).record : {};
   const money = (key: string): Available<Money> => (record[key] ?? {available:false,reason:'not-observed'}) as Available<Money>;
-  let close: QualifiedOccurrence | null = null;
+  let close: QualifiedOccurrence | null = null, closedMemberReason: UploadFacts['closeReason'] = null;
   if (row.outcome !== 'open' && row.closed_by_session_ref !== null && row.closed_by_event_seq !== null) {
     // Closed raw rows cannot close again. Membership and carrier equality select the member of this revision,
     // independently of a gameplay outcome or the mutable current logical head.
-    const closed = required(get(db,'SELECT id,trip_uuid FROM trips WHERE id=?',pin.close_trip_ref));
+    const closed = required(get(db,'SELECT id,trip_uuid,close_reason FROM trips WHERE id=?',pin.close_trip_ref));
     const observation = get(db,'SELECT 1 FROM observation_closes WHERE trip_ref=?',closed.id);
     const carrier = observation ? undefined : get(db,'SELECT id FROM events WHERE plugin_session_id=? AND event_seq=? AND id<=?',row.closed_by_session_ref,row.closed_by_event_seq,snap.events);
     // A checkpoint/gap carrier is not an observed event. Its label must not become actual terminal time.
-    if (carrier) close = occurrence(db,carrier.id,String(closed.trip_uuid),snap);
+    if (carrier) {close = occurrence(db,carrier.id,String(closed.trip_uuid),snap); closedMemberReason = closed.close_reason as UploadFacts['closeReason'];}
   }
   const measure = <U extends string>(key: string, unit: U) => ({...av(row,key),unit});
   const unknown = {available:false,reason:'not-observed'} as const;
@@ -83,7 +83,7 @@ function facts(db: Database.Database, snap: LogicalSnapshot, pin: LogicalRow): U
     clockAnomaly: opening?.utcMs !== null && opening?.utcMs !== undefined && opening.utcMs !== n(row.started_utc_ms)
       || outcome?.utcMs !== null && outcome?.utcMs !== undefined && row.ended_utc_ms !== null && outcome.utcMs !== n(row.ended_utc_ms),
     hardModeResult: deriveTripHardModeResult(row.is_hard_mode === 1n), accounting: {...accounting, fuel: diesel ? accounting.fuel : 'unknown'},
-    cargoClassification: readCargoClassification(row.cargo_classification) ?? null};
+    cargoClassification: readCargoClassification(row.cargo_classification) ?? null, closedMemberReason};
 }
 
 const generation = (db: Database.Database, root: unknown) => get(db,'SELECT generation FROM upload_projection_evidence_versions WHERE root_ref=?',root)?.generation ?? 0n;

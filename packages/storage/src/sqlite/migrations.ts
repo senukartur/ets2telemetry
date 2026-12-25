@@ -1,4 +1,5 @@
 import {revise} from './logical-trips';
+import {recheckProjectionHolds} from './schema-v14';
 // Forward-only schema migrations. Each version is applied once, records itself in `schema_migrations` and sets
 // PRAGMA user_version; all pending versions run in one transaction. Released migrations are frozen.
 import type Database from 'better-sqlite3';
@@ -44,7 +45,9 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
   }}),
   Object.freeze({version: 13, name: '0013-sample-cargo-damage', up(db: Database.Database) {
     db.exec('ALTER TABLE samples ADD COLUMN cargo_damage_fraction REAL CHECK (cargo_damage_fraction BETWEEN 0 AND 1)');
-  }})
+  }}),
+  // A restart close of an interrupted group was refused as a contradictory projection; its held sources are checked again.
+  Object.freeze({version: 14, name: '0014-recheck-projection-holds', up(db: Database.Database) {recheckProjectionHolds(db);}})
 ]);
 
 /** The schema version a migration list produces; versions must be 1, 2, ... without gaps. */
