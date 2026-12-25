@@ -21,7 +21,7 @@ import path from 'node:path';
 import type {SampleInput, Storage} from '../../packages/storage/src';
 import {attachTripUuidFor,tripUuidFor, type EventMessage, type ProfileObservation} from '../../packages/telemetry-core/src';
 import {validateJournalTripDetail, validateJournalEventPage,validateJournalIntervalPage,type JournalTripDetail,type JournalTripPage} from '../../packages/contracts/src/journal';
-import {ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, job, otherJob, r, Script, trailer, truck} from '../shared/trip-messages';
+import {cargoMarketJob, ETS2_A, ETS2_B, GAME_CLOCK_1, GAME_CLOCK_2, job, otherJob, r, Script, trailer, truck} from '../shared/trip-messages';
 import {FINAL_PROCESS_PROFILE_DELAY_MS, INCIDENT_EXPECTED, INCIDENT_JOB, INCIDENT_JOB_U32_MAX_DEADLINE, INCIDENT_JOB_WITHOUT_CARGO_ID, INCIDENT_JOB_WITHOUT_DEADLINE,
   INCIDENT_OTHER_JOB, INCIDENT_SEGMENTS, INCIDENT_SESSIONS, incidentDelivered, incidentTripUuid, type IncidentSegment} from '../shared/trip-continuation-incident';
 import type {JobConfiguration} from '../../packages/contracts/src/protocol-v1';
@@ -1703,6 +1703,65 @@ describe('REG-003/005/008/012/014 durable logical trips', () => {
     const raw = ok(await client.getTrip(uuid));
     expect(raw).toMatchObject({observedDistanceM: {available: true, value: 20}, fuelUsedL: {available: true, value: 0.5}});
     expect(await client.close()).toEqual({clean: true});
+  });
+  // A pickup with an owned trailer: the game re-sends the job, the truck and the trailer in a pause and then moves the
+  // clock on. The truck configuration empties the truck's readings until the pause ends.
+  it.each([
+    ['42 minutes at a standstill', {}, 'complete'], ['600 minutes at a standstill', {minutes: 600}, 'complete'],
+    ['42 minutes after which the game moved the truck', {x: 37}, 'complete'], ['a move without a change of the cargo', {x: 37, loaded: false}, 'partial'],
+    ['a driven odometer', {odometer: 100}, 'partial'], ['a truck moved too far', {x: 5000}, 'partial'],
+    ['loading while the simulation runs', {minutes: 0, running: true}, 'complete']
+  ] as const)('records a pickup with an owned trailer (%s), and the unloading belongs to no trip', async (_name, options, expected) => {
+    const {minutes, x, odometer, loaded, running} = {minutes: 42, x: 0, odometer: 0, loaded: true, running: false, ...options};
+    const worker = storageWorker(), client = new StorageClient(worker.handle, {closeGraceMs: TEST_CLOSE_GRACE_MS});
+    const s = new Script(ETS2_A), context = {receivedUtcMs: 1000}, recorder = new TripRecorderSink(client, {profileEvidence: () => proof(s)});
+    ok(await client.open({path: ws.database, backupsDirectory: ws.backups, purpose: 'synthetic', appVersion: 'test'}));
+    let current = cargoMarketJob(false);
+    const commit = async (record: Parameters<Script['event']>[0], simulation: 'paused' | 'running' = 'paused') => {
+      const message = s.event(record, {simulation, advanceMs: 100});
+      succeeded(await recorder.commit(message, context));
+      return tripUuidFor(s.session, message.data.eventSeq);
+    };
+    const read = async (at: {x: number; odometer: number; minutes: number; speed?: number}, advanceMs = 1000) => {
+      succeeded(recorder.observe(s.snapshot({configuration: s.checkpoint(current).data.state.configuration, simulation: 'running',
+        odometer: {available: true, value: 1_000_000 + at.odometer, unit: 'm'}, fuel: {available: true, value: 100 - at.odometer / 1000, unit: 'L'}, speed: {available: true, value: at.speed ?? 0, unit: 'm/s'},
+        gameTime: {available: true, value: String(12_345 + at.minutes), unit: 'min', clockId: GAME_CLOCK_1},
+        worldPlacement: {available: true, value: {position: {x: at.x, y: 0, z: 0}, orientation: {heading: 0, pitch: 0, roll: 0}}}}, advanceMs), context));
+      if (recorder.attach.due()) succeeded(await recorder.attach.open(context));
+    };
+    succeeded(await recorder.openSession(s.welcome()));
+    succeeded(recorder.observe(s.checkpoint(null), context));
+    await commit(r.started(), 'running');
+    const uuid = await commit(r.jobConfigured(current), 'running');
+    await read({x: 0, odometer: 0, minutes: 0}); await read({x: 0, odometer: 0, minutes: 0});
+    const during = running ? 'running' as const : 'paused' as const;
+    if (!running) await commit(r.paused());
+    current = cargoMarketJob(loaded);
+    await commit(r.jobConfigured(current), during); await commit(r.truckConfigured(), during); await commit(r.trailerConfigured(), during);
+    if (!running) {
+      const none = {available: false, reason: 'not-observed'} as const;
+      succeeded(recorder.observe(s.snapshot({configuration: s.checkpoint(current).data.state.configuration, simulation: 'paused', odometer: {...none, unit: 'm'}, fuel: {...none, unit: 'L'}, speed: {...none, unit: 'm/s'},
+        gameTime: {available: true, value: '12345', unit: 'min', clockId: GAME_CLOCK_1}, worldPlacement: none}, 1000), context));
+      await commit(r.started(), 'running');
+    }
+    await read({x, odometer, minutes}, 50);
+    await read({x: x + 20, odometer: odometer + 20, minutes, speed: 20});
+    succeeded(await recorder.samples.write(3600, true));
+    await commit(r.paused()); await commit(r.delivered());
+    // Unloading moves the clock on after the delivery; the next job opens while that jump is still recent.
+    await commit(r.jobCleared()); await commit(r.started(), 'running');
+    const unloaded = {x: x + 20, odometer: odometer + 20, minutes: minutes + 90};
+    await read(unloaded, 50);
+    current = cargoMarketJob(false);
+    const next = await commit(r.jobConfigured(current), 'running');
+    await read(unloaded); await read({...unloaded, x: x + 40, odometer: odometer + 40, speed: 20});
+    await commit(r.delivered());
+    const {trip} = ok(await client.journalTrip(uuid)), after = ok(await client.journalTrip(next)).trip;
+    const intervals = ok(await client.journalIntervals(next, {limit: 100})).intervals;
+    expect(await client.close()).toEqual({clean: true});
+    expect([trip.outcome, trip.recordingCompleteness]).toEqual(['delivered', expected]);
+    if (expected === 'complete') expect(trip).toMatchObject({observedDistanceM: {available: true, value: 20}, accounting: {distance: {status: 'complete'}, fuel: {status: 'complete'}}});
+    expect([after.outcome, after.recordingCompleteness, intervals]).toEqual(['delivered', 'complete', []]);
   });
   it('rejects malformed captured boundaries at the real worker without changing coverage or samples',async()=>{
     const worker=storageWorker(ENGINE_0),client=new StorageClient(worker.handle,{closeGraceMs:TEST_CLOSE_GRACE_MS}),script=new Script(ETS2_A);

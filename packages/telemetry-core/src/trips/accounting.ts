@@ -71,8 +71,11 @@ function sampleOf(point: ReadingPoint): StepSample {
 
 /** A step across a source, truck or game-clock boundary: nothing else is compared across it. */
 const BOUNDARY = new Set(['source-changed', 'truck-changed', 'game-clock-rotated']);
-/** `crossing` when a ferry or train event is next to the jump (T17), else an inference. */
-export type JumpLabel = 'crossing' | 'possible-sleep' | 'possible-teleport';
+/**
+ * `crossing` when a ferry or train event is next to the jump (T17), `cargo-loading` for a game-time jump in the pause of
+ * a cargo pickup across which the odometer did not change, else an inference.
+ */
+export type JumpLabel = 'crossing' | 'cargo-loading' | 'possible-sleep' | 'possible-teleport';
 export interface ReadingStep {
   odometer: OdometerStep; fuel: FuelStep;
   /** Source nanoseconds between the readings, or null across capture clocks or out of order. */
@@ -117,6 +120,17 @@ const ROADSIDE_EDGE_NS = 2n * NS_PER_SECOND;
 const STOPPED_SPEED_MPS = 0.05;
 const STATIONARY_POSITION_METERS = 0.05;
 const MAX_ROADSIDE_RELOCATION_METERS = 50;
+
+/** Whether a reading can prove a stop: it has an odometer, a position and a speed. */
+export const isStopReading = (point: ReadingPoint): boolean => point.odometer.state === 'value' && point.position !== null && point.speedMps != null;
+/** Whether the truck drove no distance over a step; the game can still have moved it. */
+export const isUndriven = (step: ReadingStep): boolean => !step.boundary && step.odometer.kind === 'continuous' && step.odometer.meters === 0;
+/** Whether the truck stood at one point over a step, however much time passed. */
+export function isStationary(prev: ReadingPoint, next: ReadingPoint, step: ReadingStep): boolean {
+  return isUndriven(step) && prev.position !== null && next.position !== null && prev.speedMps != null && next.speedMps != null
+    && Math.hypot(prev.position.x - next.position.x, prev.position.y - next.position.y, prev.position.z - next.position.z) <= STATIONARY_POSITION_METERS
+    && Math.max(Math.abs(prev.speedMps), Math.abs(next.speedMps)) <= STOPPED_SPEED_MPS;
+}
 
 /** The SDK exposes no recovery event. Recognize only the observed short ETS2 relocation at a live pause boundary. */
 export function roadsideRelocation(pause: RoadsidePause, prev: ReadingPoint, next: ReadingPoint, step: ReadingStep): number | null {

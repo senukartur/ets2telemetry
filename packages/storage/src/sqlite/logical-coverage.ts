@@ -339,7 +339,7 @@ export function advanceCoverage(db: Database.Database, id: unknown, group: Row, 
     if (group.accounting_engine === 1n && interval.kind === 'discontinuity' && interval.trip_ref === row.id && coverage.member === String(row.id) && coverage.phase !== 'active'
       && (detail.cause === 'reload' && detail.continuationOf === reloaded()?.continuationOf
         || detail.cause === 'save-load' && typeof detail.atEventSeq === 'string' && detail.atEventSeq === reloaded()?.regression)) continue;
-    if (interval.kind === 'discontinuity' && detail.annotation === true && (detail.label === 'crossing'
+    if (interval.kind === 'discontinuity' && detail.annotation === true && (detail.label === 'crossing' || detail.cause === 'game-time-jump' && detail.label === 'cargo-loading'
       || detail.cause === 'game-time-jump' && detail.label === 'possible-sleep' && detail.stationary === true)) continue;
     if (interval.kind === 'event-loss') coverage.losses |= COVERAGE_LOSS.event;
     else if (interval.kind === 'sample-loss') coverage.losses |= COVERAGE_LOSS.sample;

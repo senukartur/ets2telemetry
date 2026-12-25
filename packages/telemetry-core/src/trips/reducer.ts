@@ -8,7 +8,7 @@ import type {CompletenessInterval} from '../../../storage/src/api';
 import type {StepSample} from '../derived';
 import {liveTruckPowertrain} from '../truck-powertrain';
 import {
-  accumulate, advanceGameTime, classifyStep, accountingUpdate, isFastAdvance, isLongRun, isReadingHole, jumpLabel, newAccounting, odometerDeltaM, readingPoint, REFUEL_READING_LIMIT,
+  accumulate, advanceGameTime, classifyStep, accountingUpdate, isFastAdvance, isLongRun, isReadingHole, isStationary, isStopReading, isUndriven, jumpLabel, newAccounting, odometerDeltaM, readingPoint, REFUEL_READING_LIMIT,
   roadsideRelocation, runningNsAt, startRunClock, switchRunClock,
   type GameTimeJump, type ReadingPoint, type ReadingStep
 } from './accounting';
@@ -277,13 +277,17 @@ function tally(totals: MoneyTotals, amount: Available<Money>) {
   else totals.byCurrency.push({currency: {...money.currency}, sdkType: money.sdkType, total: BigInt(money.raw).toString(), count: 1});
 }
 
-function onJobConfigured(c: Carrier, record: Extract<EventRecord, {type: 'job.configured'}>) {
+function onJobConfigured(c: Carrier, record: Extract<EventRecord, {type: 'job.configured'}>, redelivered: boolean) {
   const key = jobKey(record), trip = c.slot.trip;
   if (trip === null) { openFromEvent(c, record, key); return; }
   if (trip.jobKey === key) {
     const loaded = plain(record.cargoLoaded);
     // The same job while active: a re-send, such as the cargo-market pickup that changes only cargoLoaded (O3).
-    if (trip.phase === 'active') { trip.cargoLoaded = loaded; return; }
+    if (trip.phase === 'active') {
+      if (beforeLoaded(trip) && loaded.available && loaded.value && !redelivered && !replayed(c)) c.session.cargoLoading = true;
+      trip.cargoLoaded = loaded;
+      return;
+    }
     // After a clear, a re-send continues the trip only when every attribute, cargoLoaded included, is identical
     // (DESIGN-DECISIONS.md, October 14, 2026); a reload check then decides (T8).
     if (canonicalJson(loaded) === canonicalJson(trip.cargoLoaded)) {
@@ -470,7 +474,7 @@ function stepEvent(state: TripState, message: EventMessage, coveredThrough: Uint
     case 'job.configured':
       c.prestartAcceptance=session.emptyJobObserved===true && session.attachedFromEventSeq!==null && !session.hasStarted && !session.prestartBlocked
         && c.slot.trip===null && !message.data.redelivered && !replayed(c);
-      session.prestartBlocked=true;session.emptyJobObserved=false;onJobConfigured(c, record);break;
+      session.prestartBlocked=true;session.emptyJobObserved=false;onJobConfigured(c, record, message.data.redelivered);break;
     case 'job.cleared':
       session.emptyJobObserved=!message.data.redelivered && !replayed(c);
       endUntracked(c);
@@ -897,7 +901,7 @@ function stepDisconnected(state: TripState): TripStepResult {
       runClock: run === null ? null : {...run, running: run.running || session.simulation === 'running'}, undecided: false};
     // The next connection starts its own readings; only a short connection loss is bridged (T16).
     session.lastReading = null; session.connectionSinceNs = null; session.runClock = null; session.gameTimeWindow = null; session.jumpEpisode = null; session.bridge = null;
-    delete session.roadsidePause;
+    delete session.roadsidePause; delete session.cargoLoading;
   }
   return {ok: true, state: draft, effects: []};
 }
@@ -982,7 +986,8 @@ function stepReading(state: TripState, sample: StepSample & {utcMs?: number}, cu
     if (prev === null || acc.lastReading !== 'active' || trip.phase !== 'active') acc.refuelling = false;
     acc.lastReading = trip.phase === 'active' ? 'active' : 'open';
   }
-  if (next.simulation === 'running') delete session.roadsidePause;
+  if (next.simulation === 'running') { delete session.roadsidePause; delete session.cargoLoading; }
+  if (isStopReading(next)) session.stopReading = next;
   session.jumpEpisode = relocated || advanced.jump === null ? null : jump === null ? episode
     : {tripUuid: annotated ?? (jump.grows === 'extend' ? episode?.tripUuid ?? null : null), lastNs: next.capture.monotonicNs, lastMinutes: next.gameTime.minutes!};
   session.lastReading = next; session.runClock = startRunClock(next);
@@ -1029,15 +1034,19 @@ function accountStep(slot: GameSlot, trip: OpenTrip, session: SessionState, prev
     const from = continuing ? {ns: episode.lastNs, minutes: episode.lastMinutes} : {ns: jump.fromNs, minutes: jump.fromMinutes};
     const label = jumpLabel(session.lastTransfer, from.ns, next, 'possible-sleep');
     const waiting = continuing ? waitingNote(slot, trip.tripUuid, 'game-time-jump') : undefined;
-    const stationary=step.odometer.kind==='continuous' && step.odometer.meters===0 && !step.boundary && prev.position && next.position
-      && Math.hypot(prev.position.x-next.position.x,prev.position.y-next.position.y,prev.position.z-next.position.z)<=0.05
-      && prev.speedMps!==null && prev.speedMps!==undefined && next.speedMps!==null && next.speedMps!==undefined
-      && Math.max(Math.abs(prev.speedMps),Math.abs(next.speedMps))<=0.05;
+    // Without the truck's values in the previous reading, the last reading that has them proves the stop.
+    const stop = session.stopReading, known = !isStopReading(prev) && stop !== undefined && BigInt(stop.capture.monotonicNs) <= BigInt(prev.capture.monotonicNs) ? stop : prev;
+    const across = known === prev ? step : classifyStep(known, next, session.lastTransfer);
+    const stationary = isStationary(known, next, across), loading = session.cargoLoading === true && isUndriven(across) && across.positionJump === null;
     if (waiting !== undefined) {
       const detail = waiting.interval.detail!;
       waiting.interval.detail = {...detail, toMinutes: jump.toMinutes, lastAtMonotonicNs: next.capture.monotonicNs, ...(label === 'crossing' ? {label} : {})};
-      if(!stationary)delete waiting.interval.detail.stationary;
-    } else notes.push(readingNote(trip.tripUuid, next, {cause: 'game-time-jump', label, fromMinutes: from.minutes, toMinutes: jump.toMinutes,
+      if (!stationary) {
+        delete waiting.interval.detail.stationary;
+        // The pickup explains only the time it took at its stop, not a jump that goes on while the truck moves.
+        if (!loading && waiting.interval.detail.label === 'cargo-loading') waiting.interval.detail.label = 'possible-sleep';
+      }
+    } else notes.push(readingNote(trip.tripUuid, next, {cause: 'game-time-jump', label: loading ? 'cargo-loading' : label, fromMinutes: from.minutes, toMinutes: jump.toMinutes,
       ...(continuing ? {continues: true} : {}),...(stationary?{stationary:true}:{})}));
   }
   if (step.positionJump !== null) {
