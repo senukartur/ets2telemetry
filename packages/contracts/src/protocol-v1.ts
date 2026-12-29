@@ -537,7 +537,7 @@ export interface LiveObservationV1 {
 }
 const NOT_OBSERVED_WINDOW = Object.freeze({available: false, reason: 'not-observed'});
 /**
- * Validate the live v1 projection. Older peers omit the optional MP clock diagnostic. All other fields
+ * Validate the live v1 projection. Older peers omit the optional multiplayer clock offset. All other fields
  * use the corresponding unavailable values for unsupported readings. Reject a window or any key outside the whitelist.
  */
 export function validateLiveObservationV1(v: unknown): LiveObservationV1 {
