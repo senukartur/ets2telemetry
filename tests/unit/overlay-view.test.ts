@@ -198,15 +198,15 @@ it.each(['en', 'ru'] as const)('splits the RPM number from its localized unit in
 // forms on separate lines ('R0\n0H\n0L' instead of 'R0'), so the expected gear reserve below changed accordingly.
 // ET-050b (B8): the requirement changed again; the reserve adds the crawler labels LH and LL ('R0\n0H\n0L\nLH\nLL').
 // ET-050b ETS2 crawler amendment (October 26, 2026): it adds the ETS2 crawler labels C1 and C2 ('R0\n0H\n0L\nLH\nLL\nC1\nC2').
-it('reserves stable value widths for speed, gear and RPM only, in every layout, language and state', () => {
+it('reserves stable widths for speed, gear, RPM and the clock in every layout, language and state', () => {
   const sections: OverlayPresentation['sections'] = [{id: 'speed', state: 'value', text: '9 km/h'}, {id: 'gear', state: 'value', text: 'N'},
     {id: 'rpm', state: 'value', text: '999 rpm'}, {id: 'fuel', state: 'value', text: '7.0 L'}, {id: 'range', state: 'value', text: '90 km'},
-    {id: 'sdk-consumption', state: 'value', text: '25.0 L/100 km'}, {id: 'game-time', state: 'value', text: 'Day 1, 08:00'}];
+    {id: 'sdk-consumption', state: 'value', text: '25.0 L/100 km'}, {id: 'game-time', state: 'value', text: '20:37'}];
   for (const layout of ['strip', 'card', 'cluster', 'hud'] as const) for (const language of ['en', 'ru'] as const) for (const available of [true, false]) {
     const view = overlayView({...base, layout, language, speed: available ? '9' : '—', fuel: available ? '7.0' : '—',
       sections: available ? sections : sections.map(section => ({id: section.id, state: 'unavailable' as const}))});
     expect(view.items.map(item => [item.id, item.reserve]), `${layout} ${language} ${available}`).toEqual([['speed', '000'], ['gear', 'R0\n0H\n0L\nLH\nLL\nC1\nC2'], ['rpm', '0000'],
-      ['fuel', undefined], ['range', undefined], ['sdk-consumption', undefined], ['game-time', undefined]]);
+      ['fuel', undefined], ['range', undefined], ['sdk-consumption', undefined], ['game-time', '00:00']]);
   }
 });
 
