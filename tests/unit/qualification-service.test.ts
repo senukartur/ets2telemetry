@@ -7,7 +7,7 @@ import type {QualificationHttpResult,QualificationRoute} from '../../apps/deskto
 import type {UploadActiveConfiguration} from '../../packages/storage/src/upload-sync';
 import type {QualificationWire,QualificationState} from '../../packages/contracts/src/qualification';
 import type {QualificationLocalSource} from '../../packages/storage/src/qualification';
-import {Script,ETS2_A,job,trailer} from '../shared/trip-messages';
+import {Script,ETS2_A,GAME_CLOCK_2,job,trailer} from '../shared/trip-messages';
 const fixtures=JSON.parse(readFileSync('tests/fixtures/qualification/companion-v1.json','utf8')) as {schema:string;value:unknown}[];
 const cap=fixtures.find(f=>f.schema==='Capabilities')!.value as QualificationWire['Capabilities'];
 const snapshot=fixtures.find(f=>f.schema==='Qualification')!.value as QualificationWire['Qualification'];
@@ -44,6 +44,86 @@ function sizeError():QualificationHttpResult {
   if(!fixture)throw Error('MISSING_REVIEWED_SIZE_ERROR_FIXTURE');return {...success(fixture.value),statusCode:422};
 }
 describe('companion recovery and retirement (REG-010/011/012/014)',()=>{
+  it.each(['late binding','unavailable simulation','clock reset','joined recording','in-flight join'] as const)('REG-003/008 rechecks a loaded job after %s without another pickup',async scenario=>{
+    vi.useFakeTimers();
+    const root=randomUUID(),member=randomUUID(),jobConfig=job();
+    const checkpoint=new Script(ETS2_A).checkpoint(jobConfig);
+    const live={source:{...checkpoint.source,origin:'game' as const},capture:checkpoint.capture,state:checkpoint.data.state};
+    const pass=fixtures.find(f=>f.schema==='Preview'&&(f.value as QualificationWire['Preview']).outcome==='pass')!.value as QualificationWire['Preview'];
+    const requests:QualificationWire['PreviewInput'][]=[];
+    let bound=scenario!=='late binding',joined=false;
+    const f=harness((route,body)=>{
+      if(route!=='preview')return Promise.resolve(success(route==='capabilities'?cap:{...snapshot,game:route.endsWith('ats')?'ats':'ets2'}));
+      const input=JSON.parse(new TextDecoder().decode(body)) as QualificationWire['PreviewInput'];
+      requests.push(input);
+      if(scenario==='in-flight join')joined=true;
+      return Promise.resolve(success({...pass,requestId:input.requestId,contextRevision:input.contextRevision,evidenceRevision:input.evidenceRevision,
+        applicability:{...pass.applicability,contextRevision:input.contextRevision,qualificationRevision:snapshot.progressRevision}}));
+    },{
+      readQualificationPreview:()=>bound?stored({current:{tripUuid:root,rawTripUuid:joined?member:root,materialVersion:'1',
+        actualDistance:{availability:'known',metres:joined?'120000':'100000',support:'whole-trip',final:false}}}):stored({current:null}),
+      beginQualificationPreview:({pinId})=>stored({pinId,state:'ready',examined:1,projection:{rootTripUuid:root,purpose:'history',facts:{job:jobConfig,opening:{utcMs:1000}}} as import('../../packages/storage/src/upload-projection').UploadProjection}),
+      releaseQualificationPreview:({pinId})=>stored({pinId,state:'released',examined:1,projection:null})
+    });
+    const preview=()=>f.service.get('ets2').preview;
+    try{
+      await f.service.activate(configuration,'protected-token');
+      f.service.observe({...live,state:{...live.state,simulation:scenario==='unavailable simulation'?'unavailable':'paused'}});
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(requests).toHaveLength(0);
+      f.service.observe(live);
+      if(scenario==='late binding'){
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(requests).toHaveLength(0);
+        bound=true;
+      }else if(scenario==='clock reset'||scenario==='joined recording'){
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(preview()).not.toBeNull();
+        if(scenario==='clock reset'){
+          const restored={...live,state:{...live.state,gameTime:{...live.state.gameTime,clockId:GAME_CLOCK_2}}};
+          f.service.observe(restored);
+          expect(preview()).toBeNull();
+          f.service.observe(restored);
+        }else joined=true;
+      }
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(requests).toHaveLength(scenario==='late binding'||scenario==='unavailable simulation'?1:2);
+      expect(requests.at(-1)?.actualDistance.metres).toBe(joined?'120000':'100000');
+      expect(preview()?.requestId).toBe(requests.at(-1)?.requestId);
+      expect(qualificationGuideCue(preview()!,'pass')).toBe('pass');
+      if(scenario==='in-flight join')expect(f.updates.some(state=>state.preview?.requestId===requests[0].requestId)).toBe(false);
+      if(scenario==='late binding'){
+        bound=false;
+        await vi.advanceTimersByTimeAsync(12000);
+        expect(preview()).toBeNull();
+        f.service.observe(null);
+        bound=true;
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(requests).toHaveLength(1);
+      }
+    }finally{await f.service.stop();}
+  });
+  it('bounds local reads when a loaded job never binds and retries on resume',async()=>{
+    vi.useFakeTimers();
+    const checkpoint=new Script(ETS2_A).checkpoint(job());
+    const live={source:{...checkpoint.source,origin:'game' as const},capture:checkpoint.capture,state:checkpoint.data.state};
+    const readQualificationPreview=vi.fn(()=>stored({current:null}));
+    const f=harness(route=>Promise.resolve(success(route==='capabilities'?cap:{...snapshot,game:route.endsWith('ats')?'ats':'ets2'})),{readQualificationPreview});
+    try{
+      await f.service.activate(configuration,'protected-token');
+      f.service.observe(live);
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(readQualificationPreview).toHaveBeenCalledTimes(13);
+      f.service.observe(live);
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(readQualificationPreview).toHaveBeenCalledTimes(13);
+      f.service.observe({...live,state:{...live.state,simulation:'paused'}});
+      f.service.observe(live);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(readQualificationPreview.mock.calls.length).toBeGreaterThan(13);
+      expect(f.http.request.mock.calls.some(([route])=>route==='preview')).toBe(false);
+    }finally{await f.service.stop();}
+  });
   it('checks a trip on start and resume and keeps its preview visible between checks',async()=>{
     vi.useFakeTimers();
     let root=randomUUID(),jobConfig=job();

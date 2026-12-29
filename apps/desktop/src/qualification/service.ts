@@ -7,11 +7,12 @@ import type {DashboardOwner} from '../../../../packages/contracts/src/dashboard-
 import {jsonBody} from '../dashboard-upload/control-response';
 import {stored} from '../dashboard-upload/scheduler';
 import {isFreshQualificationReply,qualificationPreviewApplies,type QualificationLease} from '../overlay-qualification';
-import {QualificationPreviewFacts,qualificationSourceKey,resumedQualificationSource,type PreviewStorage,type QualificationLive} from './preview-facts';
+import {QualificationPreviewFacts,resumedQualificationSource,type PreviewStorage,type QualificationLive} from './preview-facts';
 import {QualificationScheduler,qualificationRetry,qualificationClock,type QualificationClock,type QualificationTask} from './scheduler';
 import type {QualificationTransport,QualificationRoute,QualificationHttpResult} from './http';
 export type QualificationStorage=Pick<StorageClient,QualificationCommandName>&PreviewStorage;
-interface PreviewRequest {source:string;retried:boolean}
+const MAX_BINDING_RETRIES=12;
+interface PreviewRequest {generation:number;retried:boolean;bindingRetries:number}
 interface Active {authority:QualificationAuthority;owner:DashboardOwner;token:string;scope:string|null;capabilities:QualificationWire['Capabilities']|null;refresh:QualificationRefresh;facts:QualificationPreviewFacts;scheduler:QualificationScheduler;resultLimit:number;resultsHeld:boolean;previewRequest:PreviewRequest|null}
 /** Companion lifecycle is independent of recorder admission, upload requests and durable receipts. */
 export class QualificationService {
@@ -26,7 +27,7 @@ export class QualificationService {
     const active=this.#active;
     if(active?.capabilities?.qualificationEnabled&&!active.refresh.suspended){
       this.#emit(game,{refreshing:true});active.scheduler.request(game);
-      if(this.#live?.source.game===game&&this.#live.state.simulation==='running'&&this.#states[game].activeJob)this.#requestPreview(active,this.#live);
+      if(this.#live?.source.game===game)this.#requestPreview(active);
     }
     return this.get(game);
   }
@@ -38,23 +39,21 @@ export class QualificationService {
     this.#live=live;
     const active=this.#active;if(!active)return;
     const transition=active.facts.observe(live);
-    if(active.previewRequest&&(!live?.state.configuration.job.available||active.previewRequest.source!==qualificationSourceKey(live)))active.previewRequest=null;
+    if(transition!=='steady')active.previewRequest=null;
     if(this.#preview&&transition!=='steady')this.#clearPreview();
     for(const game of ['ets2','ats'] as const){
       const activeJob=live?.source.game===game&&live.state.configuration.job.available;
       if(this.#states[game].activeJob!==activeJob)this.#emit(game,{activeJob});
     }
-    if((resumed||transition==='trip-started'||transition==='trailer-configured')&&
-      live?.state.simulation==='running'&&live.state.configuration.job.available){
-      this.#requestPreview(active,live);
-    }
+    if(resumed||transition==='trip-started'||transition==='trailer-configured')this.#requestPreview(active);
   }
-  #requestPreview(active:Active,live:QualificationLive):void{
-    active.previewRequest={source:qualificationSourceKey(live),retried:false};
+  #requestPreview(active:Active):void{
+    if(this.#live?.state.simulation!=='running'||!this.#live.state.configuration.job.available)return;
+    active.previewRequest={generation:active.facts.generation,retried:false,bindingRetries:0};
     active.scheduler.request('preview');
   }
   #runningSource(request:PreviewRequest):boolean{
-    return this.#live?.state.simulation==='running'&&this.#live.state.configuration.job.available&&request.source===qualificationSourceKey(this.#live);
+    return this.#live?.state.simulation==='running'&&this.#live.state.configuration.job.available&&request.generation===this.#active?.facts.generation;
   }
   #retryPreview(active:Active,request:PreviewRequest|null,delay:number):number{
     if(this.#active!==active||active.previewRequest||!request||request.retried||!Number.isFinite(delay)||!this.#runningSource(request))return Infinity;
@@ -81,7 +80,7 @@ export class QualificationService {
       for(const cache of cached.caches)this.#emit(cache.snapshot.game,{snapshot:cache.snapshot,fetchedUtcMs:cache.fetchedUtcMs,availability:'offline',stale:true,refreshing:false});
       // An explicit activation is an access/configuration change and may resume a previously suspended lane.
       scheduler.request('capabilities');
-      if(!active.previewRequest&&this.#live?.state.simulation==='running'&&this.#live.state.configuration.job.available)this.#requestPreview(active,this.#live);
+      if(!active.previewRequest)this.#requestPreview(active);
     }catch{if(this.#active===active)for(const game of ['ets2','ats'] as const)this.#emit(game,{availability:'unavailable',refreshing:false});}
   }
   async #request(route:QualificationRoute,body:unknown,active:Active):Promise<QualificationHttpResult>{
@@ -158,7 +157,15 @@ export class QualificationService {
       previewRequest=active.previewRequest;active.previewRequest=null;
       if(!active.capabilities.previewEnabled||!active.capabilities.qualificationEnabled||!previewRequest||!this.#runningSource(previewRequest))return Infinity;
       const input=await active.facts.refresh();if(this.#active!==active||!this.#runningSource(previewRequest))return Infinity;
-      if(!input)return this.#retryPreview(active,previewRequest,5000);
+      if(!input){
+        // A loaded job can precede its verified history binding. Wait locally without spending the HTTP retry.
+        if(active.facts.waitingForTrip){
+          if(active.previewRequest||previewRequest.bindingRetries>=MAX_BINDING_RETRIES)return Infinity;
+          active.previewRequest={...previewRequest,bindingRetries:previewRequest.bindingRetries+1};
+          return 5000;
+        }
+        return this.#retryPreview(active,previewRequest,5000);
+      }
       const dispatched=this.monotonic(),response=await this.#request('preview',input,active);if(this.#active!==active)return Infinity;
       if(!response.ok||response.statusCode!==200)return this.#retryPreview(active,previewRequest,await this.#failed(response,active));
       const reply=jsonBody(response.body,1048576);if(!isQualificationWire('Preview',reply)||reply.securityScope!==active.scope||reply.requestId!==input.requestId||reply.contextRevision!==input.contextRevision||reply.evidenceRevision!==input.evidenceRevision)throw Error('INVALID_COMPANION_RESPONSE');
@@ -168,9 +175,11 @@ export class QualificationService {
         qualificationPreviewApplies(preview,current,active.scope,this.#revision(active.scope))){
         this.clock.clearTimeout(this.#sampleTimer);this.#preview=preview;this.#emit(input.game,{preview:reply});
         this.#sample(active,preview);
+      }else if(current&&current.contextRevision!==input.contextRevision&&this.#runningSource(previewRequest)){
+        this.#requestPreview(active);
       }
       if(reply.applicability.requiresQualificationRefresh||this.#states[input.game].stale)active.scheduler.request(input.game);
-      return Infinity;
+      return current?Infinity:this.#retryPreview(active,previewRequest,5000);
     }catch{
       if(this.#active!==active)return Infinity;
       const delay=await this.#failed({ok:false,code:'INVALID_RESPONSE',statusCode:null,retryAfter:null},active);
@@ -185,7 +194,10 @@ export class QualificationService {
           if(this.#preview!==preview)return;
           if(!current&&!missing)this.#sample(active,preview,true);
           else if(active.scope&&qualificationPreviewApplies(preview,current,active.scope,this.#revision(active.scope)))this.#sample(active,preview);
-          else this.#clearPreview();
+          else{
+            this.#clearPreview();
+            if(!current||current.contextRevision!==preview.input.contextRevision)this.#requestPreview(active);
+          }
         }catch{if(this.#preview===preview)this.#clearPreview();}
       };void sample();
     },1000);
