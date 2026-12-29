@@ -59,6 +59,32 @@ describe('qualification schema 11 (REG-013/014)', () => {
 });
 
 describe('native job identity through preview and SQLite (REG-003/008/010)',()=>{
+  it('uses the verified continuation when the loaded job has a new deadline',async()=>{
+    const client=new StorageClient(storageWorker().handle,{closeGraceMs:TEST_CLOSE_GRACE_MS});
+    ok(await client.open({path:ws.database,backupsDirectory:ws.backups,purpose:'history',appVersion:'test'}));
+    const first=await uploadTestSource(client),second=new Script(ETS2_B),child=tripUuidFor(second.session,'1');
+    const authority={registrationId:first.registrationId,connectionVersion:'1'};
+    const facts=new QualificationPreviewFacts(client,authority);
+    try{
+      ok(await client.setQualificationScope({...authority,securityScope:scope}));
+      ok(await client.commitEvent({message:uploadGame(first.script.event(r.timersRestart())),effects:[
+        {kind:'trip.close',tripUuid:first.tripUuid,outcome:'none',closeReason:'restart',recordingCompleteness:'partial',endedUtcMs:2000}]}));
+      const loaded=job({deliveryDeadline:{available:true,value:'14000',unit:'min'}});
+      ok(await client.upsertSession({message:uploadGame(second.welcome())}));
+      ok(await client.commitEvent({message:uploadGame(second.event(r.jobConfigured(loaded))),profile:uploadProof(second),effects:[
+        {kind:'trip.open',tripUuid:child,game:'ets2',gameMode:{mode:'unknown',method:'none',confidence:'none'},jobConfiguration:'this-event',recordingCompleteness:'partial',startedUtcMs:3000}]}));
+      expect(ok(await client.readQualificationPreview({...authority,game:'ets2',pluginSessionId:second.session})).current)
+        .toMatchObject({tripUuid:first.tripUuid,rawTripUuid:child});
+      const observe=(config:ReturnType<typeof job>)=>{
+        const message=uploadGame(second.checkpoint(config));
+        facts.observe({source:message.source,capture:message.capture,state:message.data.state});
+      };
+      observe(loaded);
+      expect((await facts.read())?.cargo.code).toBe('synthetic_cargo');
+      observe({...loaded,cargoMass:{available:true,value:19001,unit:'kg'}});
+      expect(await facts.read()).toBeNull();
+    }finally{await facts.close();await client.close();}
+  });
   it('accepts sorted native keys and cargo-market pickup on the same recorded trip, while rejecting changed evidence',async()=>{
     const client=new StorageClient(storageWorker().handle,{closeGraceMs:TEST_CLOSE_GRACE_MS});ok(await client.open({path:ws.database,backupsDirectory:ws.backups,purpose:'history',appVersion:'test'}));
     const owner=await uploadTestOwner(client);ok(await client.confirmUploadOwner({confirmationId:owner.runId,registrationId:owner.registrationId,credentialGeneration:'generation',expectedVersion:'0'}));

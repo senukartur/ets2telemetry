@@ -5,9 +5,10 @@ import type {StorageClient} from '../../../../packages/storage/src/client';
 import type {QualificationAuthority} from '../../../../packages/storage/src/qualification';
 import type {UploadProjection} from '../../../../packages/storage/src/upload-projection';
 import {jobKey as canonicalJobKey} from '../../../../packages/telemetry-core/src/trips/identity';
+import {compatibleContinuation} from '../../../../packages/telemetry-core/src/trips/continuation';
 import {stored} from '../dashboard-upload/scheduler';
 export type PreviewStorage=Pick<StorageClient,'readQualificationPreview'|'beginQualificationPreview'|'advanceQualificationPreview'|'releaseQualificationPreview'>;
-export type QualificationLive=Pick<LiveObservationV1,'source'|'capture'> & {state:Pick<CurrentState,'configuration'|'simulation'>};
+export type QualificationLive=Pick<LiveObservationV1,'source'|'capture'> & {state:Pick<CurrentState,'configuration'|'simulation'|'gameTime'>};
 const firstBody=(slots:CurrentState['configuration']['trailers']):string|null=>{
   const first=slots[0];return first?.available&&first.value.bodyType.available&&first.value.bodyType.value.length>0&&first.value.bodyType.value.length<=128?first.value.bodyType.value:null;
 };
@@ -31,7 +32,7 @@ export function previewDecimal(value:number):string|null {
 }
 export const qualificationSourceKey=(live:QualificationLive|null)=>live?`${live.source.game}:${live.source.pluginSessionId}:${live.source.processInstanceId}:${live.capture.clockId}`:'';
 export function resumedQualificationSource(before:QualificationLive|null,live:QualificationLive|null):boolean {
-  return before?.state.simulation==='paused'&&live?.state.simulation==='running'&&qualificationSourceKey(before)===qualificationSourceKey(live);
+  return !!before&&before.state.simulation!=='running'&&live?.state.simulation==='running'&&qualificationSourceKey(before)===qualificationSourceKey(live);
 }
 /** Owns one uniquely named preparation pin. It never freezes an envelope or consumes another owner's pin. */
 export class QualificationPreviewFacts {
@@ -39,11 +40,15 @@ export class QualificationPreviewFacts {
   #context='';#evidence='';#contextRevision=0;#evidenceRevision=0;#current:QualificationPreviewInput|null=null;
   #reading:Promise<QualificationPreviewInput|null>|null=null;
   #job='';#couplings:(string|null)[]=[];
+  #waitingForTrip=false;
   constructor(private readonly db:PreviewStorage,private readonly authority:QualificationAuthority){}
+  get generation():number{return this.#generation;}
+  get waitingForTrip():boolean{return this.#waitingForTrip;}
   get current():QualificationPreviewInput|null{return this.#current?structuredClone(this.#current):null;}
   observe(live:QualificationLive|null):'trip-started'|'trailer-configured'|'changed'|'steady' {
     const before=this.#live;
     const sourceChanged=qualificationSourceKey(before)!==qualificationSourceKey(live);
+    const clockChanged=before?.state.gameTime.clockId!==live?.state.gameTime.clockId;
     const trailer=live?.state.configuration.trailers[0];
     const trailerChanged=JSON.stringify(before?.state.configuration.trailers[0])!==JSON.stringify(trailer);
     const previousJob=before?.state.configuration.job,job=live?.state.configuration.job;
@@ -59,9 +64,9 @@ export class QualificationPreviewFacts {
         if(this.#couplings.length<9)this.#couplings.push(firstBody(previousTrailers));else this.#couplings[8]=null;
       }
     }
-    if(!sourceChanged&&!jobChanged&&!trailerChanged)return 'steady';
-    this.#generation++;this.#current=null;this.#context='';
-    if(job?.available&&(sourceChanged||jobChanged))return 'trip-started';
+    if(!sourceChanged&&!jobChanged&&!trailerChanged&&!clockChanged)return 'steady';
+    this.#generation++;this.#current=null;this.#context='';this.#waitingForTrip=false;
+    if(job?.available&&(sourceChanged||jobChanged||clockChanged))return 'trip-started';
     if(job?.available&&trailerChanged&&trailer?.available)return 'trailer-configured';
     return 'changed';
   }
@@ -73,6 +78,7 @@ export class QualificationPreviewFacts {
   async #read():Promise<QualificationPreviewInput|null>{
     const live=this.#live,generation=this.#generation;if(!live||live.source.origin!=='game'||!live.state.configuration.job.available){this.#current=null;return null;}
     const local=await stored(this.db.readQualificationPreview({...this.authority,game:live.source.game,pluginSessionId:live.source.pluginSessionId}));
+    if(generation===this.#generation)this.#waitingForTrip=!local.current;
     if(generation!==this.#generation||!local.current){this.#current=null;return null;}
     const current=local.current,tripKey=`${qualificationSourceKey(live)}:${current.tripUuid}:${current.rawTripUuid}`;
     const key=`${tripKey}:${current.materialVersion}`;
@@ -93,7 +99,10 @@ export class QualificationPreviewFacts {
     }
     if(generation!==this.#generation||this.#proof?.key!==key)return null;
     const projection=this.#proof.projection,job=live.state.configuration.job.value;
-    if(!projection.facts.job||canonicalJobKey(projection.facts.job)!==canonicalJobKey(job)){this.#current=null;return null;}
+    // The logical projection retains the opening offer. Only a verified member may differ from it on reload.
+    const openingJob=projection.facts.job;
+    if(!openingJob||canonicalJobKey(openingJob)!==canonicalJobKey(job)&&
+      (current.rawTripUuid===current.tripUuid||!compatibleContinuation(openingJob,job))){this.#current=null;return null;}
     const cargo=job.cargoId.available&&job.cargoId.value.length<=128&&job.cargoId.value.length>0?job.cargoId.value:null;
     const mass=job.cargoMass.available?previewDecimal(job.cargoMass.value):null;
     const trailers=qualificationTrailerFacts(live.state.configuration.trailers,this.#couplings);
