@@ -269,6 +269,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 .yu-trip-place span { font-size: 12px; color: var(--yu-text-secondary); overflow-wrap: anywhere; }
 .yu-trip-place small, .yu-trip-leg small { font-size: 11px; color: var(--yu-text-muted); }
 .yu-trip-leg { display: grid; justify-items: center; gap: 4px; min-width: 0; text-align: center; font-size: 12px; color: var(--yu-text-secondary); }
+.yu-trip-leg small[data-tone="warn"] { color: var(--yu-warn-fg); }
 .yu-trip-leg-line { display: flex; align-items: center; gap: 6px; width: 100%; color: var(--yu-accent-light); }
 .yu-trip-leg-line i { flex: 1; border-top: 2px dashed var(--yu-border-strong); }
 .yu-trip-leg-line svg { width: 18px; height: 18px; flex: none; }

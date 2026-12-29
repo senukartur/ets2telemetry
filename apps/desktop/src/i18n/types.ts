@@ -393,6 +393,7 @@ export type I18nKey =
   | "copy.xp-earned"
   | "copy.cargo-damage"
   | "copy.delivery-duration"
+  | "copy.delivery-delay"
   | "copy.auto-park-used"
   | "copy.auto-load-used"
   | "copy.brand"
@@ -600,7 +601,7 @@ export type I18nKey =
   | 'out.open' | 'out.delivered' | 'out.late' | 'out.cancelled' | 'out.none'
   | 'sync.sent' | 'sync.queued' | 'sync.error' | 'sync.none'
   | 'j.emptyTitle' | 'j.emptyText' | 'j.specialTransport' | 'j.worldOfTrucks'
-  | 'tr.mileage' | 'tr.cargoMass' | 'tr.damage' | 'tr.cargoCard' | 'tr.cargo' | 'tr.properties' | 'tr.conditions' | 'tr.gameMode' | 'tr.jobType' | 'tr.recording' | 'tr.moneyFuel' | 'tr.expectedIncome' | 'tr.history' | 'tr.hJob' | 'tr.hRecording' | 'tr.hDelivered' | 'tr.hCancelled' | 'tr.hEnded' | 'tr.hOpen' | 'tr.hSite' | 'tr.hmYes' | 'tr.hmNo' | 'tr.hmNone' | 'tr.technical' | 'tr.technicalNote' | 'tr.notRecorded' | 'tr.unknownProps' | 'tr.noProps' | 'tr.charges' | 'tr.chargesLoading' | 'tr.chargesNone' | 'tr.chargesMore' | 'tr.chargesCut' | 'tr.chargesDiscarded' | 'tr.qualification' | 'tr.qualMet'
+  | 'tr.mileage' | 'tr.cargoMass' | 'tr.damage' | 'tr.cargoCard' | 'tr.cargo' | 'tr.properties' | 'tr.conditions' | 'tr.gameMode' | 'tr.jobType' | 'tr.recording' | 'tr.moneyFuel' | 'tr.expectedIncome' | 'tr.history' | 'tr.hJob' | 'tr.hRecording' | 'tr.hDelivered' | 'tr.hCancelled' | 'tr.hEnded' | 'tr.hOpen' | 'tr.hSite' | 'tr.lateBy' | 'tr.hmYes' | 'tr.hmNo' | 'tr.hmNone' | 'tr.technical' | 'tr.technicalNote' | 'tr.notRecorded' | 'tr.unknownProps' | 'tr.noProps' | 'tr.charges' | 'tr.chargesLoading' | 'tr.chargesNone' | 'tr.chargesMore' | 'tr.chargesCut' | 'tr.chargesDiscarded' | 'tr.qualification' | 'tr.qualMet'
   | 'tr.back' | 'tr.distance' | 'tr.planned' | 'tr.delivered' | 'tr.revenue' | 'tr.penalty' | 'tr.expected'
   | 'tr.time' | 'tr.gameTime' | 'tr.fuel' | 'tr.fuelNote'
   | 'tr.gameDistance' | 'tr.odometer' | 'j.qty.partial' | 'j.qty.partialReasons' | 'j.qty.truck-change' | 'j.qty.position-jump' | 'j.qty.transfer' | 'j.qty.reading-hole'
@@ -663,7 +664,7 @@ export type I18nKey =
   | 'ver.line' | 'ver.unknown' | 'ver.dev' | 'ver.staging' | 'ver.stagingA'
   | 'lang.title' | 'lang.en' | 'lang.ru' | 'lang.saveFailed'
   | 'theme.light' | 'theme.dark' | 'theme.system' | 'theme.saveFailed'
-  | 'ui.moreAbout' | 's.interface' | 'hm.howChecked' | 'hm.now' | 'hm.required.parkingShort' | 'j.incomeNote'
+  | 'ui.moreAbout' | 's.interface' | 'hm.howChecked' | 'hm.now' | 'hm.required.parkingShort' | 'j.incomeNote' | 'j.revenueNote'
   | 'hm.currentSettings' | 'hm.conditionsTitle' | 'hm.noticePersisted' | 'hm.noticeParking' | 'hm.noticeSnapshots'
   | 'shell.breadcrumb' | 'shell.status' | 'live.instruments' | 'live.sub' | 'live.sub.connected' | 'live.sub.paused' | 'live.sub.stale' | 'live.sub.waiting' | 'live.sub.partial' | 'live.partialTitle'
   | 'live.noJobHint' | 'live.staleReason'

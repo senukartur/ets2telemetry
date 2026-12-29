@@ -246,6 +246,7 @@ export const APP_COPY_KEYS: Readonly<Record<string, I18nKey>> = Object.freeze(ch
   "XP earned": "copy.xp-earned",
   "Cargo damage": "copy.cargo-damage",
   "Delivery duration": "copy.delivery-duration",
+  "Delivery delay": "copy.delivery-delay",
   "Auto park used": "copy.auto-park-used",
   "Auto load used": "copy.auto-load-used",
   "Brand": "copy.brand",

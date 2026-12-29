@@ -80,6 +80,20 @@ describe('trip page (ET-077, Dashboard layout)', () => {
     expect(html).toMatch(/<p class="sr-only" data-testid="journal-detail-title">ETS2: /);
     expect(html).not.toContain('journal-delete');
   });
+  it.each([
+    ['en', 'Delivered late', 'Delivered late by 7 h 44 min of game time', 'Delivery delay', '7 h 44 min', 'Delivered'],
+    ['ru', 'Доставлен с опозданием', 'Доставлен с опозданием на 7 ч 44 мин игрового времени', 'Опоздание', '7 ч 44 мин', 'Доставлен']
+  ] as const)('says that and how late the cargo was delivered in %s', (language, badge, status, label, delay, onTime) => {
+    const late: JournalTripDetail = {...DELIVERED, deliveredLateMinutes: '464'}, text = journalDetailText(late, {language});
+    const heading = (detail: JournalTripDetail) => render(React.createElement(TripHeading, {game: 'ets2', isHardMode: false, title: 'A → B', text: journalDetailText(detail, {language}), language}));
+    const route = (detail: JournalTripDetail) => render(React.createElement(TripRoute, {page: page(detail, language), language}));
+    expect(heading(late)).toMatch(new RegExp(`data-variant="warn"[^>]*data-testid="journal-detail-outcome"[^>]*><svg.*?<span>${badge}</span>`));
+    expect(route(late)).toContain(`<small data-testid="trip.route.status" data-tone="warn">${status}</small>`);
+    expect(text.sections.find(section => section.id === 'trip')?.fields.find(field => field.id === 'outcome')?.value).toBe(badge);
+    expect(text.sections.find(section => section.id === 'delivery')?.fields.find(field => field.id === 'lateBy')).toMatchObject({label, value: delay});
+    expect(heading(DELIVERED)).toMatch(new RegExp(`data-variant="ok"[^>]*data-testid="journal-detail-outcome"[^>]*><svg.*?<span>${onTime}</span>`));
+    expect(route(DELIVERED)).toContain(`<small data-testid="trip.route.status">${onTime}</small>`);
+  });
   it('titles a trip without cities by its cargo', () => {
     const job = {...OPEN.job, values: {...OPEN.job.values, sourceCity: {available: false as const, reason: 'not-observed' as const}, destinationCity: {available: false as const, reason: 'not-observed' as const}}};
     expect(page({...OPEN, job}, 'en').title).toBe('Synthetic Cargo');

@@ -345,3 +345,21 @@ describe('ET-112e quantity provenance and the pending profile check on list rows
     for (const [query, reply] of replies(item)) expect(parseJournalReply(query, reply), query.kind).toBeUndefined();
   });
 });
+
+describe('the delay of a late delivery on the trip detail (REG-009, REG-014)', () => {
+  const UNOBSERVED = {available: false, reason: 'not-observed'};
+  const delivered = {...DETAIL, trip: {...DETAIL.trip, outcome: 'delivered', closeReason: 'outcome', endedUtcMs: LIST_ITEM.startedUtcMs + 1000, outcomeEventSeq: '9'},
+    outcomeDetails: {eventSeq: '9', record: {type: 'job.delivered', revenue: UNOBSERVED, earnedXp: UNOBSERVED, cargoDamage: {...UNOBSERVED, unit: 'fraction'}, distance: {...UNOBSERVED, unit: 'm'},
+      deliveryDuration: {...UNOBSERVED, unit: 'min'}, autoParkUsed: UNOBSERVED, autoLoadUsed: UNOBSERVED}}};
+  const parse = (value: unknown) => parseJournalReply(DETAIL_QUERY, {ok: true, value});
+  it('forwards a positive count of game minutes, or none', () => {
+    for (const value of [delivered, {...delivered, deliveredLateMinutes: '464'}]) expect(parse(value)).toEqual({ok: true, value});
+  });
+  it.each<[string, unknown]>([['zero', '0'], ['a negative delay', '-1'], ['a number', 464], ['null', null]])('refuses %s', (_name, deliveredLateMinutes) => {
+    expect(parse({...delivered, deliveredLateMinutes})).toBeUndefined();
+  });
+  it('refuses a delay for a trip that was not delivered', () => {
+    expect(parse(DETAIL)).toBeDefined();
+    expect(parse({...DETAIL, deliveredLateMinutes: '464'})).toBeUndefined();
+  });
+});
