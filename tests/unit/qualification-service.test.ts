@@ -103,6 +103,27 @@ describe('companion recovery and retirement (REG-010/011/012/014)',()=>{
       }
     }finally{await f.service.stop();}
   });
+  it('bounds local reads when a loaded job never binds and retries on resume',async()=>{
+    vi.useFakeTimers();
+    const checkpoint=new Script(ETS2_A).checkpoint(job());
+    const live={source:{...checkpoint.source,origin:'game' as const},capture:checkpoint.capture,state:checkpoint.data.state};
+    const readQualificationPreview=vi.fn(()=>stored({current:null}));
+    const f=harness(route=>Promise.resolve(success(route==='capabilities'?cap:{...snapshot,game:route.endsWith('ats')?'ats':'ets2'})),{readQualificationPreview});
+    try{
+      await f.service.activate(configuration,'protected-token');
+      f.service.observe(live);
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(readQualificationPreview).toHaveBeenCalledTimes(13);
+      f.service.observe(live);
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(readQualificationPreview).toHaveBeenCalledTimes(13);
+      f.service.observe({...live,state:{...live.state,simulation:'paused'}});
+      f.service.observe(live);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(readQualificationPreview.mock.calls.length).toBeGreaterThan(13);
+      expect(f.http.request.mock.calls.some(([route])=>route==='preview')).toBe(false);
+    }finally{await f.service.stop();}
+  });
   it('checks a trip on start and resume and keeps its preview visible between checks',async()=>{
     vi.useFakeTimers();
     let root=randomUUID(),jobConfig=job();

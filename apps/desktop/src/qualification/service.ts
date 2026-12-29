@@ -11,7 +11,8 @@ import {QualificationPreviewFacts,resumedQualificationSource,type PreviewStorage
 import {QualificationScheduler,qualificationRetry,qualificationClock,type QualificationClock,type QualificationTask} from './scheduler';
 import type {QualificationTransport,QualificationRoute,QualificationHttpResult} from './http';
 export type QualificationStorage=Pick<StorageClient,QualificationCommandName>&PreviewStorage;
-interface PreviewRequest {generation:number;retried:boolean}
+const MAX_BINDING_RETRIES=12;
+interface PreviewRequest {generation:number;retried:boolean;bindingRetries:number}
 interface Active {authority:QualificationAuthority;owner:DashboardOwner;token:string;scope:string|null;capabilities:QualificationWire['Capabilities']|null;refresh:QualificationRefresh;facts:QualificationPreviewFacts;scheduler:QualificationScheduler;resultLimit:number;resultsHeld:boolean;previewRequest:PreviewRequest|null}
 /** Companion lifecycle is independent of recorder admission, upload requests and durable receipts. */
 export class QualificationService {
@@ -48,7 +49,7 @@ export class QualificationService {
   }
   #requestPreview(active:Active):void{
     if(this.#live?.state.simulation!=='running'||!this.#live.state.configuration.job.available)return;
-    active.previewRequest={generation:active.facts.generation,retried:false};
+    active.previewRequest={generation:active.facts.generation,retried:false,bindingRetries:0};
     active.scheduler.request('preview');
   }
   #runningSource(request:PreviewRequest):boolean{
@@ -158,7 +159,11 @@ export class QualificationService {
       const input=await active.facts.refresh();if(this.#active!==active||!this.#runningSource(previewRequest))return Infinity;
       if(!input){
         // A loaded job can precede its verified history binding. Wait locally without spending the HTTP retry.
-        if(active.facts.waitingForTrip&&!active.previewRequest){active.previewRequest=previewRequest;return 5000;}
+        if(active.facts.waitingForTrip){
+          if(active.previewRequest||previewRequest.bindingRetries>=MAX_BINDING_RETRIES)return Infinity;
+          active.previewRequest={...previewRequest,bindingRetries:previewRequest.bindingRetries+1};
+          return 5000;
+        }
         return this.#retryPreview(active,previewRequest,5000);
       }
       const dispatched=this.monotonic(),response=await this.#request('preview',input,active);if(this.#active!==active)return Infinity;
