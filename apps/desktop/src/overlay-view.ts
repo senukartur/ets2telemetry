@@ -122,11 +122,7 @@ const DASH = '—';
  * the same localization as the value, so the Russian "ч" and "мин" are never under-reserved.
  */
 const DURATION_RESERVE = '00 h 00 min';
-const reserveFor = (id: OverlaySectionId, language: AppLanguage, text?: string): string | undefined => {
-  if (id === 'game-time' && text?.includes('  MP ')) {
-    // Use the wider sign and all ten digits of the s32 diagnostic. Older plugins keep the short clock.
-    return `00:00  MP ${t('fmt.min', {m: '+0000000000'}, language)}`;
-  }
+const reserveFor = (id: OverlaySectionId, language: AppLanguage): string | undefined => {
   if (id === 'mandatory-break' || id === 'rest-state') return localizeDeadlineString(DURATION_RESERVE, language);
   if (id === 'cargo-damage') return formatCargoDamage(1, language);
   return VALUE_RESERVES[id];
@@ -140,7 +136,7 @@ const reserveFor = (id: OverlaySectionId, language: AppLanguage, text?: string):
  * section either; the 90 px cap, row heights and window sizes stay the same. The ETS2 crawler labels "C1" and "C2"
  * (B5 as amended on October 26, 2026) are two more lines.
  */
-const VALUE_RESERVES: Partial<Record<OverlaySectionId, string>> = {speed: '000', gear: 'R0\n0H\n0L\nLH\nLL\nC1\nC2', rpm: '0000', 'cruise-control': '000'};
+const VALUE_RESERVES: Partial<Record<OverlaySectionId, string>> = {speed: '000', gear: 'R0\n0H\n0L\nLH\nLL\nC1\nC2', rpm: '0000', 'cruise-control': '000', 'game-time': '00:00'};
 /** telemetry-core's formatRpm always ends in this suffix; only that exact form is split into number and unit. */
 const RPM_SUFFIX = ' rpm';
 /** Old projections retain their layout anchor; malformed provided values never become CSS/native coordinates. */
@@ -171,7 +167,7 @@ export function overlayView(presentation: OverlayPresentation = OVERLAY_PLACEHOL
   const strings = getStrings(language);
   const items = presentation.sections.map((section): OverlayItem => {
     const available = section.state === 'value';
-    const reserve = reserveFor(section.id, language, available ? section.text : undefined);
+    const reserve = reserveFor(section.id, language);
     const base = {
       id: section.id,
       testId: `overlay-${section.id}` as const,

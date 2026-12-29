@@ -303,7 +303,8 @@ describe('click, download and apply', () => {
     const h = harness({routes: productionRoutes(PKG, {[PACKAGE_URL]: {stream: () => chunkedBody(PKG.bytes, 16_384, 2)}})});
     await startAndCheck(h);
     await h.controller.apply();
-    await until(() => h.controller.view.progress! > 0);
+    // Both 16 KiB chunks must reach disk before checking the partial file and starting the stall interval.
+    await until(() => h.controller.view.progress === 16);
     const partial = path.win32.join(dataRoot, 'updates', '0.2.0', 'ETS2TelemetryDesktop-0.2.0-full.nupkg.partial');
     expect((await guard.fs.lstat(partial)).size).toBe(32_768);
     await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS - 1); await flush();

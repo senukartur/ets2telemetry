@@ -70,12 +70,16 @@ export function formatPercent(fraction: number): string {
   return `${fixed(fraction * 100, 0)}%`;
 }
 const pad2 = (value: bigint) => value.toString().padStart(2, '0');
+/** HH:MM for a clock that may cross midnight in either direction. */
+export function formatTimeOfDay(minutes: bigint): string {
+  const minuteOfDay = (minutes % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  return `${pad2(minuteOfDay / 60n)}:${pad2(minuteOfDay % 60n)}`;
+}
 /** Absolute game minutes since the first game day as "Day N, HH:MM", where day 1 starts at minute 0. */
 export function formatGameTime(minutes: bigint, labels: {day?: string} = {}): string {
   if (minutes < 0n) throw new RangeError('Game time cannot be negative');
-  const minuteOfDay = minutes % MINUTES_PER_DAY;
   const dayPrefix = labels.day ?? 'Day';
-  return `${dayPrefix} ${(minutes / MINUTES_PER_DAY + 1n).toString()}, ${pad2(minuteOfDay / 60n)}:${pad2(minuteOfDay % 60n)}`;
+  return `${dayPrefix} ${(minutes / MINUTES_PER_DAY + 1n).toString()}, ${formatTimeOfDay(minutes)}`;
 }
 /** A non-negative game-time span as "H h M min" or "M min". */
 export function formatGameDuration(minutes: bigint, labels: {h?: string; min?: string} = {}): string {

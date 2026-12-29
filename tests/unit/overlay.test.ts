@@ -615,8 +615,8 @@ it('re-places a visible strip for saved sections once, raising it without showin
   expect(screen.screenToDipRect).toHaveBeenCalledTimes(2);
 });
 it('neither moves nor raises a visible strip when saved sections keep its reserved rows', () => {
-  // At 928 DIP (inner width 1298 CSS px), these sections pack into rows of 1288, 1256 and 1196 px.
-  // Removing RPM and cargo leaves 1144, 1176 and 962 px. Both states need ceil(114 × 0.7 + 2) = 82 DIP.
+  // At 928 DIP (inner width 1298 CSS px), these sections pack into rows of 1288, 1256 and 1116 px.
+  // Removing RPM and cargo leaves 1144, 1176 and 882 px. Both states need ceil(114 × 0.7 + 2) = 82 DIP.
   const {window, overlay} = controller(), current = live();
   const sections = {...DEFAULT_OVERLAY_SECTIONS, 'cruise-control': false, 'cargo-damage': false, 'rest-state': false};
   overlay.setLayout('strip', DEFAULT_OVERLAY_PLACEMENTS.strip, sections);
