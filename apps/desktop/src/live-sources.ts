@@ -41,7 +41,7 @@ export interface LiveSources {
   job: JobIdentity;
   /** Current cargo damage for the active v0 job, matched by source and configuration revision. */
   cargoDamage: Reading<number>;
-  /** Only a matching source carrying the diagnostic can add it to the clock. */
+  /** Only a current offset from a matching source can adjust the overlay clock. */
   multiplayerTimeOffset?: Reading<number>;
   /** v0 decides while current; otherwise current v1 data may report a paused game (decision F4(d)). */
   paused: boolean;

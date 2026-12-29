@@ -1,14 +1,14 @@
 import type {AppLanguage, GearDisplayModes, LiveTelemetry, OverlayPresentation, OverlaySectionId, OverlaySectionView, OverlaySettings, UnitProfiles} from '../../../packages/contracts/src';
 import {resolveDisplayUnits} from '../../../packages/telemetry-core/src/display-profile';
 import {CRUISE_CONTROL_OFF, cruiseControlActive} from '../../../packages/telemetry-core/src/cruise-control';
-import {fixed, formatConsumption, formatDistance, formatMoneyAmount} from '../../../packages/telemetry-core/src/format';
+import {fixed, formatConsumption, formatDistance, formatMoneyAmount, formatTimeOfDay} from '../../../packages/telemetry-core/src/format';
 import {convertMass, convertVolume} from '../../../packages/telemetry-core/src/units';
 import {carriesField, type LiveFieldId} from '../../../packages/telemetry-core/src/live-view';
 import {liveSources, V1_JOB_FIELDS} from './live-sources';
 import {DEFAULT_OVERLAY_SETTINGS, formatCargoDamage, isGaugeFraction, OVERLAY_SECTION_IDS} from './overlay-sections';
 import {speedGaugeFraction} from './speed-gauge';
 import {DEFAULT_GEAR_DISPLAY, DEFAULT_UNIT_PROFILES, displayGame, gearDisplayFor, isExplicitFixture, profileFor, speedNumber, speedUnit, volumeUnit} from './unit-profiles';
-import {localizeDeadlineString, t} from './i18n';
+import {localizeDeadlineString} from './i18n';
 import {gameForSource} from './live-state';
 
 /** Full scale of the engine RPM ring (ET-012a decision L12). Neither v0 nor v1 carries the SDK's `rpm.limit`. */
@@ -106,6 +106,11 @@ export function overlayPresentation(live: LiveTelemetry, units: UnitProfiles = D
     if (field.state !== 'value') return undefined;
     // Reformat canonical readings only after the shared field's eligibility check; never round an already rounded string.
     const v0 = sources.v0State, v1 = sources.v1State;
+    if (id === 'game-time') {
+      const minutes = v0?.gameTime.minutes, offset = sources.multiplayerTimeOffset;
+      if (minutes?.state !== 'value') return undefined;
+      return formatTimeOfDay(minutes.value + (offset?.state === 'value' ? BigInt(offset.value) : 0n));
+    }
     if (id === 'fuel') return fuel === undefined ? undefined : `${fuel} ${amountUnit}`;
     if (id === 'sdk-average-consumption' && v0?.averageConsumption.state === 'value') {
       const formatted = formatConsumption(v0.averageConsumption.value, powertrain === 'electric' ? 'kWh/100 km' : displayUnits.consumption, 0);
@@ -162,12 +167,7 @@ export function overlayPresentation(live: LiveTelemetry, units: UnitProfiles = D
       const job = sources.v0State?.job, income = job?.state === 'value' ? job.value.expectedIncome : undefined;
       if (income?.state === 'value') texts = [formatMoneyAmount(income.value)];
     }
-    if (id === 'game-time') {
-      const offset = sources.multiplayerTimeOffset;
-      const minutes = offset?.state === 'value'
-        ? t('fmt.min', {m: offset.value > 0 ? `+${offset.value}` : offset.value}, language) : '—';
-      texts = texts.map(clock => clock.replace(/^Day \d+, /, '') + (offset ? `  MP ${minutes}` : ''));
-    } else if (id === 'deadline' || id === 'mandatory-break' || id === 'rest-state') {
+    if (id === 'deadline' || id === 'mandatory-break' || id === 'rest-state') {
       texts = texts.map(t => localizeDeadlineString(t, language));
     }
     if (!texts.length) {

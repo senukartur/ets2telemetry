@@ -12,7 +12,7 @@ import {
 // inner width is the CSS width minus the two 1 px borders and the two 12 px paddings.
 // Current maximum-width sequence: tags 112, 112, speed 140, speed limit 32, gear 90, RPM 130, cruise 140,
 // fuel 190, range 140, SDK consumption 230, cargo/origin/destination 300 each, driven/remaining 150 each,
-// deadline 220, income 300, game time 280, mandatory break/rest state 150 each, Hard Mode/qualification 190. Gaps are 14 px.
+// deadline 220, income 300, game time 200, mandatory break/rest state 150 each, Hard Mode/qualification 190. Gaps are 14 px.
 const only = (...ids: OverlaySectionId[]): OverlaySections =>
   Object.freeze(Object.fromEntries(OVERLAY_SECTION_IDS.map(id => [id, ids.includes(id)])) as Record<OverlaySectionId, boolean>);
 const ALL = DEFAULT_OVERLAY_SECTIONS;
@@ -23,7 +23,7 @@ const STRIP_ORDER: readonly OverlaySectionId[] = ['speed', 'speed-limit', 'gear'
 
 it('fixes the hand-written maximum widths of every strip item', () => {
   expect(STRIP_ITEM_MAX_WIDTH_CSS).toEqual({'speed': 140, 'gear': 90, 'rpm': 130, 'cruise-control': 140, 'speed-limit': 32, 'fuel': 190, 'range': 140, 'sdk-consumption': 230, 'cargo': 300,
-    'origin': 300, 'destination': 300, 'distance-driven': 150, 'distance-remaining': 150, 'deadline': 220, 'expected-income': 300, 'cargo-damage': 100, 'game-time': 280, 'mandatory-break': 150, 'rest-state': 150});
+    'origin': 300, 'destination': 300, 'distance-driven': 150, 'distance-remaining': 150, 'deadline': 220, 'expected-income': 300, 'cargo-damage': 100, 'game-time': 200, 'mandatory-break': 150, 'rest-state': 150});
   expect({slots: STRIP_TAG_SLOTS, tag: STRIP_TAG_MAX_WIDTH_CSS, row: STRIP_ROW_HEIGHT_CSS, border: STRIP_BORDER_CSS, padding: STRIP_PADDING_X_CSS,
     gap: STRIP_COLUMN_GAP_CSS}).toEqual({slots: 2, tag: 112, row: 38, border: 1, padding: 12, gap: 14});
   expect(STRIP_STATUS_MAX_WIDTH_CSS).toBe(190);
@@ -32,15 +32,14 @@ it('fixes the hand-written maximum widths of every strip item', () => {
 });
 
 it.each([
-  // With the full signed MP clock, the third row ends at cargo damage (976) for inner widths 1221 to 1254.
-  // Game time, both breaks and the status group occupy 280 + 150 + 150 + 190 + three gaps = 812.
-  // Inner 902 and 918: row totals 840, 902, 778, 812, 812.
-  // Inner 454: totals 438, 388, 344, 230, 300, 300, 300, 314, 220, 414, 444, 354.
+  // Inner 1221 to 1254: the third row ends at game time (1190), the fourth holds both breaks and status (518).
+  // Inner 902 and 918: row totals 840, 902, 778, 812, 732.
+  // Inner 454: totals 438, 388, 344, 230, 300, 300, 300, 314, 220, 414, 364, 354.
   {name: 'every section at 1280 (1920 x 1080)', sections: ALL, width: 1280, rows: 4, height: 154},
   {name: 'every section at 1248 (1280 x 720)', sections: ALL, width: 1248, rows: 4, height: 154},
   // With the sign after speed: rows end at RPM (686), consumption (742), origin (614), distance remaining (628),
-  // cargo damage (648), rest state (608), and the status group (190) on its own row at inner width 742.
-  {name: 'every section at 768 (800 x 600)', sections: ALL, width: 768, rows: 7, height: 268},
+  // cargo damage (648), then game time, both breaks and the status group (732) at inner width 742.
+  {name: 'every section at 768 (800 x 600)', sections: ALL, width: 768, rows: 6, height: 230},
   {name: 'every section at 928 (960 x 540)', sections: ALL, width: 928, rows: 5, height: 192},
   {name: 'every section at 1247 (fractional client)', sections: ALL, width: 1247, rows: 4, height: 154},
   {name: 'every section at the 480 minimum', sections: ALL, width: 480, rows: 12, height: 458},
@@ -92,17 +91,17 @@ it('reserves the speed limit sign its own 32 px slot (ET-084)', () => {
   expect(stripRowCount(only('speed-limit'), 513)).toBe(2);
   // At 1280 it costs no row: the first row ends at range, 1198 of the inner 1254, where SDK consumption did not fit before either.
   expect(stripRowCount(ALL, 1280)).toBe(stripRowCount({...ALL, 'speed-limit': false}, 1280));
-  // At 768 (inner 742), placing the sign after speed keeps consumption on the second row and the total at seven rows.
-  expect(stripRowCount({...ALL, 'speed-limit': false}, 768)).toBe(7);
-  expect(stripRowCount(ALL, 768)).toBe(7);
+  // At 768 (inner 742), placing the sign after speed keeps consumption on the second row and the total at six rows.
+  expect(stripRowCount({...ALL, 'speed-limit': false}, 768)).toBe(6);
+  expect(stripRowCount(ALL, 768)).toBe(6);
 });
 
 it('reserves the next mandatory break its own 150 px slot (ET-052)', () => {
-  // Game time 280 and the break 150 with the two 112 px tags and three 14 px gaps take 696; the 204 px status-group
-  // addition reaches 900: inner 900 is CSS width 926.
+  // Game time 200 and the break 150 with the two 112 px tags and three 14 px gaps take 616; the 204 px status-group
+  // addition reaches 820: inner 820 is CSS width 846.
   const pair = only('game-time', 'mandatory-break');
-  expect(stripRowCount(pair, 926)).toBe(1);
-  expect(stripRowCount(pair, 925)).toBe(2);
+  expect(stripRowCount(pair, 846)).toBe(1);
+  expect(stripRowCount(pair, 845)).toBe(2);
   // The break alone with the tags: 112 + 112 + 150 + two gaps = 402, 606 with the indicator, so a CSS width of 632 fits one
   // row and 631 two.
   expect(stripRowCount(only('mandatory-break'), 632)).toBe(1);

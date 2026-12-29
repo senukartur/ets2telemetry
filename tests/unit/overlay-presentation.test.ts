@@ -344,44 +344,48 @@ it.each(['en', 'ru'] as const)('shows only HH:MM across midnight in %s for every
   }
 });
 
-it.each(['strip', 'card', 'cluster', 'hud'] as const)('shows raw MP minutes beside the unchanged clock in %s', layout => {
+it.each(['strip', 'card', 'cluster', 'hud'] as const)('adjusts only the %s clock with the matching multiplayer offset', layout => {
   const current = withV1(), state = current.v1!.observation!.state;
-  current.observation!.state.gameTime = {...current.observation!.state.gameTime, available: true, value: '1484'};
-  const clock = (language: 'en' | 'ru' = 'en') => overlayView(overlayPresentation(current, undefined,
-    {...DEFAULT_OVERLAY_SETTINGS, layout}, undefined, false, language)).items.find(item => item.id === 'game-time')?.value;
-  expect(clock()).toBe('00:44');
-  state.multiplayerTimeOffset = {available: true, value: -240, unit: 'min'};
-  expect(clock('ru')).toBe('00:44  MP -240 мин');
-  state.multiplayerTimeOffset = {available: true, value: 0, unit: 'min'};
-  expect(clock()).toBe('00:44  MP 0 min');
-  state.multiplayerTimeOffset = {available: false, reason: 'not-supported', unit: 'min'};
-  expect(clock()).toBe('00:44  MP —');
-  state.multiplayerTimeOffset = {available: true, value: 60, unit: 'min'};
-  expect(clock()).toBe('00:44  MP +60 min');
   const settings = {...DEFAULT_OVERLAY_SETTINGS, layout};
+  const items = (language: 'en' | 'ru') => overlayView(overlayPresentation(current, undefined, settings, undefined, false, language)).items;
+  const clock = () => items('en').find(item => item.id === 'game-time')?.value;
+  current.observation!.state.gameTime = {...current.observation!.state.gameTime, available: true, value: '1144'};
+  expect(clock()).toBe('19:04');
+  // HaulMP example: the offset includes 896 whole days and 93 minutes.
+  state.multiplayerTimeOffset = {available: true, value: 1_290_333, unit: 'min'};
+  const before = structuredClone(current);
+  for (const language of ['en', 'ru'] as const) {
+    const view = items(language);
+    expect(view.find(item => item.id === 'game-time')?.value).toBe('20:37');
+    expect(view.find(item => item.id === 'deadline')?.value).toBe(language === 'ru' ? '10 ч 55 мин' : '10 h 55 min');
+  }
+  expect(current).toStrictEqual(before);
   const previous = overlayPresentation(current, undefined, settings);
   const stale = {...current, status: 'stale' as const, fresh: false};
   expect(overlayPresentation(stale, undefined, settings).sections.find(item => item.id === 'game-time')).toBeUndefined();
   expect(overlayPresentation(stale, undefined, settings, previous).sections.find(item => item.id === 'game-time'))
     .toEqual({id: 'game-time', state: 'unavailable'});
   current.v1!.fresh = false;
-  expect(clock()).toBe('00:44  MP —');
+  expect(clock()).toBe('19:04');
   current.v1!.fresh = true;
   current.v1!.observation!.source.game = 'ats';
-  expect(clock()).toBe('00:44');
+  expect(clock()).toBe('19:04');
 });
 
-it.each([['en', 'min'], ['ru', 'мин']] as const)('reserves the full signed MP range in %s only when carried', (language, unit) => {
-  const current = withV1(), state = current.v1!.observation!.state;
-  const clock = () => overlayView(overlayPresentation(current, undefined, undefined, undefined, false, language))
-    .items.find(item => item.id === 'game-time')!;
-  expect(clock().reserve).toBeUndefined();
-  for (const [value, expected] of [[-2147483648, '-2147483648'], [0, '0'], [2147483647, '+2147483647']] as const) {
-    state.multiplayerTimeOffset = {available: true, value, unit: 'min'};
-    expect(clock()).toMatchObject({value: `09:18  MP ${expected} ${unit}`, reserve: `00:00  MP +0000000000 ${unit}`});
-  }
-  state.multiplayerTimeOffset = {available: false, reason: 'not-observed', unit: 'min'};
-  expect(clock()).toMatchObject({value: '09:18  MP —', reserve: `00:00  MP +0000000000 ${unit}`});
+it.each([
+  ['1439', 1, '00:00'], ['44', -240, '20:44'], ['0', -2147483648, '21:52'], ['0', 2147483647, '02:07'],
+  ['1484', 0, '00:44']
+] as const)('wraps game minute %s with offset %i to %s', (minutes, value, expected) => {
+  const current = withV1();
+  current.observation!.state.gameTime = {...current.observation!.state.gameTime, available: true, value: minutes};
+  current.v1!.observation!.state.multiplayerTimeOffset = {available: true, value, unit: 'min'};
+  expect(overlayPresentation(current).sections.find(item => item.id === 'game-time')).toMatchObject({text: expected});
+});
+
+it.each(['not-supported', 'not-observed', 'invalid'] as const)('falls back to the original clock when the offset is %s', reason => {
+  const current = withV1();
+  current.v1!.observation!.state.multiplayerTimeOffset = {available: false, reason, unit: 'min'};
+  expect(overlayPresentation(current).sections.find(item => item.id === 'game-time')).toMatchObject({text: '09:18'});
 });
 
 const FULL: OverlaySectionView[] = [
