@@ -955,7 +955,7 @@ export const JOURNAL_LABEL_TEXT = Object.freeze({
   expectedIncome: 'Expected income', revenue: 'Revenue', penalty: 'Penalty', revenueOrPenalty: 'Revenue or penalty',
   sourceCity: 'Source city', sourceCompany: 'Source company', destinationCity: 'Destination city', destinationCompany: 'Destination company', cargoMass: 'Cargo mass',
   market: 'Job market', specialJob: 'Special job', cargoLoaded: 'Cargo loaded', deadline: 'Delivery deadline', jobSource: 'Job recorded from',
-  earnedXp: 'XP earned', cargoDamage: 'Cargo damage', deliveryDuration: 'Delivery duration', autoPark: 'Auto park used', autoLoad: 'Auto load used',
+  earnedXp: 'XP earned', cargoDamage: 'Cargo damage', deliveryDuration: 'Delivery duration', lateBy: 'Delivery delay', autoPark: 'Auto park used', autoLoad: 'Auto load used',
   brand: 'Brand', model: 'Model', licensePlate: 'License plate', plateCountry: 'Plate country', fuelCapacity: 'Fuel capacity', bodyType: 'Body type',
   trailer: 'Trailer {number}', trailerBrand: 'Trailer {number} brand', trailerModel: 'Trailer {number} model', trailerBody: 'Trailer {number} body type',
   trailerPlate: 'Trailer {number} license plate', sampleCount: 'Samples', firstSample: 'First sample', lastSample: 'Last sample',
@@ -967,7 +967,7 @@ export const JOURNAL_LABEL_TEXT = Object.freeze({
 export const JOURNAL_NOTE_TEXT = Object.freeze({
   plannedDistance: 'job offer, excludes ferries', observedDistance: 'odometer while recording', deliveredDistance: 'reported by the game',
   fuelUsed: 'while recording, refuels excluded', expectedIncome: 'job offer', revenue: 'reported by the game', penalty: 'reported by the game',
-  deadline: 'game time', deliveryDuration: 'game time', consumption: 'SDK mean, not a trip average', position: 'game-world coordinates, not GPS'
+  deadline: 'game time', deliveryDuration: 'game time', lateBy: 'game time', consumption: 'SDK mean, not a trip average', position: 'game-world coordinates, not GPS'
 });
 /** How the trip opened and where its job values came from; `{eventSeq}` is replaced. */
 export const JOURNAL_OPENED_BY_TEXT = Object.freeze({

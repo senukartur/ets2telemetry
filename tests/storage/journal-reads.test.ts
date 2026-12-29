@@ -91,7 +91,7 @@ describe('the mode and job type filters and the first-page totals (ET-076; REG-0
   const TRIPS: {n: number; game: 'ets2' | 'ats'; mode: Mode; values: Parameters<typeof job>[0]; outcome: Outcome; samples: number}[] = [
     {n: 1, game: 'ets2', mode: 'single-player', values: {...market('freight_market'), expectedIncome: {available: true, value: {raw: '2000', sdkType: 'u64', currency: EUR}}}, outcome: 'delivered', samples: 3},
     {n: 2, game: 'ets2', mode: 'truckersmp', values: market('quick_job'), outcome: 'cancelled', samples: 2},
-    {n: 3, game: 'ets2', mode: 'convoy', values: market('cargo_market'), outcome: 'open', samples: 1},
+    {n: 3, game: 'ets2', mode: 'convoy', values: {...market('cargo_market'), expectedIncome: {available: true, value: {raw: '2000', sdkType: 'u64', currency: EUR}}}, outcome: 'open', samples: 1},
     {n: 4, game: 'ats', mode: 'unknown', values: market('external_contracts'), outcome: 'delivered', samples: 0},
     {n: 5, game: 'ats', mode: 'unknown', values: market('external_market'), outcome: 'cancelled', samples: 4},
     {n: 6, game: 'ats', mode: 'single-player', values: {market: {available: false, reason: 'not-supported'}}, outcome: 'delivered', samples: 0},
@@ -130,7 +130,7 @@ describe('the mode and job type filters and the first-page totals (ET-076; REG-0
     for (const trip of TRIPS) {
       openTrip(scripts[trip.game], uuid(trip.n), trip.mode, trip.values);
       addSamples(scripts[trip.game], uuid(trip.n), trip.samples);
-      if (trip.n === 1) ok(filtered.commitEvent({message: scripts.ets2.event({type: 'player.fined', offence: text('crash'), amount: {available: true, value: {raw: '400', sdkType: 's64', currency: EUR}}}), effects: [{kind: 'event.attribute', tripUuid: uuid(1), attribution: 'trip'}]}));
+      if (trip.n === 1 || trip.n === 3) ok(filtered.commitEvent({message: scripts.ets2.event({type: 'player.fined', offence: text('crash'), amount: {available: true, value: {raw: '400', sdkType: 's64', currency: EUR}}}), effects: [{kind: 'event.attribute', tripUuid: uuid(trip.n), attribution: 'trip'}]}));
       closeTrip(scripts[trip.game], uuid(trip.n), trip.outcome);
     }
     for (const n of PAGED) {
@@ -149,7 +149,8 @@ describe('the mode and job type filters and the first-page totals (ET-076; REG-0
     addSamples(first, CONTINUED, 2);
     ok(filtered.commitEvent({message: first.event(r.timersRestart()), effects: [{kind: 'trip.close', tripUuid: CONTINUED, outcome: 'none', closeReason: 'restart', recordingCompleteness: 'partial', endedUtcMs: BASE_UTC + 1_000_000}]}));
     ok(filtered.upsertSession({message: second.welcome()}));
-    openTrip(second, uuid(98), 'truckersmp', market('quick_job'), proof(second));
+    // The deadline is not part of the continuation identity, so the second recording may carry another one.
+    openTrip(second, uuid(98), 'truckersmp', {...market('quick_job'), deliveryDeadline: {available: true, value: '11881', unit: 'min'}}, proof(second));
     addSamples(second, uuid(98), 3);
     closeTrip(second, uuid(98), 'delivered');
   }, 120_000);
@@ -215,10 +216,42 @@ describe('the mode and job type filters and the first-page totals (ET-076; REG-0
     const distances = readEvery({sort: 'distance', direction: 'desc'});
     expect(new Set(distances.trips).size).toBe(64);
   });
-  it('subtracts attributed charges from the offer at the list snapshot', () => {
+  it('subtracts attributed charges from the offer at the list snapshot while the game has not paid the trip', () => {
+    const result = ok(filtered.journalTrips({game: 'ets2', outcome: 'open', mode: 'convoy', includeNetIncome: true}));
+    expect(result.trips.find(trip => trip.tripUuid === uuid(3))?.netIncome).toEqual({raw: '1600', currency: EUR});
+  });
+  it('lists the reported payout of a delivered trip, not the offer less charges', () => {
     const result = ok(filtered.journalTrips({game: 'ets2', outcome: 'delivered', mode: 'single-player', includeNetIncome: true}));
-    expect(result.trips.find(trip => trip.tripUuid === uuid(1))?.netIncome).toEqual({raw: '1600', currency: EUR});
+    expect(result.trips.find(trip => trip.tripUuid === uuid(1))?.netIncome).toEqual({raw: '15000', currency: EUR});
     expect(ok(filtered.journalTrip(uuid(1))).job.values.expectedIncome).toEqual({available: true, value: {raw: '2000', sdkType: 'u64', currency: EUR}});
+  });
+  it('reads the payout and the delay of a continued trip from the recording that delivered it', () => {
+    const listed = ok(filtered.journalTrips({jobType: 'quick-job', outcome: 'delivered', includeNetIncome: true})).trips.find(trip => trip.tripUuid === CONTINUED);
+    expect(listed?.netIncome).toEqual({raw: '15000', currency: EUR});
+    const detail = ok(filtered.journalTrip(CONTINUED));
+    // The opening recording's deadline, 13000, is after the delivery at 12345; the delivering one's, 11881, is not.
+    expect(detail.job.values.deliveryDeadline).toEqual({available: true, value: '13000', unit: 'min'});
+    expect(detail.deliveredLateMinutes).toBe('464');
+    expect(validateJournalTripDetail(detail)).toBe(detail);
+  });
+  it('keeps the estimate on a later page of a list that began before the delivery', async () => {
+    const own = await workspace();
+    try {
+      const st = await own.open(), s = new Script(ETS2_A), first = uuid(1), query = {sort: 'started' as const, direction: 'desc' as const, includeNetIncome: true as const};
+      const offer = {available: true as const, value: {raw: '2000', sdkType: 'u64' as const, currency: EUR}};
+      ok(st.upsertSession({message: s.welcome()}));
+      for (let n = 1; n <= JOURNAL_TRIP_PAGE + 1; n++) {
+        ok(st.commitEvent({message: s.event(r.jobConfigured(job({expectedIncome: offer}))), effects: [{kind: 'trip.open', tripUuid: uuid(n), game: 'ets2', gameMode: {mode: 'unknown', method: 'none', confidence: 'none'},
+          jobConfiguration: 'this-event', recordingCompleteness: 'complete', startedUtcMs: BASE_UTC + n * 1_000}, {kind: 'event.attribute', tripUuid: uuid(n), attribution: 'trip'}]}));
+      }
+      const page = ok(st.journalTrips(query));
+      expect(page.trips.map(trip => trip.tripUuid)).not.toContain(first);
+      ok(st.commitEvent({message: s.event(r.delivered('700')), effects: [{kind: 'event.attribute', tripUuid: first, attribution: 'trip'},
+        {kind: 'trip.close', tripUuid: first, outcome: 'delivered', closeReason: 'outcome', outcomeEvent: 'this-event', recordingCompleteness: 'complete', endedUtcMs: BASE_UTC + 900_000}]}));
+      expect(ok(st.journalTrips({...query, cursor: page.nextCursor!})).trips).toMatchObject([{tripUuid: first, outcome: 'open', netIncome: {raw: '2000', currency: EUR}}]);
+      expect(ok(st.journalTrips({...query, outcome: 'delivered'})).trips).toMatchObject([{tripUuid: first, outcome: 'delivered', netIncome: {raw: '700', currency: EUR}}]);
+      st.close();
+    } finally { await own.dispose(); }
   });
   it('binds sorted cursors to search, filters, direction and database', () => {
     const query = {sort: 'cargo' as const, direction: 'asc' as const};
@@ -360,6 +393,42 @@ describe('journal trip list (J5; REG-014)', () => {
         plannedDistance: {available: true, value: 152_000, unit: 'm'},
         expectedIncome: {available: true, value: {raw: '18446744073709551615', sdkType: 'u64', currency: UNKNOWN_CURRENCY}}}
     });
+  });
+});
+
+describe('a delivery after its deadline (REG-009, REG-014)', () => {
+  // Every event of the script carries game minute 12345.
+  const minutes = (value: string) => ({available: true as const, value, unit: 'min' as const});
+  const paid = (raw: string) => r.delivered(raw) as Extract<ReturnType<typeof r.delivered>, {type: 'job.delivered'}>;
+  const UNPAID = {...paid('0'), revenue: NOT_OBSERVED}, UNKNOWN = {...paid('0'), revenue: money('0', 's64', UNKNOWN_CURRENCY)};
+  it.each([
+    ['late and unpaid', minutes('11881'), paid('0'), {raw: '0', currency: EUR}, '464'],
+    ['one minute late', minutes('12344'), paid('700'), {raw: '700', currency: EUR}, '1'],
+    ['at the deadline', minutes('12345'), paid('1500'), {raw: '1500', currency: EUR}, undefined],
+    ['without a real deadline', minutes('4294967295'), paid('1500'), {raw: '1500', currency: EUR}, undefined],
+    ['with a zero deadline', minutes('0'), paid('1500'), {raw: '1500', currency: EUR}, undefined],
+    ['with an unavailable deadline', {...NOT_OBSERVED, unit: 'min' as const}, paid('1500'), {raw: '1500', currency: EUR}, undefined],
+    ['with an unavailable payout', minutes('11881'), UNPAID, null, '464'],
+    ['paid in an unknown currency', minutes('13000'), UNKNOWN, null, undefined]
+  ])('reports the payout and the delay of a trip delivered %s', async (_, deliveryDeadline, record, netIncome, late) => {
+    const own = await workspace();
+    try {
+      const st = await own.open(), s = new Script(ETS2_A), trip = '7d000000-0000-4000-8000-000000000002';
+      const offer = {available: true as const, value: {raw: '112035', sdkType: 'u64' as const, currency: EUR}};
+      ok(st.upsertSession({message: s.welcome()}));
+      ok(st.commitEvent({message: s.event(r.jobConfigured(job({deliveryDeadline, expectedIncome: offer}))), effects: [{kind: 'trip.open', tripUuid: trip, game: 'ets2',
+        gameMode: {mode: 'unknown', method: 'none', confidence: 'none'}, jobConfiguration: 'this-event', recordingCompleteness: 'complete', startedUtcMs: BASE_UTC}, {kind: 'event.attribute', tripUuid: trip, attribution: 'trip'}]}));
+      ok(st.commitEvent({message: s.event(r.fined('360')), effects: [{kind: 'event.attribute', tripUuid: trip, attribution: 'trip'}]}));
+      ok(st.commitEvent({message: s.event(record), effects: [{kind: 'event.attribute', tripUuid: trip, attribution: 'trip'},
+        {kind: 'trip.close', tripUuid: trip, outcome: 'delivered', closeReason: 'outcome', outcomeEvent: 'this-event', recordingCompleteness: 'complete', endedUtcMs: BASE_UTC + 900_000}]}));
+      const query = {includeNetIncome: true as const}, page = ok(st.journalTrips(query)), detail = ok(st.journalTrip(trip));
+      expect(parseJournalReply({kind: 'trips', query}, {ok: true, value: page})).toEqual({ok: true, value: page});
+      expect(page.trips[0].netIncome).toEqual(netIncome);
+      expect(validateJournalTripDetail(detail)).toBe(detail);
+      expect(detail.deliveredLateMinutes).toBe(late);
+      expect(Object.hasOwn(detail, 'deliveredLateMinutes')).toBe(late !== undefined);
+      st.close();
+    } finally { await own.dispose(); }
   });
 });
 

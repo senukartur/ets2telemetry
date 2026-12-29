@@ -946,3 +946,7 @@ A delivered ETS2 TruckersMP trip was recorded as partial although the owner had 
 ## Loading an owned trailer — December 25, 2026
 
 A delivered ETS2 HaulMP trip with an owned trailer was recorded as partial because the game moved its clock 42 minutes on while the cargo was loaded. The game re-sends the truck configuration in that pause, which empties the readings that prove a stop. SCS documents a loading time per cargo unit but no value in the telemetry, and nothing about unloading, so the owner decided to fix it without assuming a duration: a time jump at a pickup is not a loss when the odometer did not change, even if the game moved the truck. Whether automatic loading moves it remains to be confirmed in the games. Stored trips are not recalculated. See [trip completeness](docs/trips.md#what-complete-means-t13).
+
+## Journal revenue of delivered trips — December 29, 2026
+
+The Journal list showed 109904 EUR for a trip that the game paid 0 for, because it was delivered late: the list estimated revenue from the job offer. The owner decided that 0 is the correct value and asked for the delay on the trip page. The list now shows the reported payout of a delivered trip without deducting costs, the same value as the trip page. See [list revenue](docs/journal.md#read-commands-and-bounds-j5).

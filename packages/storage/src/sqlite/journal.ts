@@ -424,7 +424,7 @@ function moneyTotals(db: Database.Database, trip: bigint, snap?: LogicalSnapshot
   return amounts.totals.length || amounts.unavailable.length ? {...incomplete, retainedSubtotal: amounts} : incomplete;
 }
 
-/** The list estimate only: never actual payment, never converted or combined across unknown/different currencies. */
+/** The list estimate of a trip that was not delivered: never converted or combined across unknown/different currencies. */
 export function netIncomeOf(income: JournalTripListItem['job']['expectedIncome'], costs: JournalMoneyTotals,
   penalty?: JournalTripListItem['job']['expectedIncome']): NonNullable<JournalTripListItem['netIncome']> | null {
   if (!income.available || income.value.currency.status !== 'sdk-documented') return null;
@@ -452,10 +452,28 @@ function netIncomeFor(db: Database.Database, trip: JournalTripListItem, cursor?:
     if (!revision) return null;
     snap = snapshot(db, trip.tripUuid, revision.id as bigint);
   }
-  const row = snap?.row ?? tripRow(db, trip.tripUuid), costs = moneyTotals(db, row.id as bigint, snap);
+  const row = snap?.row ?? tripRow(db, trip.tripUuid);
   const event = row.outcome_event_ref === null ? undefined : get(db, JOURNAL_QUERIES.eventById, row.outcome_event_ref);
   const outcome = event ? payloadOf(event).record : undefined;
-  return netIncomeOf(trip.job.expectedIncome, costs, outcome?.type === 'job.cancelled' ? outcome.penalty : undefined);
+  // The game has already paid a delivered trip, so the list shows that payout, as the trip page does. The offer would
+  // overstate a late delivery (often paid 0) or damaged cargo.
+  if (outcome?.type === 'job.delivered') {
+    const {revenue} = outcome;
+    return revenue.available && revenue.value.currency.status === 'sdk-documented' ? {raw: revenue.value.raw, currency: revenue.value.currency} : null;
+  }
+  return netIncomeOf(trip.job.expectedIncome, moneyTotals(db, row.id as bigint, snap), outcome?.type === 'job.cancelled' ? outcome.penalty : undefined);
+}
+
+/**
+ * Game minutes a delivery missed the job's deadline by; undefined when on time or when either time is unavailable. Both
+ * are absolute game times, so a save load does not shift them against each other. A zero deadline is none.
+ */
+function deliveredLateMinutes(job: JobConfiguration, {occurred, record}: {occurred: EventOccurrence; record: EventRecord}): string | undefined {
+  const {deliveryDeadline: deadline} = job, {minutes} = occurred.gameTime;
+  if (record.type !== 'job.delivered' || !deadline.available || !minutes.available) return undefined;
+  if (BigInt(deadline.value) === 0n) return undefined;
+  const late = BigInt(minutes.value) - BigInt(deadline.value);
+  return late > 0n ? late.toString() : undefined;
 }
 
 /**
@@ -471,6 +489,10 @@ export function journalTrip(conn: StorageConnection, tripUuid: string): JournalT
   const truckRef = trip.truck_configuration_ref === null ? undefined : get(db, JOURNAL_QUERIES.truck, trip.truck_configuration_ref)?.event_ref;
   const truck = truckRef === undefined ? null : event(truckRef);
   const outcome = trip.outcome_event_ref === null ? null : event(trip.outcome_event_ref);
+  // Recordings of one continued trip may carry different deadlines: the one of the recording that delivered counts.
+  const deliveredJob = snap && outcome ? get(db, `SELECT j.* FROM logical_snapshot_memberships x JOIN trips t ON t.id = x.trip_ref JOIN job_configurations j ON j.id = t.job_configuration_ref
+    WHERE x.logical_ref = ? AND x.trip_ref <= ? AND x.from_revision < ? AND (x.through_revision IS NULL OR x.through_revision >= ?) AND t.outcome_event_ref = ?`, id, snap.members, snap.revision, snap.revision, trip.outcome_event_ref) : undefined;
+  const lateMinutes = outcome === null ? undefined : deliveredLateMinutes(jobValues(deliveredJob ?? job), payloadOf(outcome));
   const closedBy = trip.closed_by_session_ref === null ? null
     : {pluginSessionId: String(get(db, JOURNAL_QUERIES.session, trip.closed_by_session_ref)?.plugin_session_uuid), eventSeq: fromU64Key(trip.closed_by_event_seq)};
   const intervals = snap ? logicalIntervals(db, tripUuid, snap, 0n, JOURNAL_DETAIL_INTERVALS) : intervalPage(db, id, undefined, JOURNAL_DETAIL_INTERVALS);
@@ -501,6 +523,7 @@ export function journalTrip(conn: StorageConnection, tripUuid: string): JournalT
       .map(r => ({...(qualifiedTrailers?{pluginSessionId:String(r.plugin_session_uuid),rawTripUuid:String(r.trip_uuid)}:{}),eventSeq: fromU64Key(r.event_seq), values: valuesOf<TrailerConfiguration>(payloadOf(r).record)})),
       total: toSafeNumber(snap?get(db,`SELECT count(*) AS total ${trailerScope}`,...trailerArgs)!.total:get(db, JOURNAL_QUERIES.trailerTotal, id)?.total, Number.MAX_SAFE_INTEGER, 0)},
     outcomeDetails: outcome === null ? null : {eventSeq: fromU64Key(outcome.event_seq), record: payloadOf(outcome).record as JournalOutcomeRecord},
+    ...(lateMinutes === undefined ? {} : {deliveredLateMinutes: lateMinutes}),
     money: moneyTotals(db, id, snap),
     window: snap?logicalWindow(db,snap):windowOf(db, trip).dto,
     intervals: {items: intervals.items, total: intervals.total, nextCursor: intervals.nextCursor},

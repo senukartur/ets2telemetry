@@ -81,6 +81,8 @@ export interface JournalDetailText {
   mode: JournalModeBadge; jobType: JournalJobBadge; specialTransport: string | null; title: string; outcome: string; outcomeKind: JournalOutcome; completeness: JournalBadge; sections: JournalSection[];
   /** The pending profile check chip, as on the list row; absent otherwise. */
   membership?: string;
+  /** How long after the deadline the cargo was delivered, in game time; absent when on time or unknown. */
+  lateBy?: string;
 }
 export interface JournalIntervalRow {id: string; kind: string; cause: string; start: string; end: string; events: string}
 export interface JournalIntervalText {total: string; rows: JournalIntervalRow[]; empty: string | null; hasNext: boolean}
@@ -344,11 +346,13 @@ function journalDetailText(detail: JournalTripDetail, options: JournalTextOption
   const electric = powertrain === 'electric';
   const record = detail.outcomeDetails?.record ?? null;
   const delivered = record?.type === 'job.delivered' ? record : null, cancelled = record?.type === 'job.cancelled' ? record : null;
+  const lateBy = detail.deliveredLateMinutes === undefined ? undefined : formatLocalizedGameDuration(BigInt(detail.deliveredLateMinutes), language);
+  const outcome = lateBy === undefined ? outcomeText(trip) : t('out.late', undefined, language);
   const ended = trip.endedUtcMs === null ? JOURNAL_STRINGS.inProgress : localTime(trip.endedUtcMs, zone);
   const openedBy = trip.openedBy === 'event' ? fill(JOURNAL_OPENED_BY_TEXT.event, {eventSeq: trip.openedEventSeq ?? ''}) : JOURNAL_OPENED_BY_TEXT.checkpoint;
   const sections: JournalSection[] = [
     section('trip', [
-      field('game', UNIT_GAME_TEXT[trip.game]), field('gameMode', gameModeText(trip.gameMode, trip.gameModeAmbiguous)), field('outcome', outcomeText(trip)),
+      field('game', UNIT_GAME_TEXT[trip.game]), field('gameMode', gameModeText(trip.gameMode, trip.gameModeAmbiguous)), field('outcome', outcome),
       field('completeness', JOURNAL_COMPLETENESS_TEXT[trip.recordingCompleteness]), field('started', localTime(trip.startedUtcMs, zone)), field('ended', ended),
       field('openedBy', openedBy), field('session', trip.pluginSessionId), field('tripId', trip.tripUuid)
     ], [JOURNAL_STRINGS.timeNote]),
@@ -381,6 +385,7 @@ function journalDetailText(detail: JournalTripDetail, options: JournalTextOption
     sections.push(section('delivery', [
       field('earnedXp', show(delivered.earnedXp, String)), field('cargoDamage', show(delivered.cargoDamage, formatPercent)),
       field('deliveryDuration', show(delivered.deliveryDuration, minutes => formatLocalizedGameDuration(BigInt(minutes), language)), JOURNAL_NOTE_TEXT.deliveryDuration),
+      ...(lateBy === undefined ? [] : [field('lateBy', lateBy, JOURNAL_NOTE_TEXT.lateBy)]),
       field('autoPark', show(delivered.autoParkUsed, v => formatLocalizedBoolean(v, language))), field('autoLoad', show(delivered.autoLoadUsed, v => formatLocalizedBoolean(v, language)))
     ]));
   }
@@ -408,7 +413,8 @@ function journalDetailText(detail: JournalTripDetail, options: JournalTextOption
     field('sampleCount', String(samples.count)),
     ...(samples.firstUtcMs !== null && samples.lastUtcMs !== null ? [field('firstSample', localTime(samples.firstUtcMs, zone)), field('lastSample', localTime(samples.lastUtcMs, zone))] : [])
   ]));
-  return {mode: gameModeBadge(trip.gameMode, trip.gameModeAmbiguous), jobType: jobTypeBadge(job.market), specialTransport: specialTransport(job.isSpecialJob), title: `${JOURNAL_GAME_TEXT[trip.game]}: ${routeText(trip.job)}`, outcome: outcomeText(trip), outcomeKind: outcomeKind(trip), completeness: completenessBadge(trip.recordingCompleteness), sections,
+  return {mode: gameModeBadge(trip.gameMode, trip.gameModeAmbiguous), jobType: jobTypeBadge(job.market), specialTransport: specialTransport(job.isSpecialJob), title: `${JOURNAL_GAME_TEXT[trip.game]}: ${routeText(trip.job)}`, outcome, outcomeKind: outcomeKind(trip), completeness: completenessBadge(trip.recordingCompleteness), sections,
+    ...(lateBy === undefined ? {} : {lateBy}),
     ...(trip.membership === 'pending' ? {membership: t('j.membershipPending', undefined, language)} : {})};
 }
 

@@ -15,8 +15,8 @@ export interface TripPageValues {
   from: TripPlace; to: TripPlace;
   /** Above the route line: the total distance and the recorded time. */
   leg: string;
-  /** Below the route line: the outcome without its explanation. */
-  status: string;
+  /** Below the route line: the outcome without its explanation, or how late the cargo was delivered. */
+  status: string; late: boolean;
   kpis: TripKpi[];
   cargo: {name: string; rows: JournalSideRow[]};
   conditions: TripConditionValues;
@@ -67,7 +67,7 @@ export function journalTripPageValues(detail: JournalTripDetail, options: Journa
     from: {city: source ?? '—', company: field('job', 'sourceCompany'), time: localTime(trip.startedUtcMs, options.timeZone)},
     to: {city: destination ?? '—', company: field('job', 'destinationCompany'), time: ended ?? t('tr.hOpen', undefined, language)},
     leg: seconds > 0 ? `${distance} · ${journalDurationText(seconds, language)}` : distance,
-    status: t(`out.${text.outcomeKind}`, undefined, language),
+    status: text.lateBy === undefined ? t(`out.${text.outcomeKind}`, undefined, language) : t('tr.lateBy', {v: text.lateBy}, language), late: text.lateBy !== undefined,
     kpis,
     cargo: {name: cargo, rows: vehicle.length ? vehicle : [{id: 'truck', label: t('tr.truckLabel', undefined, language), value: notRecorded}]},
     conditions: {mode: text.mode, jobType: text.jobType, completeness: text.completeness,

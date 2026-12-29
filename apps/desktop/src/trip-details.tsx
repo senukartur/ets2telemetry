@@ -28,7 +28,7 @@ export function TripHeading({game, isHardMode, title, text, language}: {game: Jo
   return <div className="yu-trip-heading">
     <div className="yu-trip-titleline">
       <h1 data-testid="trip.header.title">{title}</h1>
-      <OutcomeBadge outcome={text.outcomeKind} text={text.outcome} testId="journal-detail-outcome" />
+      <OutcomeBadge outcome={text.outcomeKind} text={text.outcome} late={text.lateBy !== undefined} testId="journal-detail-outcome" />
     </div>
     <div className="yu-trip-chips">
       <Badge variant={game}>{game.toUpperCase()}</Badge>
@@ -60,7 +60,7 @@ export function TripRoute({page, language}: {page: TripPageValues; language: App
       <div className="yu-trip-leg">
         <span data-testid="trip.route.leg">{page.leg}</span>
         <span className="yu-trip-leg-line" aria-hidden="true"><i /><Truck /><i /></span>
-        <small data-testid="trip.route.status">{page.status}</small>
+        <small data-testid="trip.route.status" data-tone={page.late ? 'warn' : undefined}>{page.status}</small>
       </div>
       <div className="yu-trip-place" data-testid="trip.route.to"><strong>{page.to.city}</strong><span>{page.to.company}</span><small>{page.to.time}</small></div>
     </div>

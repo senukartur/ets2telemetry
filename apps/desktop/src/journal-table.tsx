@@ -40,7 +40,7 @@ export function TripTable({rows, sync, language, onOpen, sort, onSort, busy}: {
       {/* The narrow card shows the short name; the full one stays the header's accessible text. */}
       <TableHead className="yu-journal-job"><span className="yu-journal-full">{text('col.jobType')}</span><span className="yu-journal-short" aria-hidden="true">{text('col.jobShort')}</span></TableHead>
       <TableHead>{text('col.route')}</TableHead>{onSort ? sortable('distance', text('col.distance')) : <TableHead className="yu-journal-num">{text('col.distance')}</TableHead>}
-      <TableHead className="yu-journal-num"><span className="yu-label-hint" style={{justifyContent: 'flex-end'}}>{text('col.income')}<InfoHint label={incomeHint}>{text('j.incomeNote')}</InfoHint></span></TableHead>
+      <TableHead className="yu-journal-num"><span className="yu-label-hint" style={{justifyContent: 'flex-end'}}>{text('col.income')}<InfoHint label={incomeHint}>{text('j.revenueNote')}</InfoHint></span></TableHead>
       <TableHead className="yu-journal-status">{text('col.outcome')}</TableHead><TableHead className="yu-journal-status">{text('col.recording')}</TableHead>
       {sync ? <TableHead className="yu-journal-status" data-testid="journal-sync-column">{text('col.sync')}</TableHead> : null}
     </TableRow></TableHeader><TableBody>

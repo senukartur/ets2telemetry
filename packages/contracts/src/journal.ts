@@ -120,7 +120,10 @@ export interface JournalTripListItem {
    * job. Read when the page is read, like the sync badges; never exported.
    */
   membership?: 'pending';
-  /** Requested list-only estimate: expected job income less recorded costs in the same known currency. Null when unsupported. */
+  /**
+   * Requested list-only money in a known currency: the payout the game reported for a delivered trip, otherwise an
+   * estimate, the expected job income less recorded costs. Null when unavailable or unsupported.
+   */
   netIncome?: {raw: string; currency: Currency} | null;
   job: JournalJobSummary;
 }
@@ -220,6 +223,8 @@ export interface JournalTripDetail {
   trailers: {items: {eventSeq: Uint64; values: TrailerConfiguration; pluginSessionId?:string;rawTripUuid?:string}[]; total: number};
   /** The gameplay outcome event with its revenue or penalty; null unless the trip was delivered or cancelled. */
   outcomeDetails: {eventSeq: Uint64; record: JournalOutcomeRecord} | null;
+  /** Game minutes from the job's delivery deadline to a later delivery. Absent when on time or when either time is unavailable. */
+  deliveredLateMinutes?: Uint64;
   money: JournalMoneyTotals;
   refuels?: JournalRefuels;
   window: JournalWindow;
@@ -560,6 +565,7 @@ export function validateJournalTripDetail(value: unknown): JournalTripDetail {
   const o = exact(value, ['database', 'trip', 'job', 'truck', 'trailers', 'outcomeDetails', 'money', 'window', 'intervals', 'samples', 'exportBounds',
     ...(isRecord(value) && Object.hasOwn(value,'qualification')?['qualification']:[]),
     ...(isRecord(value) && Object.hasOwn(value, 'energyPowertrain') ? ['energyPowertrain'] : []),
+    ...(isRecord(value) && Object.hasOwn(value, 'deliveredLateMinutes') ? ['deliveredLateMinutes'] : []),
     ...(isRecord(value) && Object.hasOwn(value, 'refuels') ? ['refuels'] : [])]);
   if(Object.hasOwn(o,'qualification')){
     const decoration=exact(o.qualification,['owner','connectionVersion','row']);
@@ -605,6 +611,7 @@ export function validateJournalTripDetail(value: unknown): JournalTripDetail {
     protocolRecord(d.record);
   });
   if ((o.outcomeDetails === null) !== (trip.outcomeEventSeq === null)) bad();
+  if (Object.hasOwn(o, 'deliveredLateMinutes')) { positiveUint64(o.deliveredLateMinutes); if (trip.outcome !== 'delivered') bad(); }
   moneyTotals(o.money); window(o.window);
   if ((o.window as Record<string, unknown>).pluginSessionId !== trip.pluginSessionId) bad();
   const intervals = exact(o.intervals, ['items', 'total', 'nextCursor']);

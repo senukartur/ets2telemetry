@@ -1,5 +1,5 @@
 import React from 'react';
-import {Bomb, Check, Circle, CircleHelp, Construction, Cylinder, Flame, FlameKindling, FlaskConical, Gem, Globe, Package, Skull, TriangleAlert, Truck, UserRound, UsersRound, Weight, Wine, X, Zap, type LucideIcon} from 'lucide-react';
+import {Bomb, Check, Circle, CircleHelp, Clock, Construction, Cylinder, Flame, FlameKindling, FlaskConical, Gem, Globe, Package, Skull, TriangleAlert, Truck, UserRound, UsersRound, Weight, Wine, X, Zap, type LucideIcon} from 'lucide-react';
 import type {AdrClass, AppLanguage, CargoClassification, JournalOutcome} from '../../../packages/contracts/src';
 import {Badge} from './components/ui/badge';
 import {cargoAdrClassName, t} from './i18n';
@@ -76,11 +76,12 @@ export function CompletenessBadge({badge, testId, compact = false}: {badge: Jour
     <Icon aria-hidden="true" /><span>{badge.text}</span></Badge>;
 }
 
-export function OutcomeBadge({outcome, text, testId, compact = false}: {outcome: JournalOutcome; text: string; testId?: string; compact?: boolean}) {
+/** `late` marks a delivery after the job's deadline. */
+export function OutcomeBadge({outcome, text, testId, late = false, compact = false}: {outcome: JournalOutcome; text: string; testId?: string; late?: boolean; compact?: boolean}) {
   const [label, ...notes] = text.split(' — ');
-  const Icon = outcome === 'delivered' ? Check : outcome === 'cancelled' ? X : outcome === 'open' ? Circle : CircleHelp;
+  const Icon = late ? Clock : outcome === 'delivered' ? Check : outcome === 'cancelled' ? X : outcome === 'open' ? Circle : CircleHelp;
   const note = notes.length ? ` — ${notes.join(' — ')}` : null;
-  const badge = <Badge variant={outcome === 'delivered' ? 'ok' : outcome === 'cancelled' ? 'error' : 'neutral'} data-testid={testId} {...(compact ? {title: text} : {})}>
+  const badge = <Badge variant={late ? 'warn' : outcome === 'delivered' ? 'ok' : outcome === 'cancelled' ? 'error' : 'neutral'} data-testid={testId} {...(compact ? {title: text} : {})}>
     <Icon aria-hidden="true" /><span>{label}</span></Badge>;
   if (compact) return <>{badge}{note ? <span className="sr-only">{note}</span> : null}</>;
   return <BadgeLabel note={note}>{badge}</BadgeLabel>;
