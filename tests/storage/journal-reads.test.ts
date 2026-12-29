@@ -149,7 +149,8 @@ describe('the mode and job type filters and the first-page totals (ET-076; REG-0
     addSamples(first, CONTINUED, 2);
     ok(filtered.commitEvent({message: first.event(r.timersRestart()), effects: [{kind: 'trip.close', tripUuid: CONTINUED, outcome: 'none', closeReason: 'restart', recordingCompleteness: 'partial', endedUtcMs: BASE_UTC + 1_000_000}]}));
     ok(filtered.upsertSession({message: second.welcome()}));
-    openTrip(second, uuid(98), 'truckersmp', market('quick_job'), proof(second));
+    // The deadline is not part of the continuation identity, so the second recording may carry another one.
+    openTrip(second, uuid(98), 'truckersmp', {...market('quick_job'), deliveryDeadline: {available: true, value: '11881', unit: 'min'}}, proof(second));
     addSamples(second, uuid(98), 3);
     closeTrip(second, uuid(98), 'delivered');
   }, 120_000);
@@ -223,6 +224,34 @@ describe('the mode and job type filters and the first-page totals (ET-076; REG-0
     const result = ok(filtered.journalTrips({game: 'ets2', outcome: 'delivered', mode: 'single-player', includeNetIncome: true}));
     expect(result.trips.find(trip => trip.tripUuid === uuid(1))?.netIncome).toEqual({raw: '15000', currency: EUR});
     expect(ok(filtered.journalTrip(uuid(1))).job.values.expectedIncome).toEqual({available: true, value: {raw: '2000', sdkType: 'u64', currency: EUR}});
+  });
+  it('reads the payout and the delay of a continued trip from the recording that delivered it', () => {
+    const listed = ok(filtered.journalTrips({jobType: 'quick-job', outcome: 'delivered', includeNetIncome: true})).trips.find(trip => trip.tripUuid === CONTINUED);
+    expect(listed?.netIncome).toEqual({raw: '15000', currency: EUR});
+    const detail = ok(filtered.journalTrip(CONTINUED));
+    // The opening recording's deadline, 13000, is after the delivery at 12345; the delivering one's, 11881, is not.
+    expect(detail.job.values.deliveryDeadline).toEqual({available: true, value: '13000', unit: 'min'});
+    expect(detail.deliveredLateMinutes).toBe('464');
+    expect(validateJournalTripDetail(detail)).toBe(detail);
+  });
+  it('keeps the estimate on a later page of a list that began before the delivery', async () => {
+    const own = await workspace();
+    try {
+      const st = await own.open(), s = new Script(ETS2_A), first = uuid(1), query = {sort: 'started' as const, direction: 'desc' as const, includeNetIncome: true as const};
+      const offer = {available: true as const, value: {raw: '2000', sdkType: 'u64' as const, currency: EUR}};
+      ok(st.upsertSession({message: s.welcome()}));
+      for (let n = 1; n <= JOURNAL_TRIP_PAGE + 1; n++) {
+        ok(st.commitEvent({message: s.event(r.jobConfigured(job({expectedIncome: offer}))), effects: [{kind: 'trip.open', tripUuid: uuid(n), game: 'ets2', gameMode: {mode: 'unknown', method: 'none', confidence: 'none'},
+          jobConfiguration: 'this-event', recordingCompleteness: 'complete', startedUtcMs: BASE_UTC + n * 1_000}, {kind: 'event.attribute', tripUuid: uuid(n), attribution: 'trip'}]}));
+      }
+      const page = ok(st.journalTrips(query));
+      expect(page.trips.map(trip => trip.tripUuid)).not.toContain(first);
+      ok(st.commitEvent({message: s.event(r.delivered('700')), effects: [{kind: 'event.attribute', tripUuid: first, attribution: 'trip'},
+        {kind: 'trip.close', tripUuid: first, outcome: 'delivered', closeReason: 'outcome', outcomeEvent: 'this-event', recordingCompleteness: 'complete', endedUtcMs: BASE_UTC + 900_000}]}));
+      expect(ok(st.journalTrips({...query, cursor: page.nextCursor!})).trips).toMatchObject([{tripUuid: first, outcome: 'open', netIncome: {raw: '2000', currency: EUR}}]);
+      expect(ok(st.journalTrips({...query, outcome: 'delivered'})).trips).toMatchObject([{tripUuid: first, outcome: 'delivered', netIncome: {raw: '700', currency: EUR}}]);
+      st.close();
+    } finally { await own.dispose(); }
   });
   it('binds sorted cursors to search, filters, direction and database', () => {
     const query = {sort: 'cargo' as const, direction: 'asc' as const};
@@ -377,6 +406,7 @@ describe('a delivery after its deadline (REG-009, REG-014)', () => {
     ['one minute late', minutes('12344'), paid('700'), {raw: '700', currency: EUR}, '1'],
     ['at the deadline', minutes('12345'), paid('1500'), {raw: '1500', currency: EUR}, undefined],
     ['without a real deadline', minutes('4294967295'), paid('1500'), {raw: '1500', currency: EUR}, undefined],
+    ['with a zero deadline', minutes('0'), paid('1500'), {raw: '1500', currency: EUR}, undefined],
     ['with an unavailable deadline', {...NOT_OBSERVED, unit: 'min' as const}, paid('1500'), {raw: '1500', currency: EUR}, undefined],
     ['with an unavailable payout', minutes('11881'), UNPAID, null, '464'],
     ['paid in an unknown currency', minutes('13000'), UNKNOWN, null, undefined]

@@ -464,10 +464,14 @@ function netIncomeFor(db: Database.Database, trip: JournalTripListItem, cursor?:
   return netIncomeOf(trip.job.expectedIncome, moneyTotals(db, row.id as bigint, snap), outcome?.type === 'job.cancelled' ? outcome.penalty : undefined);
 }
 
-/** Game minutes a delivery missed the job's deadline by; undefined when on time or when either time is unavailable. */
+/**
+ * Game minutes a delivery missed the job's deadline by; undefined when on time or when either time is unavailable. Both
+ * are absolute game times, so a save load does not shift them against each other. A zero deadline is none.
+ */
 function deliveredLateMinutes(job: JobConfiguration, {occurred, record}: {occurred: EventOccurrence; record: EventRecord}): string | undefined {
   const {deliveryDeadline: deadline} = job, {minutes} = occurred.gameTime;
   if (record.type !== 'job.delivered' || !deadline.available || !minutes.available) return undefined;
+  if (BigInt(deadline.value) === 0n) return undefined;
   const late = BigInt(minutes.value) - BigInt(deadline.value);
   return late > 0n ? late.toString() : undefined;
 }
@@ -485,7 +489,10 @@ export function journalTrip(conn: StorageConnection, tripUuid: string): JournalT
   const truckRef = trip.truck_configuration_ref === null ? undefined : get(db, JOURNAL_QUERIES.truck, trip.truck_configuration_ref)?.event_ref;
   const truck = truckRef === undefined ? null : event(truckRef);
   const outcome = trip.outcome_event_ref === null ? null : event(trip.outcome_event_ref);
-  const lateMinutes = outcome === null ? undefined : deliveredLateMinutes(jobValues(job), payloadOf(outcome));
+  // Recordings of one continued trip may carry different deadlines: the one of the recording that delivered counts.
+  const deliveredJob = snap && outcome ? get(db, `SELECT j.* FROM logical_snapshot_memberships x JOIN trips t ON t.id = x.trip_ref JOIN job_configurations j ON j.id = t.job_configuration_ref
+    WHERE x.logical_ref = ? AND x.trip_ref <= ? AND x.from_revision < ? AND (x.through_revision IS NULL OR x.through_revision >= ?) AND t.outcome_event_ref = ?`, id, snap.members, snap.revision, snap.revision, trip.outcome_event_ref) : undefined;
+  const lateMinutes = outcome === null ? undefined : deliveredLateMinutes(jobValues(deliveredJob ?? job), payloadOf(outcome));
   const closedBy = trip.closed_by_session_ref === null ? null
     : {pluginSessionId: String(get(db, JOURNAL_QUERIES.session, trip.closed_by_session_ref)?.plugin_session_uuid), eventSeq: fromU64Key(trip.closed_by_event_seq)};
   const intervals = snap ? logicalIntervals(db, tripUuid, snap, 0n, JOURNAL_DETAIL_INTERVALS) : intervalPage(db, id, undefined, JOURNAL_DETAIL_INTERVALS);

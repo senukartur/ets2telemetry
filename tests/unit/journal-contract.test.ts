@@ -361,5 +361,7 @@ describe('the delay of a late delivery on the trip detail (REG-009, REG-014)', (
   it('refuses a delay for a trip that was not delivered', () => {
     expect(parse(DETAIL)).toBeDefined();
     expect(parse({...DETAIL, deliveredLateMinutes: '464'})).toBeUndefined();
+    // A delivered trip always carries its delivery record, so the delay cannot stand without one.
+    expect(parse({...delivered, outcomeDetails: null, deliveredLateMinutes: '464'})).toBeUndefined();
   });
 });
